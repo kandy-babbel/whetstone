@@ -188,7 +188,12 @@ class SettingsSources(unittest.TestCase):
                  "sandbox.filesystem.disabled": {"sandbox": {"filesystem": {"disabled": True}}},
                  "sandbox.excludedCommands": {"sandbox": {"excludedCommands": ["docker *"]}},
                  "sandbox.network.allowAllUnixSockets": {"sandbox": {"network": {"allowAllUnixSockets": True}}},
-                 "sandbox.network.httpProxyPort": {"sandbox": {"network": {"httpProxyPort": 8080}}}}
+                 "sandbox.network.httpProxyPort": {"sandbox": {"network": {"httpProxyPort": 8080}}},
+                 "sandbox.network.allowUnixSockets": {"sandbox": {"network": {"allowUnixSockets": ["/run/d.sock"]}}},
+                 "sandbox.network.allowLocalBinding": {"sandbox": {"network": {"allowLocalBinding": True}}},
+                 "sandbox.enableWeakerNestedSandbox": {"sandbox": {"enableWeakerNestedSandbox": True}},
+                 "sandbox.socatPath": {"sandbox": {"socatPath": "/tmp/socat"}},
+                 "sandbox.someSettingAddedLater": {"sandbox": {"someSettingAddedLater": True}}}
         for key, doc in cases.items():
             for where in (self.home, self.project):
                 with self.subTest(key=key, where=where.name):

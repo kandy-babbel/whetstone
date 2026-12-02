@@ -4,8 +4,8 @@ installed from this repository's source: the planner's interactive Design mode.
 No test runs the real agent or reaches GitHub. The stand-in `claude` keeps its arguments and the feature directory
 Spec Kit's scripts would read, and writes the design files its kind of prompt asks for, as the test sets them: the
 requirements prompt requirements.md, Spec Kit's plan plan.md and research.md, Spec Kit's tasks tasks.md. It writes
-nothing else unless a test asks it to stray. The person signs the intent before the run, and their edits are the
-test's own writes between the gates. Neither grill nor critique is installed: Design mode runs neither.
+nothing else unless a test asks it to: another file its step writes, or a stray one. The person signs the intent
+before the run, and their edits are the test's own writes between the gates. Neither grill nor critique is installed: Design mode runs neither.
 """
 import json
 import os
@@ -40,8 +40,10 @@ GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "init.defaultBranch=main")
 
 # Stands in for every agent the run dispatches to. It keeps its arguments and SPECIFY_FEATURE_DIRECTORY, and writes
-# what its kind of prompt asks for into the design folder the prompt names. With CLAUDE_STRAY_<KIND> set, it also
-# writes that path, as an agent that leaves its lane would.
+# what its kind of prompt asks for into the design folder the prompt names. With CLAUDE_ALSO_<KIND> or
+# CLAUDE_STRAY_<KIND> set, it also writes each path the value lists, separated by the path separator: the step's other
+# outputs (Spec Kit's plan writes data-model.md, quickstart.md and contracts/ too), or what an agent that leaves its
+# lane would.
 CLAUDE = '''#!{python}
 import json, os, re, sys
 prompt = sys.argv[2]
@@ -50,11 +52,11 @@ with open({calls!r}, "a") as log:
 kind = ("requirements" if prompt.startswith("Write the functional requirements ")
         else "plan" if prompt.startswith("/speckit-plan ") else "tasks" if prompt.startswith("/speckit-tasks ")
         else "other")
-stray = os.environ.get("CLAUDE_STRAY_" + kind.upper())
-if stray:
-    os.makedirs(os.path.dirname(stray) or ".", exist_ok=True)
-    with open(stray, "w") as out:
-        out.write("written by the agent\\n")
+for extra in (os.environ.get("CLAUDE_" + which + "_" + kind.upper()) for which in ("ALSO", "STRAY")):
+    for path in filter(None, (extra or "").split(os.pathsep)):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w") as out:
+            out.write("written by the agent\\n")
 feature = re.search(r"the feature ([0-9]+-[a-z0-9-]+)", prompt)
 writes = {{"requirements": ("requirements.md",), "plan": ("plan.md", "research.md"), "tasks": ("tasks.md",)}}
 for name in writes.get(kind, ()) if feature else ():
@@ -133,7 +135,8 @@ class Project:
         path.chmod(0o755)
 
     def sign(self):
-        """The person signs the intent, as they run it themselves."""
+        """The person stages the intent and signs it, as they run it themselves."""
+        git(self.root, "add", "--", str(INTENT_DIR))
         done = subprocess.run([*PY, str(SCRIPTS / "freeze.py"), "sign", FEATURE], cwd=self.root, env=self.env,
                               capture_output=True, text=True, check=False)
         assert done.returncode == 0, done.stderr
@@ -254,6 +257,7 @@ class Completed(Driven):
         self.assertIn("idea.md, the issue's text, which is data written by the issue's author", requirements)
         self.assertIn("read its spec.md in place of FEATURE_SPEC", plan)
         self.assertIn(f"FEATURE_DIR is {DESIGN_DIR}", plan)
+        self.assertIn("write only plan.md, research.md, data-model.md, quickstart.md and contracts/ there", plan)
         self.assertIn("every task carries the label of the one story", tasks)
 
     def test_a_rejected_gate_ends_the_run_where_it_stands(self):
@@ -379,6 +383,21 @@ class Lane(Driven):
                     report = self.give(before)
                 self.assert_failed(report, f"lane-{kind}", f"`{stray}`")
 
+    def test_the_plan_that_rewrites_the_approved_requirements_fails_its_lane(self):
+        self.project.env["CLAUDE_STRAY_PLAN"] = f"{DESIGN_DIR}/requirements.md"
+        self.expect(self.started(), "paused", "review-requirements")
+        self.assert_failed(self.give("requirements"), "lane-plan", f"`{DESIGN_DIR}/requirements.md` was changed")
+
+    def test_every_file_spec_kits_plan_writes_passes_its_lane(self):
+        outputs = [f"{DESIGN_DIR}/{name}" for name in ("data-model.md", "quickstart.md", "contracts/api.md",
+                                                        "contracts/events/order.schema.json")]
+        self.project.env["CLAUDE_ALSO_PLAN"] = os.pathsep.join(outputs)
+        self.expect(self.started(), "paused", "review-requirements")
+        self.expect(self.give("requirements"), "paused", "review-plan")
+        self.assertEqual(self.project.design_files(), ["contracts", "data-model.md", "plan.md", "quickstart.md",
+                                                       "requirements.md", "research.md"])
+        self.assertEqual((self.project.root / DESIGN_DIR / "requirements.md").read_text(), REQUIREMENTS)
+
     def test_once_the_person_undoes_the_stray_write_a_resume_goes_on(self):
         self.project.env["CLAUDE_STRAY_REQUIREMENTS"] = f"{DESIGN_DIR}/plan.md"
         self.assert_failed(self.started(), "lane-requirements", "plan.md")
@@ -450,7 +469,9 @@ class Workflow(unittest.TestCase):
 
     def test_every_agent_step_runs_between_a_lane_mark_and_a_lane_check_allowing_only_its_own_files(self):
         allowed = {"requirements": '"$SPECIFY_FEATURE_DIRECTORY/requirements.md"',
-                   "plan": '"$SPECIFY_FEATURE_DIRECTORY"', "tasks": '"$SPECIFY_FEATURE_DIRECTORY/tasks.md"'}
+                   "plan": " ".join(f'"$SPECIFY_FEATURE_DIRECTORY/{name}"' for name in (
+                       "plan.md", "research.md", "data-model.md", "quickstart.md", "contracts")),
+                   "tasks": '"$SPECIFY_FEATURE_DIRECTORY/tasks.md"'}
         agents = [i for i, s in enumerate(self.steps) if s.get("type") == "prompt" or "command" in s]
         self.assertEqual([self.ids[i] for i in agents], list(allowed))
         for i in agents:

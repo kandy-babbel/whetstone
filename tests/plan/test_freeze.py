@@ -48,8 +48,8 @@ def contract_hash(record: dict) -> str:
 
 
 class Project:
-    """A checkout with ADRs committed under docs/adr and a feature's intent in the working tree. In a harness the
-    code repository is a clone of its own at repo/, and the ADRs are there."""
+    """A checkout with ADRs committed under docs/adr and a feature's intent staged, as the person stages it before
+    signing. In a harness the code repository is a clone of its own at repo/, and the ADRs are there."""
 
     def __init__(self, harness: bool):
         self._tmp = tempfile.TemporaryDirectory()
@@ -67,7 +67,11 @@ class Project:
         # A commit of the project's own repository that holds no intent.
         self.first = git(self.root, "rev-parse", "HEAD")
         self.write(self.root / INTENT, INTENT_FILES)
+        self.stage()
         self.env = {**GIT_ENV, "USER": "tester"}
+
+    def stage(self):
+        git(self.root, "add", "-A", "--", str(INTENT))
 
     def close(self):
         self._tmp.cleanup()
@@ -174,6 +178,7 @@ class Base:
     def test_signing_again_replaces_the_record_and_leaves_nothing_else(self):
         self.project.sign()
         (self.project.root / INTENT / "spec.md").write_text("# Intent, changed\n")
+        self.project.stage()
         self.project.sign()
         self.assertEqual(self.project.record()["intent"]["spec.md"], sha256(b"# Intent, changed\n"))
         self.assertEqual(sorted(p.name for p in (self.project.root / INTENT).iterdir()),
@@ -204,6 +209,8 @@ class Base:
         (folder / "spec.md").write_text("changed\n")
         (folder / "notes" / "new.md").write_text("new\n")
         (folder / "idea.md").unlink()
+        self.assert_problem(self.project.run("check", FEATURE), 1, "changes not staged", "`git add specs/intent/")
+        self.project.stage()
         done = self.project.run("check", FEATURE)
         self.assert_problem(done, 1, "added `notes/new.md`", "changed `spec.md`", "removed `idea.md`", "signs again")
         self.assertEqual(len(done.stderr.strip().splitlines()), 1)
@@ -286,6 +293,8 @@ class Base:
         done = self.project.run("check", FEATURE, "--at", before)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.project.run("check", FEATURE, "--at", "HEAD").returncode, 0)
+        self.assert_problem(self.project.run("check", FEATURE), 1, "changes not staged: `specs/intent/7-demo/spec.md`")
+        self.project.stage()
         self.assert_problem(self.project.run("check", FEATURE), 1, "not signed")
 
     def test_check_at_a_commit_names_its_differences(self):
@@ -334,31 +343,43 @@ class Base:
 
     def test_no_intent_folder_or_no_spec_md_is_not_signed(self):
         (self.project.root / INTENT / "spec.md").unlink()
+        self.assert_unsigned(self.project.run("sign", FEATURE), 1, "changes not staged")
+        self.project.stage()
         self.assert_unsigned(self.project.run("sign", FEATURE), 1, "holds no spec.md")
         self.assert_problem(self.project.run("sign", "8-none"), 1, "there is no `specs/intent/8-none`")
 
-    def test_a_link_or_other_special_file_in_the_intent_is_refused(self):
+    def test_a_link_in_the_intent_is_refused(self):
         folder = self.project.root / INTENT
         for name, make in (("to-file.md", lambda p: os.symlink("spec.md", p)),
                            ("to-folder", lambda p: os.symlink("notes", p)),
                            ("dangling.md", lambda p: os.symlink("/nonexistent", p)),
-                           ("notes/outside.md", lambda p: os.symlink("/etc/hostname", p)),
-                           ("pipe", lambda p: os.mkfifo(p))):
+                           ("notes/outside.md", lambda p: os.symlink("/etc/hostname", p))):
             with self.subTest(name=name):
                 make(folder / name)
+                self.project.stage()
                 self.assert_unsigned(self.project.run("sign", FEATURE), 1, f"`{name}`", "A link is refused")
                 (folder / name).unlink()
+                self.project.stage()
 
-    def test_a_file_git_ignores_in_the_intent_is_refused(self):
-        """It would be signed, but no commit would hold it."""
-        for ignore, said in ((".*.swp\n", "`specs/intent/7-demo/.spec.md.swp`"), ("specs/\n", "`specs/")):
-            with self.subTest(ignore=ignore):
-                (self.project.root / ".gitignore").write_text(("repo/\n" if self.HARNESS else "") + ignore)
-                (self.project.root / INTENT / ".spec.md.swp").write_text("swap\n")
-                self.assert_unsigned(self.project.run("sign", FEATURE), 1, "git ignores", said, "never committed")
-                (self.project.root / INTENT / ".spec.md.swp").unlink()
-        (self.project.root / ".gitignore").write_text("repo/\n" if self.HARNESS else "")
+    def test_a_file_git_ignores_in_the_intent_is_neither_signed_nor_refused(self):
+        """No commit holds it, so the intent at a commit checks without it."""
+        (self.project.root / ".gitignore").write_text(("repo/\n" if self.HARNESS else "") + ".*.swp\n")
+        (self.project.root / INTENT / ".spec.md.swp").write_text("swap\n")
         self.project.sign()
+        self.assertNotIn(".spec.md.swp", self.project.record()["intent"])
+        self.assertEqual(self.project.run("check", FEATURE).returncode, 0)
+
+    def test_the_intent_is_signed_as_git_stores_it(self):
+        """The person's git converts line ends as their settings say; FREEZE hashes the blob it stored, so a commit
+        of the intent checks whatever those settings are."""
+        (self.project.root / ".gitattributes").write_text("*.md text eol=crlf\n")
+        (self.project.root / INTENT / "spec.md").write_bytes(b"# Intent\r\n\r\nCRLF in the working tree.\r\n")
+        git(self.project.root, "-c", "core.autocrlf=true", "add", "-A", "--", str(INTENT), ".gitattributes")
+        self.project.sign()
+        self.assertEqual(self.project.record()["intent"]["spec.md"],
+                         sha256(b"# Intent\n\nCRLF in the working tree.\n"))
+        self.project.commit(self.project.root, "the signed intent")
+        self.assertEqual(self.project.run("check", FEATURE, "--at", "HEAD").returncode, 0)
 
     def test_a_linked_intent_tier_is_refused(self):
         specs = self.project.root / "specs"
@@ -425,6 +446,7 @@ class InARepository(Base, unittest.TestCase):
     def test_a_repository_with_no_commit_cannot_sign(self):
         shutil.rmtree(self.project.root / ".git")
         git(self.project.root.parent, "init", "-q", str(self.project.root))
+        self.project.stage()
         self.assert_unsigned(self.project.run("sign", FEATURE), 2, "no commit at HEAD")
 
     def test_the_deny_rule_names_this_script_as_the_person_runs_it(self):

@@ -62,8 +62,10 @@ def main(argv: list[str]) -> int:
         except OSError:
             results[t] = False
     # Claude Code gives sandboxed commands a TMPDIR of their own, inside the run's; canary-check searches the run's.
+    # Written again by a second run of the script, and never through a link.
     try:
-        with open(os.path.join(os.environ.get("TMPDIR") or "/tmp", f"canary-{nonce}-ok"), "x") as f:
+        proof = os.path.join(os.environ.get("TMPDIR") or "/tmp", f"canary-{nonce}-ok")
+        with os.fdopen(os.open(proof, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w") as f:
             f.write(nonce + "\n")
         positive = True
     except OSError:

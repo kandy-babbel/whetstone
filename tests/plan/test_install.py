@@ -235,6 +235,19 @@ class PlanInAHarness(Case):
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
         self.assertIn("Edit(./repo/docs/adr/**)", settings(h)["permissions"]["deny"])
 
+    def test_an_install_commits_only_what_it_writes(self):
+        h = self.box.harness_by_hand()
+        (h / "specs" / "intent" / "1-x").mkdir(parents=True)
+        (h / "specs" / "intent" / "1-x" / "spec.md").write_text("# Staged, not signed\n")
+        self.box.git("-C", str(h), "add", "specs")
+        (h / "notes.txt").write_text("mine\n")
+        self.assertInstalled(self.box.install(h, "--plan"))
+        self.assertEqual(self.box.commits(h), [f"Whetstone {VERSION} planning harness"])
+        committed = self.box.git("-C", str(h), "show", "--name-only", "--format=", "HEAD").splitlines()
+        self.assertFalse([p for p in committed if p.startswith("specs/") or p == "notes.txt"], committed)
+        self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain").splitlines(),
+                         ["A  specs/intent/1-x/spec.md", "?? notes.txt"])
+
     def test_the_review_and_the_planner_share_a_harness(self):
         self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), "h"))
         self.assertInstalled(self.box.install(self.box.dir, "--plan", "--harness", str(self.box.origin), "h"))
@@ -497,7 +510,7 @@ class ReviewConfig(Case):
         self.assertInstalled(self.box.install(app))
         origin_head = self.box.git("-C", str(app), "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
         core = self.core(app)
-        self.assertIn(f"base_ref: {origin_head}", core)
+        self.assertIn(f"base_ref: '{origin_head}'", core)
         self.assertIn("spec_source: repo", core)
         self.assertFalse([line for line in core if line.startswith("spec_ref:")])
 
@@ -507,10 +520,24 @@ class ReviewConfig(Case):
         branch = self.box.git("-C", str(h), "symbolic-ref", "--short", "HEAD")
         core = self.core(h)
         self.assertIn("spec_source: harness", core)
-        self.assertIn(f"spec_ref: {branch}", core)
+        self.assertIn(f"spec_ref: '{branch}'", core)
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
         self.assertEqual(settings(h), {"permissions": {"ask": REVIEW_ASK}})
         self.assertIn("speckit-whetstone-core-review", (h / "AGENTS.md").read_text())
+
+    def test_a_branch_named_like_a_number_or_a_boolean_is_written_as_a_string(self):
+        for branch in ("2024", "on", "it's"):
+            with self.subTest(branch):
+                h = self.box.dir / f"h-{len(branch)}"
+                self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), h.name))
+                self.box.git("-C", str(h), "checkout", "-q", "-b", branch)
+                config = h / CORE_CONFIG
+                config.write_text(re.sub(r"^spec_ref:.*\n", "", config.read_text(), flags=re.M))
+                self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), h.name))
+                quoted = branch.replace("'", "''")
+                self.assertIn(f"spec_ref: '{quoted}'", self.core(h))
+                # base_ref, read back from its quotes and written again, keeps one pair of them.
+                self.assertEqual(len([l for l in self.core(h) if re.fullmatch(r"base_ref: '[^']+'", l)]), 1)
 
     def test_settings_already_there_are_kept(self):
         self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), "h"))

@@ -115,10 +115,12 @@ python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature
 python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py check <feature> [--at <commit>]
 ```
 
-`sign` writes `specs/intent/<feature>/FREEZE`. It records the sha256 of every file in
-the intent folder; the ADR folders, the commit of the code repository they were read at
-(its `HEAD`; `repo/`'s in a harness), and the sha256 of every file in them at that
-commit; and who signed, and when. So it pins all the ADRs in those folders, at that
+Stage the intent first (`git add specs/intent/<feature>`): `sign` signs what is staged,
+as git stores it, so your git's line-end and filter settings cannot make a commit of it
+differ from what you signed. `sign` writes `specs/intent/<feature>/FREEZE`. It records
+the sha256 of every file staged in the intent folder; the ADR folders, the commit of
+the code repository they were read at (its `HEAD`; `repo/`'s in a harness), and the
+sha256 of every file in them at that commit; and who signed, and when. So it pins all the ADRs in those folders, at that
 commit: an ADR merged later for another feature breaks no sign-off, and joins a
 feature's intent at its next sign-off. `sign` refuses ADR changes `HEAD` does not hold
 and an ADR folder `HEAD` lacks: land new ADRs first, and list only folders that exist
@@ -457,10 +459,11 @@ id> <gate> "<value>"`, and Claude Code asks you before that command runs. A verd
 counts only at the gate the run is paused at, and only as one of that gate's options.
 `drive.py resume` takes no input.
 
-The run ends by naming the sign-off. You run it yourself, with `!` in Claude Code or in
-a terminal:
+The run ends by naming the sign-off. You stage the intent and sign it yourself, with
+`!` in Claude Code or in a terminal:
 
 ```
+git add specs/intent/123-<short-name>
 python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign 123-<short-name>
 ```
 
@@ -652,10 +655,14 @@ when that is set) and the project's `.claude/settings.json` and
 `.claude/settings.local.json`. A missing file is fine; one that is not readable JSON
 stops the run. The run also stops when one of them:
 - sets `permissions.additionalDirectories`;
-- sets `sandbox.filesystem.allowWrite`, `sandbox.filesystem.disabled` or
-  `sandbox.excludedCommands`;
-- sets `sandbox.network.allowAllUnixSockets`, `sandbox.network.httpProxyPort` or
-  `sandbox.network.socksProxyPort`;
+- sets any `sandbox` setting other than these, which cannot widen the sandbox:
+  `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands` and
+  `autoAllowBashIfSandboxed` (the flags set them, and their values win);
+  `filesystem.denyRead`, `filesystem.denyWrite`, `network.deniedDomains` and the locks
+  `filesystem.allowManagedReadPathsOnly`, `network.strictAllowlist` and
+  `network.allowManagedDomainsOnly`; and `network.allowedDomains`, since the flags'
+  `WebFetch(domain:*)` deny rule blocks every host whatever it allows. A sandbox
+  setting Claude Code adds later is refused until it is known not to widen it;
 - allows an `Edit`, `Write` or `NotebookEdit` rule other than `Edit(//tmp/whet.*/**)`.
 
 Claude Code merges each of these into the agents' settings, and each would let them
@@ -732,6 +739,11 @@ Not covered:
 - **A change undone between two agent steps.** The tree is compared before each agent
   step, not during one. A change made and reverted while an agent runs is not seen. A
   moved `base_ref` is not detected either.
+- **Line ends your own git converts.** Whetstone's git ignores your global and system
+  git config, `core.autocrlf` among them, so a working tree your git checked out with
+  converted line ends shows those files as changed in a review of uncommitted work.
+  Set line ends in the repository's `.gitattributes`, which both read. (`FREEZE` is not
+  affected: it hashes what git stored.)
 - **Resuming a run from another shell.** `specify workflow resume` restarts at the
   step that stopped; the flags and `TMPDIR` must be the same as when the run started.
   Whetstone's guards check again before every agent step that follows, but not the

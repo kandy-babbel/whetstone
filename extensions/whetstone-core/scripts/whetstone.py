@@ -333,9 +333,10 @@ def canary_open():
 
 
 def canary_proof(nonce):
-    """The text of the file the canary's script wrote in its TMPDIR, deleted once read; None unless there is exactly
-    one such file. Claude Code gives sandboxed commands a TMPDIR of their own inside the run's, so the run's TMPDIR is
-    searched. Agents can write there: links are not followed and only a regular file counts."""
+    """The text of the file the canary's script wrote in its TMPDIR (None unless there is exactly one such file), and
+    the paths found, which canary-check removes once the canary passes, so a resumed check still finds them. Claude
+    Code gives sandboxed commands a TMPDIR of their own inside the run's, so the run's TMPDIR is searched. Agents can
+    write there: links are not followed and only a regular file counts."""
     name, found = f"canary-{nonce}-ok", []
     for top, dirs, files in os.walk(os.environ["TMPDIR"]):
         if name in files:
@@ -347,8 +348,7 @@ def canary_proof(nonce):
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd, "rb") as f:
                 texts.append(f.read(200).decode("utf-8", "replace"))
-        os.unlink(path)
-    return texts[0] if len(found) == 1 and texts else None
+    return (texts[0] if len(found) == 1 and texts else None), [path for path, _ in found]
 
 
 def canary_verdict(doc, nonce, expected, proof):
@@ -382,7 +382,7 @@ def canary_check():
     errors = lockdown.tmpdir_errors()
     if errors:
         fail("; ".join(errors))
-    proof = canary_proof(nonce)
+    proof, proofs = canary_proof(nonce)
     rec, err = runstate.find(command=CANARY_COMMAND, args=nonce)
     doc, err = runstate.answer(rec, "the canary") if rec else (None, err)
     if err:
@@ -390,6 +390,7 @@ def canary_check():
     problem = canary_verdict(doc, nonce, expected, proof)
     if problem:
         fail(problem)
+    lockdown.remove_leaked(proofs)
     out({"valid": True, "protected_paths_checked": len(expected), "network": "closed"})
 
 

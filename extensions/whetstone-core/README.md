@@ -69,10 +69,9 @@ files.
   each with Whetstone's value; more deny rules are the one addition allowed.
 - `settings_source_errors`: your settings file (`~/.claude/settings.json`, or the one
   under `CLAUDE_CONFIG_DIR`) and the project's `.claude/settings.json` and
-  `.claude/settings.local.json` may not set `permissions.additionalDirectories`,
-  `sandbox.filesystem.allowWrite`, `sandbox.filesystem.disabled`,
-  `sandbox.excludedCommands`, `sandbox.network.allowAllUnixSockets`,
-  `sandbox.network.httpProxyPort` or `sandbox.network.socksProxyPort`, nor allow an
+  `.claude/settings.local.json` may not set `permissions.additionalDirectories`, nor
+  any `sandbox` setting outside `SANDBOX_ALLOWED` (those that cannot widen the
+  sandbox), nor allow an
   `Edit`, `Write` or `NotebookEdit` rule other than `Edit(//tmp/whet.*/**)`. Claude
   Code merges those files with the inline settings, so the flags cannot take these
   back.

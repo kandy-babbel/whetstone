@@ -22,11 +22,11 @@ review grades a change against that intent. The design is
   `.claude/settings.json` and `.claude/settings.local.json`, and the inline
   `--settings`. The README said the inline settings won; that was wrong. `setup`, every
   guard step and the new `lockdown.py check` now stop when one of these files sets
-  `permissions.additionalDirectories`, `sandbox.filesystem.allowWrite`,
-  `sandbox.filesystem.disabled`, `sandbox.excludedCommands`,
-  `sandbox.network.allowAllUnixSockets`, `sandbox.network.httpProxyPort` or
-  `sandbox.network.socksProxyPort`, or allows an `Edit`, `Write` or `NotebookEdit` rule
-  other than `Edit(//tmp/whet.*/**)`. The message names the file and the key. A broad
+  `permissions.additionalDirectories`, sets any `sandbox` setting other than the few
+  that cannot widen the sandbox (the four the flags set, whose values win, and the deny
+  lists and locks), or allows an `Edit`, `Write` or `NotebookEdit` rule other than
+  `Edit(//tmp/whet.*/**)`. The sandbox settings are an allow-list, so one Claude Code
+  adds later is refused until it is known not to widen the sandbox. The message names the file and the key. A broad
   `Edit` allow rule in your own settings now has to go.
 - **Breaking: planning verdicts go through `drive.py verdict`.** `drive.py resume <run
   id>` takes no input any more. A verdict is `drive.py verdict <run id> <gate>
@@ -67,7 +67,8 @@ review grades a change against that intent. The design is
   serves, and its `## Root cause` section into `research.md`. Rewrite `spec.md`
   (unless it says `# No spec needed`) with the intent template's sections, `## Acceptance scenarios`, `## Success criteria` and
   `## Non-goals`, giving each scenario and criterion its own id (`AS-001`, `SC-001`).
-  Sign it with `freeze.py sign <feature>` and commit the folders: once an intent is at
+  Stage it (`git add specs/intent/<feature>`), sign it with `freeze.py sign <feature>`,
+  and commit the folders: once an intent is at
   the review's source, a review of a branch for that issue refuses it without a
   `FREEZE`.
 - **The review grades against the intent.** `setup` binds the change to its feature's
@@ -82,8 +83,8 @@ review grades a change against that intent. The design is
 - **The run refuses, naming the next step,** when `FREEZE` is missing or does not
   match, when the repository lacks the commit `FREEZE` pins (exit 2: fetch it), when
   there are several spec folders for the issue, when `--input spec=<issue>` finds no
-  folder, when the spec is on the branch but not yet approved, and when the change edits
-  its own intent alongside other files. A change that touches only `specs/` is reviewed
+  folder, when the spec is on the branch but not yet approved, and, in a repository,
+  when the change edits any intent alongside other files, whichever spec is bound. A change that touches only `specs/` is reviewed
   with no spec bound, as a spec change. It warns when the branch name gives no issue or
   no folder, when `spec=none` is given while the issue's folder exists, when the ADR
   folders at the review base differ from the pinned ones, when the pinned commit is not
@@ -149,16 +150,21 @@ review grades a change against that intent. The design is
   there; the planner and the review can share one. The specs live in the harness's
   `specs/`, the agents read the code and the ADRs in `repo/`, which no step writes, and
   the scope skill reads the issue from `repo/`'s `origin`. In a harness the planner adds
-  a "Planning with Whetstone" section to `AGENTS.md` and makes the harness commit. The
+  a "Planning with Whetstone" section to `AGENTS.md` and makes the harness commit, which
+  holds only what the install writes: a spec you have staged or are writing is left as
+  it is. The
   review's section there now speaks of the review's other skills, so the two do not
   contradict each other.
-- **FREEZE.** `freeze.py sign <feature>` records the sha256 of every file in the intent
-  folder and of every file in the ADR folders the planner config lists, read at the code
+- **FREEZE.** `freeze.py sign <feature>` records the sha256 of every file staged in the
+  intent folder, as git stores it, and of every file in the ADR folders the planner config lists, read at the code
   repository's `HEAD` (`repo/` in a harness), with that commit, who signed (`$USER`)
   and when. It refuses ADR changes `HEAD` does not hold and an ADR folder `HEAD` lacks.
   `freeze.py check <feature> [--at <commit>]` recomputes the record and names every
   file added, changed or removed. It reads the ADRs at the pinned commit, so an ADR
-  merged later breaks no sign-off. The hash is no signature: a `FREEZE` is as
+  merged later breaks no sign-off. Every side hashes git's blobs, never a working tree,
+  so your git's line-end and filter settings cannot make a commit differ from what you
+  signed: you stage the intent before you sign it, and `sign` and `check` refuse changes
+  not staged. The hash is no signature: a `FREEZE` is as
   trustworthy as the commit that lands it. `signed_by` and `signed_at` are outside the
   hash.
 - **ADR folders** are listed in `.specify/extensions/whetstone-plan/whetstone-plan-config.yml`
@@ -190,7 +196,8 @@ review grades a change against that intent. The design is
   branch, and in a harness any change in `repo/`, naming each path. Files git ignores
   are not compared.
 - **The run ends with your sign-off, not its own.** A completed run's report gives
-  `freeze.py sign <feature>` for you to run, with `!` in Claude Code or in a terminal.
+  `freeze.py sign <feature>` for you to run, once you have staged the intent, with `!`
+  in Claude Code or in a terminal.
   `no spec needed` writes `idea.md` and a no-spec `spec.md`, which you sign the same
   way. A rescope starts at grill; you edit the intent and sign it again.
 - **`.specify/feature.json` is released.** The run points it at the intent folder for

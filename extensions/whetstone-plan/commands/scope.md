@@ -125,8 +125,9 @@ each.
 12. **Done.** When the report says `completed` with `sign`, the intent is in the working tree, unsigned, and
     nothing is committed. The run has removed the `.specify/feature.json` it wrote for grill. End with
     `Intent folder: <SPEC_DIR>` and tell the person:
-    - to read the intent and sign it themselves, once the ADRs it needs have landed, from the project root: the
-      report's `sign` command, with `!` in front of it in Claude Code, or in a terminal. You never run it;
+    - to read the intent, stage it (`git add <SPEC_DIR>`: `sign` signs what is staged), and sign it themselves,
+      once the ADRs it needs have landed, from the project root: the report's `sign` command, with `!` in front of
+      it in Claude Code, or in a terminal. You never run it;
     - to commit the folder with its FREEZE themselves: in a repository through a spec pull request, in a harness
       in the harness;
     - that the design is planned from the signed intent, with `/speckit-whetstone-plan-design`.

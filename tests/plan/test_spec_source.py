@@ -151,6 +151,7 @@ class ScopeSkill(unittest.TestCase):
         self.assertIn("the report's `sign` command, with `!` in front of it in Claude Code, or in a terminal. You never "
                       "run it", done)
         self.assertIn("to commit the folder with its FREEZE themselves", done)
+        self.assertIn("stage it (`git add <SPEC_DIR>`: `sign` signs what is staged)", done)
         self.assertIn("`/speckit-whetstone-plan-design`", done)
         self.assertIn("it commits nothing, pushes nothing, signs nothing, and posts nothing on GitHub.", text)
         self.assertNotRegex(text, r"git (commit|push)")

@@ -341,6 +341,20 @@ else
     specify bundle install "$BUNDLE" --version "$VERSION"
 fi
 
+# config_set file key value: sets the key, its value written as a single-quoted YAML string, so
+# a branch named like a number or a boolean (2024, on) is read as the string it is.
+config_set() {
+    cs_value=$(printf '%s' "$3" | sed "s/'/''/g")
+    if grep -q "^$2:" "$1"; then
+        grep -v "^$2:" "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"
+    fi
+    append_line "$1" "$2: '$cs_value'"
+}
+# config_get file key: the key's value, as config_set wrote it or as a plain scalar.
+config_get() {
+    sed -n "s/^$2: *//p" "$1" | head -1 | sed "s/^'\(.*\)'\$/\1/; s/''/'/g"
+}
+
 # append_line file line: adds the line at the end of the file, on a line of its own.
 append_line() {
     [ ! -s "$1" ] || [ -z "$(tail -c 1 "$1")" ] || printf '\n' >> "$1"
@@ -443,16 +457,12 @@ EOF
 else
     [ -f "$CONFIG" ] || die "$CONFIG is missing after the install"
     # An install that was here before keeps its base_ref; a new one gets origin's default.
-    [ -n "$BASE_REF" ] || [ -z "$OLD" ] || BASE_REF=$(sed -n 's/^base_ref: *//p' "$CONFIG" | head -1)
+    [ -n "$BASE_REF" ] || [ -z "$OLD" ] || BASE_REF=$(config_get "$CONFIG" base_ref)
     if [ -z "$BASE_REF" ]; then
         BASE_REF=$(wgit -C "$REPO" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
         [ -n "$BASE_REF" ] || BASE_REF=origin/main
     fi
-    if grep -q '^base_ref:' "$CONFIG"; then
-        sed -i.bak "s|^base_ref:.*|base_ref: $BASE_REF|" "$CONFIG" && rm -f "$CONFIG.bak"
-    else
-        append_line "$CONFIG" "base_ref: $BASE_REF"
-    fi
+    config_set "$CONFIG" base_ref "$BASE_REF"
     # Where the review reads the approved spec: the repository's history, or the harness's
     # at its current branch. A setting already there is kept.
     if [ "$IN_HARNESS" = 1 ]; then
@@ -460,7 +470,7 @@ else
         if ! grep -q '^spec_ref:' "$CONFIG"; then
             SPEC_REF=$(wgit symbolic-ref -q --short HEAD || true)
             if [ -n "$SPEC_REF" ]; then
-                append_line "$CONFIG" "spec_ref: $SPEC_REF"
+                config_set "$CONFIG" spec_ref "$SPEC_REF"
             else
                 say "note: the harness is on no branch, so spec_ref stays HEAD; set it in $CONFIG"
             fi
@@ -527,15 +537,20 @@ EOF
     grep -qsxF '@AGENTS.md' CLAUDE.md || append_line CLAUDE.md '@AGENTS.md'
 fi
 
-# 8. The commit, in a harness only. Hooks stay off: the commit holds only the install.
+# 8. The commit, in a harness only. Hooks stay off. It holds only what the install writes:
+# anything else in the harness, a spec you are writing among it, is left as it is.
 if [ "$IN_HARNESS" = 1 ]; then
     if [ "$PLAN" = 1 ]; then MESSAGE="Whetstone $VERSION planning harness"; else MESSAGE="Whetstone $VERSION harness"; fi
-    git add -A
-    if ! git diff --cached --quiet; then
+    INSTALLED=
+    for p in .specify .claude .gitignore .prototools AGENTS.md CLAUDE.md; do
+        [ -e "$p" ] && INSTALLED="$INSTALLED $p"
+    done
+    git add -A -- $INSTALLED
+    if ! git diff --cached --quiet -- $INSTALLED; then
         if git config user.email >/dev/null; then
-            git -c core.hooksPath=/dev/null commit -q -m "$MESSAGE"
+            git -c core.hooksPath=/dev/null commit -q -m "$MESSAGE" -- $INSTALLED
         else
-            git -c core.hooksPath=/dev/null -c user.name=whetstone -c user.email=whetstone@localhost commit -q -m "$MESSAGE"
+            git -c core.hooksPath=/dev/null -c user.name=whetstone -c user.email=whetstone@localhost commit -q -m "$MESSAGE" -- $INSTALLED
         fi
     fi
 fi

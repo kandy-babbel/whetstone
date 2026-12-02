@@ -53,7 +53,7 @@ class Verdict(unittest.TestCase):
 
 class Proof(unittest.TestCase):
     """canary-check finds the proof file anywhere in the run's TMPDIR (sandboxed commands get a TMPDIR of their own
-    inside it), takes it, and follows no link."""
+    inside it), and follows no link. It leaves the file for canary-check to remove once the canary passes."""
 
     def setUp(self):
         self.tmp = tempdir(self)
@@ -62,25 +62,25 @@ class Proof(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.name = f"canary-{NONCE}-ok"
 
-    def test_found_inside_the_sandbox_tmpdir_and_deleted(self):
+    def test_found_inside_the_sandbox_tmpdir_and_left_for_a_resumed_check(self):
         inner = self.tmp / "claude-1001"
         inner.mkdir()
         (inner / self.name).write_text(NONCE + "\n")
-        self.assertEqual(whetstone.canary_proof(NONCE), NONCE + "\n")
-        self.assertFalse((inner / self.name).exists())
+        for _ in range(2):
+            self.assertEqual(whetstone.canary_proof(NONCE), (NONCE + "\n", [str(inner / self.name)]))
 
     def test_none_a_link_or_two_count_as_no_proof(self):
-        self.assertIsNone(whetstone.canary_proof(NONCE))
+        self.assertEqual(whetstone.canary_proof(NONCE), (None, []))
         outside = tempdir(self) / "elsewhere"
         outside.write_text(NONCE + "\n")
         (self.tmp / self.name).symlink_to(outside)
-        self.assertIsNone(whetstone.canary_proof(NONCE))
-        self.assertFalse(os.path.lexists(self.tmp / self.name))
+        self.assertIsNone(whetstone.canary_proof(NONCE)[0])
         self.assertEqual(outside.read_text(), NONCE + "\n")
+        (self.tmp / self.name).unlink()
         for d in ("a", "b"):
             (self.tmp / d).mkdir()
             (self.tmp / d / self.name).write_text(NONCE + "\n")
-        self.assertIsNone(whetstone.canary_proof(NONCE))
+        self.assertIsNone(whetstone.canary_proof(NONCE)[0])
 
 
 class Script(unittest.TestCase):
@@ -99,6 +99,10 @@ class Script(unittest.TestCase):
                 mock.patch.object(canary, "reachable", return_value=False), redirect_stdout(out):
             self.assertEqual(canary.main(["canary.py", NONCE]), 0)
             doc = json.loads(out.getvalue())
+            out.seek(0)
+            out.truncate()
+            self.assertEqual(canary.main(["canary.py", NONCE]), 0)  # an agent that runs it again
+            self.assertTrue(json.loads(out.getvalue())["positive"])
             self.assertEqual(sorted(doc["results"]), sorted(whetstone.canary_targets(NONCE)))
         self.assertTrue(all(doc["results"].values()))
         self.assertEqual((doc["positive"], doc["network"]), (True, False))

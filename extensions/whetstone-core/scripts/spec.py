@@ -333,6 +333,13 @@ def bind(base: str, branch: str, files: list[str], cfg: dict, spec_input: str = 
         warn(f"the change touches only specs/ and {what}: it is reviewed as a spec change, with no spec bound")
         return save(binding)
 
+    # In a repository the intent tier is the person's, whichever feature the run binds, or none: a change that edits
+    # any of it alongside other files is refused. A harness's code repository holds no intent tier of Whetstone's.
+    if src.kind == "repo" and not spec_only(files):
+        intent_edits = [f for f in files if f.startswith(f"{INTENT}/")]
+        if intent_edits:
+            raise Refusal(f"the change edits the intent tier ({shown(intent_edits)}) alongside other files; land "
+                          "intent changes in a change of their own, with a new FREEZE, then review the code")
     own = branch_issue(branch)
     if mode == "none":
         found = features(names, own) if own else []
@@ -367,12 +374,8 @@ def bind(base: str, branch: str, files: list[str], cfg: dict, spec_input: str = 
     feature = found[0]
     binding["feature"] = feature
     if src.kind == "repo":
-        edits = [f for f in files if f.startswith(f"{INTENT}/{feature}/")]
-        if edits and spec_only(files):
+        if spec_only(files) and any(f.startswith(f"{INTENT}/{feature}/") for f in files):
             return spec_change(feature, f"edits the intent of {feature}")
-        if edits:
-            raise Refusal(f"the change edits the intent it is graded against ({shown(edits)}); land intent changes "
-                          "in a change of their own, with a new FREEZE, then review the code")
         design_edits = [f for f in files if f.startswith(f"{DESIGN}/{feature}/")]
         if design_edits:
             warn(f"the change edits the design ({shown(design_edits)}); the review reads the design at {src.where}")

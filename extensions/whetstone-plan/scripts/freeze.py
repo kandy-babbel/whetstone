@@ -8,7 +8,8 @@ Run from the project root: a repository (Mode 2), or a harness, whose code repos
 (Mode 1). `<feature>` is `<issue>-<short-name>`.
 
 A FREEZE (`whetstone.freeze/1`) records:
-- `intent`: the sha256 of every regular file under `specs/intent/<feature>/`, FREEZE aside, by its path there;
+- `intent`: the sha256 of every file under `specs/intent/<feature>/`, FREEZE aside, as git stores it (its blob's
+  bytes), by its path there;
 - `adr`: where the code repository is (`.` or `repo`), the commit its ADRs were read at, the ADR folders the planner
   config lists, and the sha256 of every file in them at that commit, by its path in the repository;
 - `hash`: `sha256:` and the sha256 of the schema, the feature, `intent` and `adr`, as canonical JSON;
@@ -16,14 +17,16 @@ A FREEZE (`whetstone.freeze/1`) records:
 The hash is no signature: anyone who can write the file can compute it. A FREEZE is as trustworthy as the commit
 that lands it, which in a repository is the spec's reviewed pull request.
 
-`sign` reads the intent from the working tree and the ADRs at the code repository's HEAD. It refuses a link, or
-anything else that is not a regular file, in the intent folder; a file there git ignores, which no commit would hold;
-an intent with no spec.md; an ADR folder HEAD lacks or holds a link in; and changes to an ADR folder that HEAD does
-not hold. It replaces an earlier FREEZE: signing again is how a changed intent is approved.
+Every side hashes the intent as git stores it, never as a working tree holds it: `sign` the blobs staged in the
+project's index, which the person's own git wrote, with its line-end and filter settings; `check` and the review the
+blobs of a commit. So no conversion can make them differ. `sign` and `check` without `--at` refuse an intent folder
+whose working tree holds changes not staged: the person stages the intent (`git add`) before signing. `sign` reads the
+ADRs at the code repository's HEAD. It refuses a link or a submodule in the intent folder; an intent with no spec.md;
+an ADR folder HEAD lacks or holds a link in; and changes to an ADR folder that HEAD does not hold. It replaces an
+earlier FREEZE: signing again is how a changed intent is approved.
 
-`check` reads the intent from the working tree or, with `--at`, from that commit of the project's own repository
-(the harness's, in a harness), and the ADRs from the folders FREEZE lists, at the commit it pins, never from the
-config. So an ADR merged later does not break a sign-off; it joins the intent at the feature's next sign-off.
+`check` reads the intent from the index or, with `--at`, from that commit of the project's own repository (the
+harness's, in a harness), and the ADRs from the folders FREEZE lists, at the commit it pins, never from the config. So an ADR merged later does not break a sign-off; it joins the intent at the feature's next sign-off.
 
 Every problem is one line naming its next step. Exits 1 when there are any, and 2 when it cannot run, a code
 repository that lacks the pinned commit included.
@@ -135,31 +138,48 @@ def _feature(feature: str) -> Path:
     return Path(spec_folder.intent_folder(feature))
 
 
-def intent_on_disk(folder: Path) -> dict[str, str]:
-    """The sha256 of every regular file under `folder` in the working tree, FREEZE aside, by its path there."""
+def intent_staged(folder: Path) -> dict[str, str]:
+    """The sha256 of every file under `folder` in the project's index, FREEZE aside, as git stores it, by its path
+    there. Refuses a link, a submodule, an unmerged file, and a folder whose working tree holds changes not staged."""
     for path in (*reversed(folder.parents[:-1]), folder):
         if path.is_symlink():
             raise Stop(1, f"`{path}` is a link; the intent tier is read only from folders of its own. Next step: "
                           "replace the link with the folder it points to, then run this again.")
     if not folder.is_dir():
         raise Stop(1, f"there is no `{folder}`, so there is no intent. Next step: name a feature that has one.")
-    found, refused = {}, []
-
-    def unreadable(exc):
-        raise exc  # os.walk would skip the folder, and the intent would lack its files
-    for top, dirs, files in os.walk(folder, onerror=unreadable):
-        for name in dirs + files:
-            path = Path(top, name)
-            relative = _text(path.relative_to(folder).as_posix(), f"`{folder}`")
-            if path.is_symlink() or (name in files and not path.is_file()):
-                refused.append(relative)
-            elif name in files and relative != NAME:
-                found[relative] = _sha256(path.read_bytes())
+    label = f"`{folder}`"
+    unstaged = [_text(p, label) for p in _listed(".", "diff", "--name-only", "-z", "--", folder.as_posix())]
+    unstaged += [_text(p, label) for p in _listed(".", "ls-files", "--others", "--exclude-standard", "-z", "--",
+                                                   folder.as_posix())]
+    unstaged = sorted(p for p in set(unstaged) if p != (folder / NAME).as_posix())
+    if unstaged:
+        raise Stop(1, f"{label} has changes not staged: {_shown(unstaged)}. FREEZE signs the intent as git stores it, "
+                      f"so it is read from what is staged. Next step: stage the intent (`git add {folder}`), then run "
+                      "this again.")
+    entries, refused = {}, []
+    for item in _listed(".", "ls-files", "-s", "-z", "--", folder.as_posix()):
+        meta, _, path = item.partition(b"\t")
+        mode, oid, stage = meta.decode("ascii").split(" ")
+        relative = _text(path, label)[len(folder.as_posix()) + 1:]
+        if mode not in _BLOB or stage != "0":
+            refused.append(relative)
+        elif relative != NAME:
+            entries[relative] = oid
     if refused:
-        raise Stop(1, f"`{folder}` holds what is neither a regular file nor a folder: {_shown(refused)}. A link is "
-                      "refused because it can point outside the intent. Next step: replace each with the file it "
-                      "stands for, or remove it, then run this again.")
-    return found
+        raise Stop(1, f"{label} holds links, submodules or unmerged files: {_shown(refused)}. A link is refused "
+                      "because it can point outside the intent. Next step: replace each with the file it stands for, "
+                      "or resolve it, and stage the folder, then run this again.")
+    hashes = _blob_hashes(".", entries.values())
+    return {path: hashes[oid] for path, oid in entries.items()}
+
+
+def _listed(root: str, *args: str) -> list[bytes]:
+    """The NUL-separated items a git command lists."""
+    done = _git(root, *args)
+    if done.returncode:
+        raise Stop(2, f"git could not run `git {args[0]}` in {_named(root)}: {_why(done)}. Next step: fix what it "
+                      "names, then run this again.")
+    return list(filter(None, done.stdout.split(b"\0")))
 
 
 def _is_tree(root: str, tree: str) -> bool:
@@ -254,16 +274,6 @@ def _uncommitted(root: str, folders: list[str]) -> list[str]:
     return [_in(root, _text(item[3:], "an ADR folder")) for item in filter(None, done.stdout.split(b"\0"))]
 
 
-def _ignored(folder: Path) -> list[str]:
-    """What git ignores in the intent folder: it would be signed but never reach a commit."""
-    done = _git(".", "status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all", "--",
-                folder.as_posix())
-    if done.returncode:
-        raise Stop(2, f"git could not read the status of `{folder}`: {_why(done)}. Next step: fix what it names, then "
-                      "sign again.")
-    return [_text(item[3:], f"`{folder}`") for item in filter(None, done.stdout.split(b"\0")) if item[:2] == b"!!"]
-
-
 def sign(feature: str) -> str:
     folder = _feature(feature)
     root = code_repository()
@@ -271,14 +281,10 @@ def sign(feature: str) -> str:
     freeze = folder / NAME
     if freeze.is_symlink() or (freeze.exists() and not freeze.is_file()):
         raise Stop(1, f"`{freeze}` is not a regular file. Next step: remove it, then sign again.")
-    intent = intent_on_disk(folder)
+    intent = intent_staged(folder)
     if "spec.md" not in intent:
-        raise Stop(1, f"`{folder}` holds no spec.md, so there is no intent to sign. Next step: write spec.md, then "
-                      "sign again.")
-    ignored = _ignored(folder)
-    if ignored:
-        raise Stop(1, f"git ignores {_shown(ignored)}, so it would be signed but never committed, and the intent at the "
-                      "commit would not check. Next step: remove it, or stop ignoring it, then sign again.")
+        raise Stop(1, f"`{folder}` holds no spec.md staged, so there is no intent to sign. Next step: write spec.md "
+                      f"and stage it (`git add {folder}`), then sign again.")
     head = _commit(root, "HEAD")
     if head is None:
         raise Stop(2, f"the code repository, {_named(root)}, has no commit at HEAD to read the ADRs at. Next step: "
@@ -379,8 +385,8 @@ def check(feature: str, at: str | None = None) -> str:
     root = code_repository()
     freeze = folder / NAME
     if at is None:
-        source = "the working tree"
-        intent = intent_on_disk(folder)
+        source = "the index"
+        intent = intent_staged(folder)
         if freeze.is_symlink() or not freeze.is_file():
             raise Stop(1, f"there is no FREEZE in `{folder}`: the intent is not signed. Next step: the person reads "
                           f"it and signs it (`{SIGN} {feature}`).")

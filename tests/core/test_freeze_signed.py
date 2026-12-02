@@ -24,9 +24,11 @@ class SignedByThePlanner(Case):
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return done.stdout + done.stderr
 
-    def tiers(self, root):
+    def tiers(self, root, *git_options: str):
+        """The feature's tiers written and staged, as the person stages the intent before signing it."""
         write(root, {f"specs/intent/{FEATURE}/{p}": t for p, t in INTENT_X.items()})
         write(root, {f"specs/design/{FEATURE}/{p}": t for p, t in DESIGN.items()})
+        git(root, *git_options, "add", "-A", "--", "specs")
 
     def adrs(self, root, ignore: str | None = None) -> str:
         """The code repository's first commit, which FREEZE pins: it is HEAD when the intent is signed."""
@@ -65,6 +67,21 @@ class SignedByThePlanner(Case):
         git(project, "checkout", "-q", FEATURE)
         git(project, "merge", "-q", "--no-edit", "main")
         self.refused(project, f"FREEZE of {FEATURE} does not match")
+
+    def test_line_ends_the_persons_git_converts(self):
+        """The person's git, with its own settings, stores the intent; whatever it converts, the review checks the
+        blobs it stored, which is what FREEZE signs."""
+        project = init(tempdir(self) / "project")
+        pinned = self.adrs(project, IGNORE)
+        (project / ".gitattributes").write_text("specs/**/*.md text eol=crlf\n")
+        self.tiers(project, "-c", "core.autocrlf=true")
+        self.freeze_py(project, "sign", FEATURE)
+        git(project, "-c", "core.autocrlf=true", "add", "-A")
+        git(project, "-c", "core.autocrlf=true", "commit", "-q", "-m", "spec")
+        self.freeze_py(project, "check", FEATURE, "--at", "HEAD")
+        git(project, "checkout", "-q", "-b", FEATURE)
+        commit(project, "code", {"a.py": "a = 2\n"})
+        self.assertEqual(self.bound(project)["warnings"], [])
 
     def test_a_harness(self):
         origin = init(tempdir(self) / "origin")

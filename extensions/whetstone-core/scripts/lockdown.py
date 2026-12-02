@@ -56,21 +56,26 @@ REEXPORT = f'export {ENV}="$(python3 -I -B .specify/extensions/whetstone-core/sc
 
 # Keys in your own or the project's settings that would let agents write, or reach, more than the flags allow. They
 # merge with the flags (or, for a key the flags do not set, apply as they are), so the flags cannot take them back.
-WIDENING = (("permissions.additionalDirectories", "gives the agents directories outside the working directory"),
-            ("sandbox.filesystem.allowWrite", "lets sandboxed commands write more paths"),
-            ("sandbox.filesystem.disabled", "turns the sandbox's file system isolation off"),
-            ("sandbox.excludedCommands", "runs the commands it names outside the sandbox"),
-            ("sandbox.network.allowAllUnixSockets", "lets sandboxed commands reach any local service through its socket"),
-            ("sandbox.network.httpProxyPort", "sends sandboxed commands' traffic to a proxy the deny rules do not govern"),
-            ("sandbox.network.socksProxyPort", "sends sandboxed commands' traffic to a proxy the deny rules do not govern"))
+WIDENING = (("permissions.additionalDirectories", "gives the agents directories outside the working directory"),)
+# The sandbox's settings a settings file may set: the four the flags set, whose values win over a file's, and those
+# that can only narrow the sandbox. allowedDomains opens no host: WebFetch(domain:*) puts every host on the denied
+# list, which no allowed domain lifts. Every other sandbox setting is refused, so a setting Claude Code adds later is
+# refused until it is known not to widen what a sandboxed command reaches.
+SANDBOX_ALLOWED = frozenset({
+    "sandbox.enabled", "sandbox.failIfUnavailable", "sandbox.allowUnsandboxedCommands",
+    "sandbox.autoAllowBashIfSandboxed", "sandbox.filesystem.denyRead", "sandbox.filesystem.denyWrite",
+    "sandbox.filesystem.allowManagedReadPathsOnly", "sandbox.network.deniedDomains", "sandbox.network.strictAllowlist",
+    "sandbox.network.allowManagedDomainsOnly", "sandbox.network.allowedDomains"})
 _WRITE_RULE = re.compile(r"\s*(Edit|Write|NotebookEdit)\s*(\(.*)?", re.S)
 
 # git, as the trusted steps call it: no user or system configuration, no hooks, no file system monitor. Replace refs
 # and grafts are ignored: anyone who can write the reviewed clone's .git/refs or .git/info could otherwise substitute
-# the blobs in the diff the agents review, or move the merge-base.
+# the blobs in the diff the agents review, or move the merge-base. With GIT_GRAFT_FILE set, git prints a deprecation
+# hint on every command that reads a commit; it is turned off, so an error built from git's first line shows the error.
 GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
            "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": "/dev/null"}
-GIT_OPTS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false")
+GIT_OPTS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false",
+            "-c", "advice.graftFileDeprecated=false")
 
 
 def git_cmd(*args: str) -> list[str]:
@@ -192,6 +197,15 @@ def _setting(doc, dotted: str):
     return doc
 
 
+def _leaves(doc: dict, prefix: str):
+    """Each setting under `prefix`, as its dotted key and value; an object is walked into."""
+    for key, value in doc.items():
+        if isinstance(value, dict) and value:
+            yield from _leaves(value, f"{prefix}.{key}")
+        else:
+            yield f"{prefix}.{key}", value
+
+
 def settings_files() -> list[Path]:
     """Your own settings file and the project's two, which Claude Code merges with the flags' inline settings."""
     user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
@@ -215,6 +229,11 @@ def settings_source_errors() -> list[str]:
         for key, why in WIDENING:
             if _setting(doc, key) not in (None, False, [], {}, 0, ""):
                 errors.append(f"{path} sets {key}, which {why}; remove it from that file")
+        sandbox = _setting(doc, "sandbox")
+        for key, value in _leaves(sandbox, "sandbox") if isinstance(sandbox, dict) else ():
+            if key not in SANDBOX_ALLOWED and value not in (None, False, [], {}, 0, ""):
+                errors.append(f"{path} sets {key}, a sandbox setting a review allows only when it narrows the sandbox; "
+                              "remove it from that file")
         allow = _setting(doc, "permissions.allow")
         for rule in allow if isinstance(allow, list) else []:
             if isinstance(rule, str) and _WRITE_RULE.fullmatch(rule) and rule != REQUIRED_ALLOW:

@@ -306,18 +306,20 @@ python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature
 python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py check <feature> [--at <commit>]
 ```
 
-`sign` writes `specs/intent/<feature>/FREEZE`. It records the sha256 of every file
-in the intent folder, the ADR folders, the commit of the code repository they were
-read at (its HEAD), the sha256 of every file in them at that commit, who signed
-(`$USER`) and when, and a hash over everything but the last two. It refuses a link
-or a file git ignores in the intent folder (no commit would hold it), a folder with
-no `spec.md`, an ADR folder HEAD lacks or holds a link in, and ADR changes HEAD does
-not hold. Signing again replaces the record: that is how you approve a changed
-intent. Commit the folder with its FREEZE.
+Stage the intent first (`git add specs/intent/<feature>`): `sign` signs what is
+staged, as git stores it, so your git's line-end and filter settings cannot make a
+commit of it differ from what you signed. `sign` writes `specs/intent/<feature>/FREEZE`.
+It records the sha256 of every file staged in the intent folder, the ADR folders,
+the commit of the code repository they were read at (its HEAD), the sha256 of every
+file in them at that commit, who signed (`$USER`) and when, and a hash over
+everything but the last two. It refuses changes in the intent folder you have not
+staged, a link, a folder with no `spec.md`, an ADR folder HEAD lacks or holds a link
+in, and ADR changes HEAD does not hold. Signing again replaces the record: that is
+how you approve a changed intent. Commit the folder with its FREEZE.
 
 `check` recomputes the record and names every file added, changed or removed. It
-reads the intent from the working tree, or with `--at` from that commit of the
-project's own repository. It reads the ADRs from the folders FREEZE lists, at the
+reads the intent from what is staged (and refuses changes not staged), or with
+`--at` from that commit of the project's own repository. It reads the ADRs from the folders FREEZE lists, at the
 commit it pins, never from the config: an ADR merged later breaks no sign-off, and
 joins a feature's intent at its next sign-off. It exits 1 on a difference, and 2
 when it cannot run, such as when the code repository lacks the pinned commit; then

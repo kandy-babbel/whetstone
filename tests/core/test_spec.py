@@ -231,8 +231,8 @@ class InRepo(Case):
     def test_a_spec_not_yet_approved(self):
         new = tiers(feature="124-new", signed="{}")
         project, _ = self.in_repo(branch="124-new", change={"a.py": "a = 2\n", **new})
-        self.refused(project, "the change adds 124-new, which is not at the merge-base")
-        self.refused(project, "merge it into base_ref first, or run with --input spec=none")
+        self.refused(project, "the change edits the intent tier (specs/intent/124-new/FREEZE, ")
+        self.refused(project, "land intent changes in a change of their own, with a new FREEZE")
         # A change that touches only specs/ is the spec's own pull request: reviewed with no spec bound.
         project, _ = self.in_repo(branch="124-new", change=new)
         b = self.bound(project)
@@ -241,10 +241,19 @@ class InRepo(Case):
         self.assertIsNone(b["adr"])
         self.assertFalse((project / OUT).exists())
 
+    def test_a_change_that_edits_any_intent_alongside_code_whatever_is_bound(self):
+        other = {"a.py": "a = 2\n", "specs/intent/9-other/spec.md": "# Rewritten\n"}
+        for spec_input in ("auto", "none"):
+            with self.subTest(spec_input):
+                project, _ = self.in_repo(change=other)
+                self.refused(project, "the change edits the intent tier (specs/intent/9-other/spec.md)", spec_input)
+        project, _ = self.in_repo(branch="7-fix", change=other)
+        self.refused(project, "the change edits the intent tier (specs/intent/9-other/spec.md)")
+
     def test_a_change_that_edits_its_own_intent(self):
         edit = {f"specs/intent/{FEATURE}/spec.md": "# Add login\n\nAnything goes.\n"}
         project, _ = self.in_repo(change={"a.py": "a = 2\n", **edit})
-        self.refused(project, f"the change edits the intent it is graded against (specs/intent/{FEATURE}/spec.md)")
+        self.refused(project, f"the change edits the intent tier (specs/intent/{FEATURE}/spec.md) alongside other")
         project, _ = self.in_repo(change=edit)
         b = self.bound(project)
         self.assertEqual((b["feature"], b["kind"]), (FEATURE, "spec-change"))
@@ -381,6 +390,11 @@ class Harness(Case):
         for name, text in ADR.items():
             self.assertEqual((harness / OUT / "adr" / name).read_text(), text)
         self.assertEqual((harness / OUT / "intent" / "spec.md").read_text(), INTENT["spec.md"])
+
+    def test_the_code_repositorys_own_specs_folder_is_not_the_intent_tier(self):
+        harness, _ = self.harness()
+        commit(harness / "repo", "its own specs", {"specs/intent/9-other/spec.md": "# Theirs\n"})
+        self.assertEqual(self.bound(harness)["feature"], FEATURE)
 
     def test_spec_ref_is_what_counts(self):
         harness, _ = self.harness()
