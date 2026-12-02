@@ -26,7 +26,7 @@ inputs:
   spec_dir:
     type: string
     required: true
-    prompt: "Spec folder, specs/<issue>-<short-name>"
+    prompt: "The feature's intent folder, specs/intent/<issue>-<short-name>"
   # Never read from whether a folder was given: every run is given one.
   kind:
     type: string

@@ -32,11 +32,11 @@ from premise_report import NO_SPEC, NOT_WORTH_DOING, WRITE
 DRIVER = SCRIPTS / "drive.py"
 import drive  # noqa: E402
 
-SPEC_DIR = "specs/7-demo"
-NEW = "specs/7-new"
+SPEC_DIR = "specs/intent/7-demo"
+NEW = "specs/intent/7-new"
 ISSUE = "7"
 ISSUE_TEXT = "https://github.test/acme/demo/issues/7\n# Demo\n"
-FOLDER_FORM = "specs/<issue>-<short-name>"
+FOLDER_FORM = "specs/intent/<issue>-<short-name>"
 # What the skill writes for a rescope: the issue's title and description, then the open decision.
 RESCOPE = ("https://github.test/acme/demo/issues/7\n# Demo\n\nThe gate fails on main.\n\n"
            "Open decision: which store keeps the binding?")
@@ -150,7 +150,8 @@ class Project:
         return [(c["env"], c["prompt"]) for c in map(json.loads, self.given.read_text().splitlines())]
 
     def folders(self):
-        specs = self.root / "specs"
+        """The intent folders: only a step of the run writes one."""
+        specs = self.root / "specs" / "intent"
         return sorted(p.name for p in specs.iterdir()) if specs.is_dir() else []
 
     def stand_in(self, name, script):
@@ -267,8 +268,8 @@ class Rescope(unittest.TestCase):
         self.assertIn("does not start with `8-`", stderr)
 
     def test_a_rescope_while_the_issue_has_a_second_folder_is_refused_naming_it(self):
-        self.project.add_folder("specs/7-other")
-        self.assertIn("specs/7-other", self.refused(ISSUE))
+        self.project.add_folder("specs/intent/7-other")
+        self.assertIn("specs/intent/7-other", self.refused(ISSUE))
 
     def test_a_rescope_of_a_folder_that_does_not_exist_is_refused(self):
         self.project = Project(spec_text=None)
@@ -312,9 +313,10 @@ class Scope(unittest.TestCase):
                 self.assertEqual(self.project.runs(), [])
 
     def test_a_folder_not_of_the_form_or_not_numbered_for_the_issue_fails_the_run_before_anything_is_written(self):
-        for folder, said in (("7-new", FOLDER_FORM), ("specs/7_new", FOLDER_FORM), ("specs/7-New", FOLDER_FORM),
-                             ("specs/7-new/x", FOLDER_FORM), ("dev/planner/specs/7-new", FOLDER_FORM),
-                             ("specs/07-new", "does not start with `7-`"), ("specs/8-new", "does not start with `7-`")):
+        for folder, said in (("7-new", FOLDER_FORM), ("specs/7-new", FOLDER_FORM), ("specs/design/7-new", FOLDER_FORM),
+                             ("specs/intent/7_new", FOLDER_FORM), ("specs/intent/7-New", FOLDER_FORM),
+                             ("specs/intent/7-new/x", FOLDER_FORM), ("dev/planner/specs/intent/7-new", FOLDER_FORM),
+                             ("specs/intent/07-new", FOLDER_FORM), ("specs/intent/8-new", "does not start with `7-`")):
             with self.subTest(folder=folder):
                 self.assert_refused(self.start(folder), said)
                 self.assertEqual(self.project.folders(), [])
@@ -327,9 +329,14 @@ class Scope(unittest.TestCase):
                 self.assertEqual(self.project.folders(), ["7-demo"])
 
     def test_folders_of_other_issues_do_not_refuse_a_new_scope(self):
-        for folder in ("specs/70-x", "specs/17-y", "specs/007-old"):
+        for folder in ("specs/intent/70-x", "specs/design/17-y", "specs/70-old"):
             self.project.add_folder(folder)
         self.assertEqual(self.start()["step"], "premise")
+
+    def test_an_issue_with_a_folder_in_the_0_9_0_layout_fails_the_run_naming_the_move(self):
+        self.project.add_folder("specs/7-old")
+        self.assert_refused(self.start(), "`specs/7-old`", "0.9.0", "`specs/intent/`", "`specs/design/`")
+        self.assertEqual(self.project.folders(), [])
 
 
 class Preflight(unittest.TestCase):
@@ -785,9 +792,10 @@ class AfterGrill(unittest.TestCase):
         """The folder input is the one source of the folder: feature.json is written for Spec Kit's own commands."""
         self.project = Project("# Demo\n\n[NEEDS CLARIFICATION: which store?]\n")
         self.addCleanup(self.project.close)
-        self.project.add_folder("specs/8-other", TRACED)
+        self.project.add_folder("specs/intent/8-other", TRACED)
         _, started = self.project.drive("rescope", self.project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
-        (self.project.root / ".specify" / "feature.json").write_text(json.dumps({"feature_directory": "specs/8-other"}))
+        feature = {"feature_directory": "specs/intent/8-other"}
+        (self.project.root / ".specify" / "feature.json").write_text(json.dumps(feature))
         proc, report = self.project.verdict(started["run_id"], "grill", "approve")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual((report["status"], report["step"]), ("failed", "no-open-markers"), report)
@@ -917,7 +925,7 @@ class Premise(unittest.TestCase):
 
     def test_an_issue_judged_to_need_no_spec_is_not_scoped_again(self):
         self.stop(NO_SPEC)
-        proc, report = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, "specs/7-other")
+        proc, report = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, "specs/intent/7-other")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual((report["status"], report["step"]), ("failed", "check-folder"), report)
         self.assertIn(f"`rescope {NEW} #{ISSUE}`", report["stderr"])

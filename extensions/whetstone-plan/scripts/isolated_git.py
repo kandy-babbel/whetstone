@@ -22,3 +22,8 @@ def env() -> dict:
 def run(*args: str) -> subprocess.CompletedProcess:
     """git with the rules above, in the working directory; output as text, git's exit status left to the caller."""
     return subprocess.run(["git", *OPTS, *args], capture_output=True, text=True, env=env())
+
+
+def raw(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """As run(), with bytes in and out: paths and file contents need not be text."""
+    return subprocess.run(["git", *OPTS, *args], input=stdin, capture_output=True, env=env())

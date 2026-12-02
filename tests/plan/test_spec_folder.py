@@ -5,6 +5,7 @@ The checks are pure: they are handed what the project's `specs/`, the folder's s
 hold, and read nothing.
 """
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -18,7 +19,10 @@ from premise_report import NO_SPEC
 from test_premise_report import report
 from test_rootcause import SPEC
 
-FORM = "specs/<issue>-<short-name>"
+FORM = "specs/intent/<issue>-<short-name>"
+# K1: the form of a feature's name.
+FEATURE = re.compile(r"^[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*$")
+GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "init.defaultBranch=main")
 
 
 def problems(folder, issue, kind, existing, project=""):
@@ -26,103 +30,161 @@ def problems(folder, issue, kind, existing, project=""):
     return spec_folder.problems(folder, issue, kind, existing, project)
 
 
+class Layout(unittest.TestCase):
+    """A feature is `<issue>-<short-name>`: its intent in specs/intent/<feature>/, its design in
+    specs/design/<feature>/."""
+
+    def test_the_tiers_of_a_feature(self):
+        self.assertEqual(spec_folder.intent_folder("7-demo"), "specs/intent/7-demo")
+        self.assertEqual(spec_folder.design_folder("7-demo"), "specs/design/7-demo")
+
+    def test_a_feature_name_is_the_issue_number_as_github_writes_it_then_a_short_name(self):
+        for name in ("7-x", "79-spec-folder-by-issue", "7-a1-b2", "10-0", "7", "07-x", "0-x", "7-", "7-X", "7-a_b",
+                     "7-a--b", "7--a", "7-a-", "x-7", "7-a b", "7-x/y", "", "-7-x", "7-x\n"):
+            with self.subTest(name=name):
+                self.assertEqual(bool(spec_folder.FEATURE.fullmatch(name)), bool(FEATURE.fullmatch(name)))
+        # `$` alone would let a trailing newline through.
+        self.assertIsNone(spec_folder.FEATURE.fullmatch("7-x\n"))
+
+
 class Check(unittest.TestCase):
-    """problems(folder, issue, kind, existing): `existing` maps each folder name in `specs/` to whether it holds a
-    spec.md."""
+    """problems(folder, issue, kind, existing): `existing` maps each feature folder under `specs/` (either tier, or
+    0.9.0's `specs/<feature>`) to whether it holds a spec.md."""
 
     def assert_one_problem(self, found, *said):
         self.assertEqual(len(found), 1, found)
         for phrase in (*said, "Next step:"):
             self.assertIn(phrase, found[0])
 
-    def test_a_new_folder_named_by_its_issue_passes(self):
-        for folder, issue in (("specs/79-spec-folder-by-issue", "79"), ("specs/7-a1-b2", "7"), ("specs/7-x", "7")):
+    def test_a_new_intent_folder_named_by_its_issue_passes(self):
+        for folder, issue in (("specs/intent/79-spec-folder-by-issue", "79"), ("specs/intent/7-a1-b2", "7"),
+                              ("specs/intent/7-x", "7")):
             with self.subTest(folder):
                 self.assertEqual(problems(folder, issue, "new", {}), [])
 
     def test_a_folder_not_of_the_form_is_refused_naming_the_form(self):
+        """Only the intent folder starts a run: not the design folder, and not 0.9.0's `specs/<feature>`."""
         for kind in ("new", "rescope"):
-            for folder in ("79-x", "specs/79-", "specs/79", "specs/79-X", "specs/79-a_b", "specs/79-a b",
-                           "specs/79-a--b", "specs/79--a", "specs/79-a-", "specs/79-x/y", "specs/../79-x",
-                           "dev/planner/specs/79-x", "specs/x-79", "specs/", "", "specs/79-x'; touch PWNED; '"):
+            for folder in ("79-x", "specs/79-x", "specs/design/79-x", "intent/79-x", "specs/intent/79-",
+                           "specs/intent/79", "specs/intent/79-X", "specs/intent/79-a_b", "specs/intent/79-a b",
+                           "specs/intent/79-a--b", "specs/intent/79--a", "specs/intent/79-a-", "specs/intent/79-x/y",
+                           "specs/intent/../79-x", "dev/planner/specs/intent/79-x", "specs/intent/x-79",
+                           "specs/intent/079-x", "specs/intent/", "", "specs/intent/79-x'; touch PWNED; '"):
                 with self.subTest(kind=kind, folder=folder):
-                    self.assert_one_problem(problems(folder, "79", kind, {"79-x": True}), FORM)
+                    self.assert_one_problem(problems(folder, "79", kind, {"specs/intent/79-x": True}), FORM)
 
     def test_a_folder_numbered_for_another_issue_is_refused_naming_the_prefix_it_needs(self):
-        """The number is the issue's as GitHub writes it: no padding, and the hyphen is part of the prefix."""
+        """The hyphen is part of the prefix."""
         for kind in ("new", "rescope"):
-            for folder, issue in (("specs/079-x", "79"), ("specs/79-x", "7"), ("specs/7-x", "79")):
+            for folder, issue in (("specs/intent/79-x", "7"), ("specs/intent/7-x", "79")):
                 with self.subTest(kind=kind, folder=folder, issue=issue):
-                    name = folder.removeprefix("specs/")
-                    self.assert_one_problem(problems(folder, issue, kind, {name: True}),
+                    self.assert_one_problem(problems(folder, issue, kind, {folder: True}),
                                             f"does not start with `{issue}-`")
 
-    def test_a_new_scope_of_an_issue_that_has_a_folder_is_refused_naming_the_rescope_form(self):
-        for folder in ("specs/7-other", "specs/7-demo"):
-            for holds_spec in (True, False):
-                with self.subTest(folder=folder, holds_spec=holds_spec):
-                    self.assert_one_problem(problems(folder, "7", "new", {"7-demo": holds_spec}),
-                                            "`rescope specs/7-demo #7`")
+    def test_a_new_scope_of_an_issue_that_has_a_folder_in_either_tier_is_refused_naming_the_rescope_form(self):
+        for existing in ({"specs/intent/7-demo": True}, {"specs/intent/7-demo": False},
+                         {"specs/design/7-demo": False}, {"specs/intent/7-demo": True, "specs/design/7-demo": False}):
+            for folder in ("specs/intent/7-other", "specs/intent/7-demo"):
+                with self.subTest(folder=folder, existing=existing):
+                    self.assert_one_problem(problems(folder, "7", "new", existing),
+                                            "`rescope specs/intent/7-demo #7`")
+
+    def test_an_issue_with_a_folder_in_the_0_9_0_layout_is_refused_naming_the_move(self):
+        for kind in ("new", "rescope"):
+            existing = {"specs/7-demo": True, "specs/intent/7-demo": True}
+            with self.subTest(kind=kind):
+                self.assert_one_problem(problems("specs/intent/7-demo", "7", kind, existing),
+                                        "0.9.0", "`specs/7-demo`", "`specs/intent/`", "`specs/design/`", "README")
 
     def test_every_refusal_names_its_folders_from_the_checkout_the_project_is_in(self):
         """A rescope's folder is read from the checkout, so a refusal names every folder from there."""
         cases = {
-            "form": (("specs/7_x", "7", "new", {}), ["`dev/x/specs/7_x`"]),
-            "not this issue": (("specs/8-x", "7", "new", {}), ["`dev/x/specs/8-x`"]),
-            "rescope form": (("specs/7-x", "7", "new", {"7-demo": True}), ["`rescope dev/x/specs/7-demo #7`"]),
-            "no spec.md": (("specs/7-demo", "7", "rescope", {"7-demo": False}), ["`dev/x/specs/7-demo`"]),
-            "besides and other folders": (("specs/7-demo", "7", "rescope", {"7-demo": True, "7-other": True}),
-                                          ["besides `dev/x/specs/7-demo`", "`dev/x/specs/7-other`"]),
+            "form": (("specs/intent/7_x", "7", "new", {}), ["`dev/x/specs/intent/7_x`"]),
+            "not this issue": (("specs/intent/8-x", "7", "new", {}), ["`dev/x/specs/intent/8-x`"]),
+            "rescope form": (("specs/intent/7-x", "7", "new", {"specs/design/7-demo": False}),
+                             ["`rescope dev/x/specs/intent/7-demo #7`"]),
+            "old layout": (("specs/intent/7-x", "7", "new", {"specs/7-demo": True}),
+                           ["`dev/x/specs/7-demo`", "`dev/x/specs/intent/`"]),
+            "no spec.md": (("specs/intent/7-demo", "7", "rescope", {"specs/intent/7-demo": False}),
+                           ["`dev/x/specs/intent/7-demo`"]),
+            "besides and other folders": (("specs/intent/7-demo", "7", "rescope",
+                                           {"specs/intent/7-demo": True, "specs/design/7-other": True}),
+                                          ["besides `dev/x/specs/intent/7-demo`", "`dev/x/specs/design/7-other`"]),
         }
         for refusal, (args, said) in cases.items():
             with self.subTest(refusal):
                 self.assert_one_problem(problems(*args, project="dev/x/"), *said)
 
     def test_a_rescope_of_the_issues_one_folder_passes_in_a_project_under_the_checkout(self):
-        self.assertEqual(problems("specs/7-demo", "7", "rescope", {"7-demo": True, "8-other": True},
-                                  project="dev/x/"), [])
+        self.assertEqual(problems("specs/intent/7-demo", "7", "rescope",
+                                  {"specs/intent/7-demo": True, "specs/intent/8-other": True}, project="dev/x/"), [])
 
     def test_folders_of_other_issues_do_not_refuse_a_new_scope(self):
-        existing = {"70-x": True, "17-y": True, "8-z": True, "007-old": True, "7": True}
-        self.assertEqual(problems("specs/7-demo", "7", "new", existing), [])
+        existing = {f"{parent}/{name}": True for parent in ("specs", "specs/intent", "specs/design")
+                    for name in ("70-x", "17-y", "8-z", "007-old")}
+        self.assertEqual(problems("specs/intent/7-demo", "7", "new", existing), [])
 
-    def test_a_rescope_of_the_issues_own_folder_passes(self):
-        self.assertEqual(problems("specs/7-demo", "7", "rescope", {"7-demo": True, "8-other": True}), [])
+    def test_a_rescope_of_the_issues_own_folder_passes_beside_its_design_folder(self):
+        existing = {"specs/intent/7-demo": True, "specs/design/7-demo": False, "specs/intent/8-other": True}
+        self.assertEqual(problems("specs/intent/7-demo", "7", "rescope", existing), [])
 
     def test_a_rescope_of_a_folder_with_no_spec_md_is_refused(self):
-        for existing in ({}, {"7-demo": False}):
+        for existing in ({}, {"specs/intent/7-demo": False}, {"specs/design/7-demo": True}):
             with self.subTest(existing=existing):
-                self.assert_one_problem(problems("specs/7-demo", "7", "rescope", existing),
-                                        "specs/7-demo", "spec.md")
+                self.assert_one_problem(problems("specs/intent/7-demo", "7", "rescope", existing),
+                                        "specs/intent/7-demo", "spec.md")
 
     def test_a_rescope_of_another_issues_folder_is_refused_saying_its_name_does_not_start_with_the_issue(self):
-        self.assert_one_problem(problems("specs/7-demo", "8", "rescope", {"7-demo": True}),
-                                "specs/7-demo", "does not start with `8-`")
+        self.assert_one_problem(problems("specs/intent/7-demo", "8", "rescope", {"specs/intent/7-demo": True}),
+                                "specs/intent/7-demo", "does not start with `8-`")
 
-    def test_a_rescope_while_the_issue_has_a_second_folder_is_refused_naming_it(self):
-        found = problems("specs/7-demo", "7", "rescope", {"7-demo": True, "7-other": False})
-        self.assert_one_problem(found, "specs/7-other")
+    def test_a_rescope_while_the_issue_has_a_second_feature_in_either_tier_is_refused_naming_it(self):
+        for other in ("specs/intent/7-other", "specs/design/7-other"):
+            with self.subTest(other=other):
+                found = problems("specs/intent/7-demo", "7", "rescope", {"specs/intent/7-demo": True, other: False})
+                self.assert_one_problem(found, other)
 
     def test_an_issue_that_is_not_a_number_as_github_writes_it_is_refused(self):
         for issue in ("", "07", "x", "#7", "7 "):
             with self.subTest(issue=issue):
-                self.assert_one_problem(problems("specs/7-demo", issue, "new", {}), "issue")
+                self.assert_one_problem(problems("specs/intent/7-demo", issue, "new", {}), "issue")
 
     def test_a_kind_other_than_new_or_rescope_cannot_be_checked(self):
         with self.assertRaises(ValueError):
-            problems("specs/7-demo", "7", "", {})
+            problems("specs/intent/7-demo", "7", "", {})
 
 
 class Cli(unittest.TestCase):
+    def run_check(self, cwd, *args, env=None):
+        return subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", *args], cwd=cwd, env=env,
+                              capture_output=True, text=True)
+
     def test_a_check_outside_a_git_checkout_cannot_run_and_says_why(self):
         """The project's folder in the checkout comes from git, so git's own reason is what the step shows."""
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         with tempfile.TemporaryDirectory() as outside:
-            done = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", "specs/7-x", "7", "new"],
-                                  cwd=outside, env={**env, "GIT_CEILING_DIRECTORIES": str(Path(outside).parent)},
-                                  capture_output=True, text=True)
+            done = self.run_check(outside, "specs/intent/7-x", "7", "new",
+                                  env={**env, "GIT_CEILING_DIRECTORIES": str(Path(outside).parent)})
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertIn("not a git repository", done.stderr)
+
+    def test_the_script_reads_both_tiers_and_the_old_layout_from_the_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run([*GIT, "init", "-q", str(root)], check=True)
+            for folder, spec in (("specs/intent/7-demo", SPEC.format(section="Not a defect report.")),
+                                 ("specs/design/8-x", None), ("specs/9-old", "# Old\n"), ("specs/intent/notes", None)):
+                (root / folder).mkdir(parents=True)
+                if spec is not None:
+                    (root / folder / "spec.md").write_text(spec)
+            for args, code, said in ((("specs/intent/7-demo", "7", "rescope"), 0, '{"starts_at": "grill"}'),
+                                     (("specs/intent/8-y", "8", "new"), 1, "`rescope specs/intent/8-x #8`"),
+                                     (("specs/intent/9-new", "9", "new"), 1, "`specs/9-old`"),
+                                     (("specs/intent/10-new", "10", "new"), 0, '{"starts_at": "premise"}')):
+                with self.subTest(args=args):
+                    done = self.run_check(root, *args)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn(said, done.stdout + done.stderr)
 
 
 class StartsAt(unittest.TestCase):
@@ -144,39 +206,41 @@ class Recorded(unittest.TestCase):
     ROOTS = ("/work/demo", "/home/me/demo")
 
     def test_the_folder_the_run_was_given_passes(self):
-        self.assertEqual(spec_folder.recorded_problems("specs/7-new", "specs/7-new"), [])
+        self.assertEqual(spec_folder.recorded_problems("specs/intent/7-new", "specs/intent/7-new"), [])
 
     def test_the_folder_written_from_the_project_root_or_with_a_leading_dot_passes(self):
         """Spec Kit asks for the resolved path, and its own scripts drop the root's absolute path."""
-        for recorded in ("./specs/7-new", "././specs/7-new", "/work/demo/specs/7-new", "/home/me/demo/specs/7-new",
-                         "/work/demo/./specs/7-new"):
+        for recorded in ("./specs/intent/7-new", "././specs/intent/7-new", "/work/demo/specs/intent/7-new",
+                         "/home/me/demo/specs/intent/7-new", "/work/demo/./specs/intent/7-new"):
             with self.subTest(recorded=recorded):
-                self.assertEqual(spec_folder.recorded_problems("specs/7-new", recorded, self.ROOTS), [])
+                self.assertEqual(spec_folder.recorded_problems("specs/intent/7-new", recorded, self.ROOTS), [])
 
     def test_another_folder_written_either_way_is_refused(self):
-        for recorded in ("./specs/7-other", "/work/demo/specs/7-other", "/elsewhere/specs/7-new",
-                         "/work/demo2/specs/7-new", "/work/demospecs/7-new"):
+        for recorded in ("./specs/intent/7-other", "/work/demo/specs/intent/7-other",
+                         "/elsewhere/specs/intent/7-new", "/work/demo2/specs/intent/7-new",
+                         "/work/demospecs/intent/7-new"):
             with self.subTest(recorded=recorded):
-                self.assertEqual(len(spec_folder.recorded_problems("specs/7-new", recorded, self.ROOTS)), 1)
+                self.assertEqual(len(spec_folder.recorded_problems("specs/intent/7-new", recorded, self.ROOTS)), 1)
 
     def test_the_script_takes_the_folder_named_by_the_projects_absolute_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root / ".specify").mkdir()
-            for recorded, code in ((f"{root}/specs/7-new", 0), ("./specs/7-new", 0), (f"{root}/specs/7-x", 1)):
+            for recorded, code in ((f"{root}/specs/intent/7-new", 0), ("./specs/intent/7-new", 0),
+                                   (f"{root}/specs/intent/7-x", 1)):
                 with self.subTest(recorded=recorded):
                     (root / ".specify" / "feature.json").write_text(f'{{"feature_directory": "{recorded}"}}')
-                    proc = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "recorded", "specs/7-new"], cwd=root,
-                                          capture_output=True, text=True)
+                    proc = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "recorded", "specs/intent/7-new"],
+                                          cwd=root, capture_output=True, text=True)
                     self.assertEqual(proc.returncode, code, proc.stderr)
 
     def test_another_folder_or_none_is_refused_naming_both_and_the_next_step(self):
-        for recorded, said in (("specs/001-new", "`specs/001-new`"), ("specs/7-new/", "`specs/7-new/`"),
-                               (None, "no folder")):
+        for recorded, said in (("specs/001-new", "`specs/001-new`"),
+                               ("specs/intent/7-new/", "`specs/intent/7-new/`"), (None, "no folder")):
             with self.subTest(recorded=recorded):
-                found = spec_folder.recorded_problems("specs/7-new", recorded)
+                found = spec_folder.recorded_problems("specs/intent/7-new", recorded)
                 self.assertEqual(len(found), 1, found)
-                for phrase in (said, "`specs/7-new`", "Next step:"):
+                for phrase in (said, "`specs/intent/7-new`", "Next step:"):
                     self.assertIn(phrase, found[0])
 
 

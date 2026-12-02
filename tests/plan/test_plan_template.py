@@ -40,10 +40,25 @@ def composed_plan() -> str:
     return (feature / "plan.md").read_text()
 
 
+def composed(name: str) -> str:
+    """A template as Spec Kit resolves it."""
+    return subprocess.run(["bash", ".specify/scripts/bash/resolve-template.sh", name], cwd=PROJECT.name,
+                          check=True, capture_output=True, text=True).stdout
+
+
 def composed_spec_template() -> str:
     """The spec template as speckit.specify resolves it."""
-    return subprocess.run(["bash", ".specify/scripts/bash/resolve-template.sh", "spec-template"], cwd=PROJECT.name,
-                          check=True, capture_output=True, text=True).stdout
+    return composed("spec-template")
+
+
+def headings(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("## ")]
+
+
+# An intent item's id, and what a requirement's `Serves:` cites: an intent id, or an ADR by its path.
+INTENT_ID = re.compile(r"^- \*\*(?P<id>(?:AS|SC)-[0-9]{3})\*\*: ", re.MULTILINE)
+REQUIREMENT = re.compile(r"^- \*\*FR-[0-9]{3}\*\*: .+\. Serves: (?P<cites>.+)$")
+CITE = re.compile(r"(?:AS|SC)-[0-9]{3}|ADR [^\s,]+\.md")
 
 
 def installed_skill_carries(command: str) -> bool:
@@ -82,6 +97,60 @@ class SpecTemplate(unittest.TestCase):
 
     def test_the_installed_specify_command_says_where_the_premise_answers_come_from(self):
         self.assertTrue(installed_skill_carries("speckit.specify"), "speckit-specify lacks the settled-design preset")
+
+
+class IntentSpecTemplate(unittest.TestCase):
+    """The intent tier's spec.md: what must be true once the change is done, and nothing of the design."""
+
+    def test_it_holds_acceptance_scenarios_success_criteria_and_non_goals(self):
+        self.assertEqual(headings(composed("intent-spec-template")),
+                         ["## Acceptance scenarios", "## Success criteria", "## Non-goals"])
+
+    def test_every_scenario_and_criterion_has_an_id_numbered_from_001(self):
+        text = composed("intent-spec-template")
+        ids = INTENT_ID.findall(text)
+        self.assertEqual(ids, ["AS-001", "AS-002", "SC-001", "SC-002"])
+        for heading, prefix in (("## Acceptance scenarios", "AS-"), ("## Success criteria", "SC-")):
+            with self.subTest(heading=heading):
+                section = text.split(heading, 1)[1].split("\n## ", 1)[0]
+                self.assertTrue(all(i.startswith(prefix) for i in INTENT_ID.findall(section)))
+
+    def test_it_asks_for_no_requirement_design_or_root_cause(self):
+        """Its comments say what it leaves to the design tier; outside them, nothing asks for it."""
+        text = re.sub(r"<!--.*?-->", "", composed("intent-spec-template"), flags=re.DOTALL)
+        self.assertNotRegex(text, r"FR-[0-9]{3}|(?i:requirement)|User Story|NEEDS CLARIFICATION")
+        self.assertNotIn(rootcause.HEADING, text)
+        self.assertNotIn("## Why this is worth doing", text)
+
+
+class RequirementsTemplate(unittest.TestCase):
+    """The design tier's requirements.md: each requirement cites what in the intent it serves."""
+
+    def test_every_requirement_cites_scenarios_criteria_or_adrs(self):
+        text = composed("requirements-template")
+        self.assertEqual(headings(text), ["## Functional requirements"])
+        lines = [line for line in text.split("## Functional requirements", 1)[1].splitlines() if line.startswith("- ")]
+        self.assertTrue(lines)
+        cited = set()
+        for line in lines:
+            with self.subTest(line=line):
+                found = REQUIREMENT.fullmatch(line)
+                self.assertIsNotNone(found)
+                for cite in found["cites"].split(", "):
+                    self.assertRegex(cite, f"^(?:{CITE.pattern})$")
+                    cited.add(cite.split(" ")[0][:3])
+        self.assertEqual(cited, {"AS-", "SC-", "ADR"})
+
+    def test_the_ids_it_cites_are_the_ones_the_intent_template_numbers(self):
+        intent = set(INTENT_ID.findall(composed("intent-spec-template")))
+        cited = set(re.findall(r"(?:AS|SC)-[0-9]{3}", composed("requirements-template")))
+        self.assertLessEqual(cited, intent)
+
+    def test_the_format_it_teaches_is_the_one_its_lines_follow(self):
+        """The comment spells the `Serves:` grammar a traceability check reads."""
+        text = composed("requirements-template")
+        for said in ("`Serves:`", "`AS-001`", "`SC-001`", "`ADR docs/adr/0007-short-title.md`"):
+            self.assertIn(said, text)
 
 
 class PlanTemplate(unittest.TestCase):

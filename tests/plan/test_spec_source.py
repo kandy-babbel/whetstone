@@ -108,7 +108,9 @@ class ScopeSkill(unittest.TestCase):
 
     def test_a_new_scope_picks_its_folder_once_from_one_to_four_words_of_the_issue_title(self):
         new_scope = self.new_scope()
-        self.assertIn("`SPEC_DIR` is `specs/<ISSUE>-<short name>`, picked once, here", new_scope)
+        self.assertIn("`FEATURE` is `<ISSUE>-<short name>`, and `SPEC_DIR` is `specs/intent/<ISSUE>-<short name>`, "
+                      "the feature's intent folder, picked once, here", new_scope)
+        self.assertIn("The feature's design folder is `specs/design/<FEATURE>`.", new_scope)
         self.assertIn("`<short name>` is 1 to 4 words of the issue title, lowercased, each a run of `[a-z0-9]`, "
                       "joined by single hyphens", new_scope)
         self.assertLess(new_scope.index("gh issue view"), new_scope.index("`<short name>` is 1 to 4 words"))
@@ -116,6 +118,11 @@ class ScopeSkill(unittest.TestCase):
     def test_a_title_with_no_word_stops_before_anything_is_written_saying_to_retitle_the_issue(self):
         self.assertIn("A title with no such word: stop before writing anything, and tell the person to retitle the "
                       "issue.", self.new_scope())
+
+    def test_a_rescope_takes_an_intent_folder_and_sends_a_0_9_0_folder_to_be_moved(self):
+        self.assertIn("`SPEC_DIR` is the folder, `specs/intent/<feature>`.", self.rescope())
+        said = [s for s in re.split(r"(?<=\.)\s+", squashed(COMMAND)) if s.startswith("A folder in 0.9.0's layout")]
+        self.assertTrue([s for s in said if "`specs/<feature>`" in s and "README" in s and "stop" in s], said)
 
     def test_a_rescope_writes_the_issue_as_first_stated_then_the_open_decision(self):
         """The folder may hold the wrong scope: the issue is read again from GitHub, not taken from the folder."""
@@ -220,12 +227,17 @@ class Drift(unittest.TestCase):
         spec = yaml.safe_load(WORKFLOW.read_text())["inputs"]["spec"]
         self.assertEqual(spec["prompt"], "The issue: its URL, title and body")
 
-    def test_a_wrapping_template_says_it_wraps(self):
+    def test_a_template_says_how_it_changes_spec_kits_or_that_it_adds_one(self):
+        """A template Spec Kit does not ship replaces nothing, so it says it adds one."""
+        spec_kits = ("spec-template", "plan-template", "tasks-template", "checklist-template", "constitution-template")
         preset = yaml.safe_load((REPO / "presets" / "whetstone-settled-design" / "preset.yml").read_text())
         for template in (t for t in preset["provides"]["templates"] if t["type"] == "template"):
             with self.subTest(name=template["name"]):
-                verb = template["description"].split()[0]
-                self.assertEqual(verb.lower(), template["strategy"], template)
+                verb = template["description"].split()[0].lower()
+                if template["name"] in spec_kits:
+                    self.assertEqual(verb, template["strategy"], template)
+                else:
+                    self.assertEqual((verb, template["strategy"]), ("add", "replace"), template)
 
     def test_no_script_cites_the_project_it_was_ported_from(self):
         for script in (REPO / "extensions" / "whetstone-plan" / "scripts").glob("*.py"):

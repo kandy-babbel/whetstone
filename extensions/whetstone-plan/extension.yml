@@ -10,6 +10,10 @@ extension:
 requires:
   speckit_version: '>=1.3.3'
 provides:
+  config:
+  - name: whetstone-plan-config.yml
+    template: whetstone-plan-config.template.yml
+    description: The ADR folders of the repository the work is on
   scripts:
   - name: drive
     file: scripts/drive.py
@@ -24,7 +28,8 @@ provides:
     runtimes: *id001
   - name: spec-folder
     file: scripts/spec_folder.py
-    description: the run's one spec folder, specs/<issue>-<short-name>, checked before and after specify
+    description: the run's spec folders, specs/intent/<feature> and specs/design/<feature> for a feature
+      <issue>-<short-name>, checked before and after specify
     runtimes: *id001
   - name: premise-report
     file: scripts/premise_report.py
@@ -53,6 +58,16 @@ provides:
   - name: plan-config
     file: scripts/plan_config.py
     description: reads the planner config's ADR folders with the standard library
+    runtimes: *id001
+  - name: freeze
+    file: scripts/freeze.py
+    description: signs a feature's intent tier and the ADRs it rests on (FREEZE), and checks a sign-off still holds,
+      in the working tree or at a commit
+    runtimes: *id001
+  - name: lane
+    file: scripts/lane.py
+    description: marks the project's state before a planning step, and refuses every change outside the paths the
+      step may change, a moved HEAD or branch, and in a harness any change in repo/
     runtimes: *id001
   commands:
   - name: speckit.whetstone-plan.scope

@@ -34,18 +34,21 @@ first.
 
 - **`#<issue>`**: scope a new bug or feature. `ISSUE` is the issue number. Write the issue to `SPEC_FILE`:
   `repo=$(git remote get-url origin) && gh issue view <ISSUE> --repo "$repo" --json url,title,body --jq '"\(.url)\n# \(.title)\n\n\(.body)"' > <SPEC_FILE>`.
-  `SPEC_DIR` is `specs/<ISSUE>-<short name>`, picked once, here, and never changed for the run: the workflow's
-  `specify` step writes the spec there. `<short name>` is 1 to 4 words of the issue title, lowercased, each a run
-  of `[a-z0-9]`, joined by single hyphens: the words that name the change. A title with no such word: stop before
-  writing anything, and tell the person to retitle the issue.
+  `FEATURE` is `<ISSUE>-<short name>`, and `SPEC_DIR` is `specs/intent/<ISSUE>-<short name>`, the feature's intent
+  folder, picked once, here, and never changed for the run: the workflow's `specify` step writes the spec there.
+  `<short name>` is 1 to 4 words of the issue title, lowercased, each a run of `[a-z0-9]`, joined by single hyphens:
+  the words that name the change. A title with no such word: stop before writing anything, and tell the person to
+  retitle the issue. The feature's design folder is `specs/design/<FEATURE>`.
 - **`rescope <spec folder> #<issue>`**: re-scope that spec folder in place; both are required. `ISSUE` is as above,
-  and `SPEC_DIR` is the folder, `specs/<feature>`. The folder may hold the wrong scope, so the issue is re-read as
-  first stated: write it to `SPEC_FILE` with the same `gh issue view` command, then append, with the Edit tool, a
-  blank line and `Open decision: …`, the decision to re-scope as this conversation states it. If the conversation
-  states none, ask the person for it.
+  and `SPEC_DIR` is the folder, `specs/intent/<feature>`. The folder may hold the wrong scope, so the issue is
+  re-read as first stated: write it to `SPEC_FILE` with the same `gh issue view` command, then append, with the Edit
+  tool, a blank line and `Open decision: …`, the decision to re-scope as this conversation states it. If the
+  conversation states none, ask the person for it.
 
-Anything else, a folder whose parent is not named `specs` included: tell the person the two forms and stop. A
-change with no issue yet: ask the person to open one first (`gh issue create`), then scope it.
+Anything else, a folder whose parent is not `specs/intent` included: tell the person the two forms and stop. A
+folder in 0.9.0's layout, `specs/<feature>`, is moved before it is scoped again: tell the person so, pointing to
+the whetstone-plan README, and stop. A change with no issue yet: ask the person to open one first
+(`gh issue create`), then scope it.
 
 `SPEC_FILE` is a new file in your scratchpad or a fresh temporary directory. Issue and conversation text never go
 into a command line.

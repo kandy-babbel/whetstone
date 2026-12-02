@@ -15,7 +15,7 @@ and a check stands between each step and the next:
    the work has decisions in it). They are answered in your session, each with a
    source, and you pick one of three outcomes: `write the spec`, `no spec needed`,
    `not worth doing`. `premise_report.py` checks the report against your pick.
-3. **specify**: `speckit.specify` writes `spec.md` into `specs/<issue>-<short-name>`.
+3. **specify**: `speckit.specify` writes `spec.md` into `specs/intent/<issue>-<short-name>`.
    The spec carries the premise answers and a `## Root cause` section: for a defect,
    the trace from what was observed to the module where the wrong decision is made.
    `rootcause.py` and `premise_report.py spec` check both.
@@ -43,7 +43,7 @@ spec on:
 
 ```
 /speckit-whetstone-plan-scope #123
-/speckit-whetstone-plan-scope rescope specs/123-ledger-binding #123
+/speckit-whetstone-plan-scope rescope specs/intent/123-ledger-binding #123
 ```
 
 The skill drives the run with `scripts/drive.py`, answers the premise with you,
@@ -160,6 +160,99 @@ Python lands under `.specify/`, which a review in the same repository would refu
 Without that prefix, Spec Kit would compile the review's `decision` step there on
 every planning run.
 
+## Spec tiers and FREEZE
+
+A feature is `<issue>-<short-name>`. Its specs have two tiers, under `specs/` at the
+project root (the repository's, or the harness's):
+
+| Tier | Folder | Who writes it |
+|---|---|---|
+| Intent | `specs/intent/<feature>/`: `spec.md` (acceptance scenarios and success criteria, each with an id, and non-goals), `idea.md`, `criticise.md`, `FREEZE` | You |
+| Design | `specs/design/<feature>/`: `requirements.md`, `research.md`, `plan.md`, `tasks.md` | The planner |
+
+The ADRs of the repository the work is on belong to the intent too. The planner
+config lists their folders, relative to that repository's root (`repo/` in a
+harness):
+
+```yaml
+# .specify/extensions/whetstone-plan/whetstone-plan-config.yml
+adr_folders:
+  - docs/adr
+```
+
+`docs/adr` is the default. Write one plain folder per line; `adr_folders: []` lists
+none. Spec Kit installs the file from the extension's template and never overwrites
+it; commit it.
+
+**FREEZE** is your sign-off. From the project root:
+
+```
+python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>
+python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py check <feature> [--at <commit>]
+```
+
+`sign` writes `specs/intent/<feature>/FREEZE`. It records the sha256 of every file
+in the intent folder, the ADR folders, the commit of the code repository they were
+read at (its HEAD), the sha256 of every file in them at that commit, who signed
+(`$USER`) and when, and a hash over everything but the last two. It refuses a link
+or a file git ignores in the intent folder (no commit would hold it), a folder with
+no `spec.md`, an ADR folder HEAD lacks or holds a link in, and ADR changes HEAD does
+not hold. Signing again replaces the record: that is how you approve a changed
+intent. Commit the folder with its FREEZE.
+
+`check` recomputes the record and names every file added, changed or removed. It
+reads the intent from the working tree, or with `--at` from that commit of the
+project's own repository. It reads the ADRs from the folders FREEZE lists, at the
+commit it pins, never from the config: an ADR merged later breaks no sign-off, and
+joins a feature's intent at its next sign-off. It exits 1 on a difference, and 2
+when it cannot run, such as when the code repository lacks the pinned commit; then
+it names the fetch to run.
+
+What FREEZE does not do:
+
+- The hash is no signature. Anyone who can write the file can compute it, and
+  `signed_by` is only `$USER`. A FREEZE is as trustworthy as the commit that lands
+  it: in a repository, a spec pull request reviewed by the owners of
+  `specs/intent/**`.
+- `signed_by` and `signed_at` are outside the hash.
+- `check` without `--at` reads the working tree, which may hold edits nobody
+  committed. To check what a commit holds, pass `--at`.
+
+Planning agents may read the intent tier and never write it: `drive.py` denies them
+`specs/intent/`, the ADR folders and `freeze.py sign`. A spec that needs the intent
+changed is yours to change and sign again.
+
+**Moving a 0.9.0 spec folder.** 0.9.0 kept a feature in `specs/<feature>/`. A run
+refuses an issue that still has one, naming it. Move it by hand:
+
+```bash
+mkdir -p specs/intent/<feature> specs/design/<feature>
+git mv specs/<feature>/spec.md specs/intent/<feature>/
+git mv specs/<feature>/* specs/design/<feature>/
+```
+
+Then take the functional requirements out of `spec.md` into
+`specs/design/<feature>/requirements.md`, each citing what it serves, and the root
+cause into `research.md`. Give each acceptance scenario and success criterion an id
+(`AS-001`, `SC-001`), read the intent, and sign it.
+
+## lane.py
+
+`lane.py` checks what a planning step changed. From the project root:
+
+```
+python3 -I -B .specify/extensions/whetstone-plan/scripts/lane.py mark <baseline>
+python3 -I -B .specify/extensions/whetstone-plan/scripts/lane.py check <baseline> [<path>...]
+```
+
+`mark` records HEAD, the branch, and every path `git status` lists, with the sha256
+of each file; in a harness, the same for `repo/`. It refuses to overwrite a
+baseline, so a step run again cannot reset its own. `check` names every path added,
+changed or removed outside the paths given (a path allows everything under it) and
+outside `.specify/workflows/runs/`, a moved HEAD or branch, and in a harness any
+change in `repo/`. No path under `repo/` may be given. Files git ignores are not
+compared.
+
 ## The settled-design preset
 
 The `whetstone-planner` bundle also installs the `whetstone-settled-design` preset,
@@ -170,10 +263,17 @@ the `research.md` decision format. Like any preset, it applies to every
 Without a premise report, `speckit.specify` leaves the two sections for you to
 fill in.
 
+It adds two templates for the tiers: `intent-spec-template` (acceptance scenarios
+and success criteria, each with an id, and non-goals; no requirement, design or
+root cause) and `requirements-template` (each requirement ends with `Serves:` and
+the scenarios, criteria or ADRs it serves, such as `Serves: AS-001, SC-002` or
+`Serves: ADR docs/adr/0007-store.md`). Spec Kit resolves them by name
+(`.specify/scripts/bash/resolve-template.sh intent-spec-template`).
+
 ## Contract
 
 - **Inputs** (`specify workflow run whetstone-plan`, which `drive.py` passes):
-  `spec` (the issue's text), `issue`, `spec_dir` (`specs/<issue>-<short-name>`),
+  `spec` (the issue's text), `issue`, `spec_dir` (`specs/intent/<issue>-<short-name>`),
   `kind` (`new` or `rescope`) at the start; `premise_verdict`, `grill_verdict` or
   `critique_verdict`, one at a time, from `drive.py verdict` at that gate.
 - **Writes:** `spec_dir`, and `.specify/feature.json`. In the run's folder under

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""The run's spec folder: one per issue, `specs/<issue>-<short-name>` under the run's project.
+"""The run's spec folders. A feature is `<issue>-<short-name>`, one per issue, with two tiers under `specs/` at the
+project root (the repository's, or the harness's):
 
-`check` grades the folder a run is given before anything is written. A new scope needs an issue with no folder yet; a
-rescope needs the issue's one folder, holding a spec.md. `recorded` grades the folder `specify` named in
+- the intent tier, `specs/intent/<feature>/`, which a person writes and signs off with FREEZE;
+- the design tier, `specs/design/<feature>/`, which the planner writes.
+
+`check` grades the intent folder a run is given before anything is written. A new scope needs an issue with no folder
+yet in either tier; a rescope needs the issue's one intent folder, holding a spec.md. A folder of the issue in 0.9.0's
+layout, `specs/<feature>`, stops both until it is moved. `recorded` grades the folder `specify` named in
 `.specify/feature.json` against the one the run gave it: Spec Kit names a folder itself when it does not take the
 one it is given. A leading `./`, or the project root's absolute path, is not a difference: Spec Kit writes either.
 
@@ -24,17 +29,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import isolated_git  # noqa: E402
 import no_spec  # noqa: E402
 
-FORM = "specs/<issue>-<short-name>"
-_FOLDER = re.compile(r"specs/(?P<name>[0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*)")
+SPECS = "specs"
+INTENT = f"{SPECS}/intent"
+DESIGN = f"{SPECS}/design"
+FORM = f"{INTENT}/<issue>-<short-name>"
 # The number as GitHub writes it, so `079-` never stands for #79.
 _ISSUE = re.compile(r"[1-9][0-9]*")
+FEATURE = re.compile(r"[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*")
+_FOLDER = re.compile(rf"{INTENT}/(?P<name>{FEATURE.pattern})")
 FEATURE_JSON = Path(".specify/feature.json")
 
 
+def intent_folder(feature: str) -> str:
+    return f"{INTENT}/{feature}"
+
+
+def design_folder(feature: str) -> str:
+    return f"{DESIGN}/{feature}"
+
+
 def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], project: str) -> list[str]:
-    """`existing` maps each folder name in the project's `specs/` to whether it holds a spec.md. `project` is the
-    project's folder in the checkout, empty or ending in `/`: a rescope's folder is read from the checkout, so a
-    refusal names folders from there."""
+    """`existing` maps each feature folder under the project's `specs/` (`specs/intent/<feature>`,
+    `specs/design/<feature>`, or 0.9.0's `specs/<feature>`) to whether it holds a spec.md. `project` is the project's
+    folder in the checkout, empty or ending in `/`: a rescope's folder is read from the checkout, so a refusal names
+    folders from there."""
     if kind not in ("new", "rescope"):
         raise ValueError(f"the kind of run is new or rescope, got {kind!r}")
     if not _ISSUE.fullmatch(issue):
@@ -53,19 +71,26 @@ def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], proj
     if not found["name"].startswith(prefix):
         return [f"`{given}` is not issue #{issue}'s: its name does not start with `{prefix}`. Next step: "
                 f"start the run with a folder named `{prefix}<short-name>`."]
-    issue_folders = sorted(in_checkout(f"specs/{name}") for name in existing if name.startswith(prefix))
+    # The issue's folders in either tier or in 0.9.0's `specs/`, each as (parent, feature).
+    mine = {path: tuple(path.rsplit("/", 1)) for path in existing if path.rsplit("/", 1)[-1].startswith(prefix)}
+    old = sorted(in_checkout(path) for path, (parent, _) in mine.items() if parent == SPECS)
+    if old:
+        return [f"issue #{issue} has a spec folder in 0.9.0's layout: {', '.join(f'`{p}`' for p in old)}. Next "
+                f"step: move it into `{in_checkout(INTENT)}/` and `{in_checkout(DESIGN)}/` as the whetstone-plan "
+                "README says, then start the run again."]
+    names = sorted({name for _, name in mine.values()})
     if kind == "new":
-        if issue_folders:
-            forms = ", ".join(f"`rescope {path} #{issue}`" for path in issue_folders)
+        if names:
+            forms = ", ".join(f"`rescope {in_checkout(intent_folder(name))} #{issue}`" for name in names)
             return [f"issue #{issue} already has a spec folder, so it is not scoped again. Next step: {forms}."]
         return []
-    if not existing.get(found["name"]):
+    if not existing.get(folder):
         return [f"`{given}` holds no spec.md, so there is no spec to rescope. Next step: rescope the folder "
                 f"that holds issue #{issue}'s spec, or scope the issue with `#{issue}`."]
-    others = [f"`{path}`" for path in issue_folders if path != given]
+    others = sorted(f"`{in_checkout(path)}`" for path, (_, name) in mine.items() if name != found["name"])
     if others:
         return [f"issue #{issue} has another spec folder besides `{given}`: {', '.join(others)}. Next step: "
-                "keep one folder for the issue, then rescope it."]
+                "keep one feature for the issue, then rescope it."]
     return []
 
 
@@ -99,10 +124,12 @@ def recorded_problems(folder: str, recorded: str | None, roots: tuple[str, ...] 
 
 
 def _existing() -> dict[str, bool]:
-    specs = Path("specs")
-    if not specs.is_dir():
-        return {}
-    return {p.name: (p / "spec.md").is_file() for p in specs.iterdir() if p.is_dir()}
+    found = {}
+    for parent in (INTENT, DESIGN, SPECS):
+        if Path(parent).is_dir():
+            found.update({f"{parent}/{p.name}": (p / "spec.md").is_file() for p in Path(parent).iterdir()
+                          if p.is_dir() and FEATURE.fullmatch(p.name)})
+    return found
 
 
 def _project() -> str:
