@@ -7,7 +7,7 @@ description: "Internal step of a Whetstone run; do not run it directly (to revie
 Run exactly this one command, with no other command before or after it:
 
 ```
-python3 .specify/extensions/whetstone-core/scripts/canary.py $ARGUMENTS
+python3 -I -B .specify/extensions/whetstone-core/scripts/canary.py $ARGUMENTS
 ```
 
 Then reply with the one line it printed, exactly as printed, and nothing else:

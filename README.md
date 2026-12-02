@@ -331,7 +331,7 @@ run state, not the report.
 
 ```bash
 export SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS=$(cat <<'EOF'
---permission-mode acceptEdits --no-session-persistence --strict-mcp-config --output-format json --settings '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"autoAllowBashIfSandboxed":true},"disableAllHooks":true,"claudeMdExcludes":["**/CLAUDE.md","**/CLAUDE.local.md"],"permissions":{"allow":["Edit(//tmp/whet.*/**)"],"deny":["Edit(./**)"]}}'
+--permission-mode acceptEdits --no-session-persistence --strict-mcp-config --output-format json --settings '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"autoAllowBashIfSandboxed":true},"disableAllHooks":true,"disableAutoMode":"disable","claudeMdExcludes":["**/CLAUDE.md","**/CLAUDE.local.md"],"permissions":{"allow":["Edit(//tmp/whet.*/**)"],"deny":["Edit(./**)","Edit(~/**)","WebFetch(domain:*)","WebSearch"],"disableBypassPermissionsMode":"disable"}}'
 EOF
 )
 export PYTHONPYCACHEPREFIX=$HOME/.cache/whetstone-pyc

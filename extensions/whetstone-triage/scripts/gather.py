@@ -3,23 +3,29 @@
 
 Output (stdout, JSON, also written to .review/current/triage-items.json):
   {"items": [{"id": "FINDING-1", "evidence": ".review/current/triage-evidence/FINDING-1.json"}]}
-Only files tracked by git are read: the reviewer writes each finding's path, and the
-evidence leaves the machine, so an untracked, ignored or outside path is never excerpted.
-The evidence holds the finding, the code around it at HEAD, the CI check steps, the repository's
-conventions as `setup` recorded them from the base commit (.review/current/conventions/: every
-CLAUDE.md and .claude/rules/), and the rules and tool configs named in whetstone-triage-config.yml
-(scaffolded by Spec Kit next to this extension; owned by the repository). Paths stay inside the
-project, as the decision step requires. The repository is the working directory, or the clone
-under repo/ when `setup` recorded that layout in .review/root (the harness layout).
+The evidence leaves the machine, so only what git records is read. The code around each finding is the change under
+review, in the working tree, from files git tracks only: the reviewer writes each finding's path, so an untracked,
+ignored or outside path is never excerpted. Everything else is read from the base commit (.review/base, which `setup`
+recorded; HEAD when triage runs on its own), so the branch under review cannot rewrite the rules it is judged by: the
+CI check steps, the repository's conventions as `setup` recorded them (.review/current/conventions/: every CLAUDE.md
+and .claude/rules/), and the rules and tool configs named in whetstone-triage-config.yml (scaffolded by Spec Kit next
+to this extension; owned by the repository). Paths stay inside the project, as the decision step requires. The
+repository is the working directory, or the clone under repo/ in the harness layout (whetstone-core's repo.py), and
+git runs as the lockdown sets it.
 """
-import json, os, re, subprocess, sys
+import json, os, re, sys
 from pathlib import Path
 import yaml
+
+sys.dont_write_bytecode = True
+# whetstone-core's scripts, installed beside this extension (.specify/extensions/whetstone-core/scripts)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "whetstone-core" / "scripts"))
+import repo  # noqa: E402
 
 if not os.environ.get("TYPESAFE_API_KEY"):
     sys.exit("TYPESAFE_API_KEY is not set; the decision step's Jev backend needs it")
 CUR = Path(".review/current")
-ROOT = Path((Path(".review/root").read_text().strip() if Path(".review/root").exists() else "."))
+ROOT = repo.ROOT
 CONFIG = Path(__file__).resolve().parent.parent / "whetstone-triage-config.yml"
 if not CONFIG.exists():
     sys.exit(f"{CONFIG} missing; copy whetstone-triage-config.template.yml there and edit it")
@@ -30,10 +36,9 @@ blocking = [f for f in findings if f["severity"] in ("Critical", "Important")]
 out = CUR / "triage-evidence"
 out.mkdir(exist_ok=True)
 
-GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
-TRACKED = set(p for p in subprocess.run(["git", "-C", str(ROOT), "-c", "core.hooksPath=/dev/null", "-c",
-                                          "core.fsmonitor=false", "ls-files", "-z"], check=True,
-                                         capture_output=True, text=True, env=GIT_ENV).stdout.split("\0") if p)
+TRACKED = set(repo.git_paths("ls-files"))
+BASE = Path(".review/base").read_text().strip() if Path(".review/base").exists() else repo.git("rev-parse", "HEAD")
+AT_BASE = repo.tree_entries(BASE)
 
 
 def tracked(p):
@@ -41,12 +46,14 @@ def tracked(p):
 
 
 def read(p):
-    return (ROOT / p).read_text(errors="replace") if tracked(p) else f"(not a tracked file: {p})"
+    """A rule, config or CI file as it is on the base commit, links followed inside the tree."""
+    data, why = repo.file_at(AT_BASE, p) if isinstance(p, str) else (None, "not a path")
+    return data.decode("utf-8", "replace") if data is not None else f"(not a file at the base commit: {p}: {why})"
 
 
 def excerpt(path, line, n):
     if not tracked(path):
-        return f"(not a tracked file at HEAD: {path})"
+        return f"(not a tracked file: {path})"
     lines = (ROOT / path).read_text(errors="replace").splitlines()
     lo, hi = max(0, line - 1 - n), min(len(lines), line + n)
     return "\n".join(f"{i + 1:5}{'>' if i + 1 == line else ' '} {lines[i]}" for i in range(lo, hi))

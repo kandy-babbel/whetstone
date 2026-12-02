@@ -41,9 +41,12 @@ command below from there.
 
 ## 3. Check before you start
 
-`git status --porcelain -- .claude .specify` must print nothing: a run refuses to
-start when those directories differ from `HEAD`. If it prints anything, stop and
-tell the person what it printed. Do not delete, commit or restore those files
+`python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py check` must
+print nothing. It makes the checks a run makes at setup that do not depend on the
+exports below: `.claude/` and `.specify/` exactly what `HEAD` records, ignored files
+included, and no settings file of the person's or the project's that would let the
+agents write or reach more. If it prints anything, stop and tell the person what
+it printed. Do not delete, commit or restore those files, or edit a settings file,
 yourself.
 
 ## 4. Run
@@ -78,11 +81,12 @@ echo "exit=$?"
 Read the end of the log, then the run's state:
 `specify workflow status "$(cat .review/run-id)" --json`.
 
-- **Refused at setup** (flags, `TMPDIR`, the integrity check, a change touching
-  `.claude/` or `.specify/`): give the person the message as printed. Do not work
-  around it.
-- **Canary failed:** the lockdown does not hold on this machine. Report the message
-  and stop. Never weaken the flags.
+- **Refused at setup** (flags, `TMPDIR`, a settings file, the integrity check, a
+  change touching `.claude/` or `.specify/`): give the person the message as
+  printed. Do not work around it.
+- **Canary failed:** the lockdown does not hold on this machine (a write
+  succeeded, the network was reachable, or the canary's script did not run).
+  Report the message and stop. Never weaken the flags.
 - **Paused at `claims_gate`:** the claim check found claims a person must look at
   (WRONG, unread or unjudged). The report is already written; report it (step 6).
   Then tell the person the run id and that they finish the run themselves, in a

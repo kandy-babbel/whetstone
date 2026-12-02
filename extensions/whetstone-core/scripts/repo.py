@@ -12,7 +12,7 @@ Every git call here runs in the repository (`git -C repo`) with the lockdown's g
 """
 from __future__ import annotations
 
-import posixpath, shutil, subprocess
+import posixpath, shutil, subprocess, tempfile
 from pathlib import Path
 
 import lockdown
@@ -56,27 +56,41 @@ def _recorded(name: str) -> str | None:
     return p.read_text().strip() if p.exists() else None
 
 
+def layout_errors() -> list[str]:
+    """Why the project is not a layout Whetstone runs in; empty when it is. A `repo` entry at the root makes it a
+    harness, which needs `repo/` to be a plain local clone: a directory, not a link, with a `.git` directory of its
+    own, that git sees as its own root."""
+    if not harness():
+        return []
+    if _mount.is_symlink():
+        return [f"{MOUNT} is a symbolic link; it must be a directory holding a local clone of the repository"]
+    dot_git = _mount / ".git"
+    if dot_git.is_symlink() or not dot_git.is_dir():
+        return [f"{MOUNT}/.git must be a directory: use a local clone (git clone), not a worktree or a link"]
+    try:
+        top = git("rev-parse", "--show-toplevel")
+        common = git("rev-parse", "--git-common-dir")
+    except subprocess.CalledProcessError as e:
+        return [f"{MOUNT} is not a usable git repository: {(e.stderr or '').strip()[:200]}"]
+    if Path(top).resolve() != _mount.resolve():
+        return [f"git sees {top} as the repository under {MOUNT}, not {_mount.resolve()}"]
+    if (_mount / common).resolve() != dot_git.resolve():
+        return [f"{MOUNT} shares its git directory with {(_mount / common).resolve()}; use a local clone"]
+    return []
+
+
 def errors() -> list[str]:
-    """Why the repository under review is not where and what Whetstone expects; empty when it is."""
+    """Why the repository under review is not where and what this run recorded; empty when it is. Once `setup` has
+    recorded the tree of the change, the working tree must still give that tree: the agents read the files as they
+    are now, and the report must describe the tree that was recorded."""
     recorded_root = _recorded("root")
     if not harness():
         if recorded_root not in (None, "."):
             return [f"this run was set up with the repository under {MOUNT}/, which is no longer there"]
     else:
-        if _mount.is_symlink():
-            return [f"{MOUNT} is a symbolic link; it must be a directory holding a local clone of the repository"]
-        dot_git = _mount / ".git"
-        if dot_git.is_symlink() or not dot_git.is_dir():
-            return [f"{MOUNT}/.git must be a directory: use a local clone (git clone), not a worktree or a link"]
-        try:
-            top = git("rev-parse", "--show-toplevel")
-            common = git("rev-parse", "--git-common-dir")
-        except subprocess.CalledProcessError as e:
-            return [f"{MOUNT} is not a usable git repository: {(e.stderr or '').strip()[:200]}"]
-        if Path(top).resolve() != _mount.resolve():
-            return [f"git sees {top} as the repository under {MOUNT}, not {_mount.resolve()}"]
-        if (_mount / common).resolve() != dot_git.resolve():
-            return [f"{MOUNT} shares its git directory with {(_mount / common).resolve()}; use a local clone"]
+        found = layout_errors()
+        if found:
+            return found
         if recorded_root not in (None, MOUNT):
             return [f"this run was set up with the repository in the working directory, but {MOUNT}/ exists now"]
     head = _recorded("head")
@@ -87,29 +101,48 @@ def errors() -> list[str]:
             return ["the repository under review has no HEAD"]
         if now != head:
             return [f"the repository's HEAD moved during the run ({head[:12]} -> {now[:12]}); start a new run"]
+    tree = _recorded("tree")
+    if tree is not None:
+        try:
+            now = tree_now()
+        except subprocess.CalledProcessError as e:
+            return [f"git cannot record the working tree again ({(e.stderr or '').strip()[:200]}); start a new run"]
+        if now != tree:
+            return [f"the working tree changed during the run ({tree[:12]} -> {now[:12]}); start a new run"]
     return []
 
 
-def objects_env() -> dict:
+def objects_env(objects: Path = OBJECTS) -> dict:
     """Git environment that writes new objects under .review/ and reads the repository's own objects through
     alternates: a tree built with it leaves the repository's object store untouched."""
     alt = (ROOT / git("rev-parse", "--git-path", "objects")).resolve()
-    return {"GIT_OBJECT_DIRECTORY": str(OBJECTS.resolve()), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alt)}
+    return {"GIT_OBJECT_DIRECTORY": str(objects.resolve()), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alt)}
 
 
-def change_tree() -> str:
-    """The tree `git add -A` would record now, built in a temporary index and a throwaway object store under
-    .review/: neither the repository's index nor its objects are touched. Hooks and the file system monitor are off."""
-    tmp = R / "tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    OBJECTS.mkdir(parents=True)
-    env = {**objects_env(), "GIT_INDEX_FILE": str((tmp / "index").resolve())}
+def change_tree(work: Path = R / "tmp") -> str:
+    """The tree `git add -A` would record now, built in a temporary index and a throwaway object store under `work`
+    (.review/tmp, where later steps read the tree's objects): neither the repository's index nor its objects are
+    touched. Hooks and the file system monitor are off."""
+    shutil.rmtree(work, ignore_errors=True)
+    objects = work / "objects"
+    objects.mkdir(parents=True)
+    env = {**objects_env(objects), "GIT_INDEX_FILE": str((work / "index").resolve())}
     try:
         git("read-tree", "HEAD", env=env)
         git("add", "-A", env=env)
         return git("write-tree", env=env)
     finally:
-        (tmp / "index").unlink(missing_ok=True)
+        (work / "index").unlink(missing_ok=True)
+
+
+def tree_now() -> str:
+    """change_tree, built in a directory of its own and removed after: guards run beside agents and beside each
+    other, and those read the recorded tree's objects under .review/tmp."""
+    work = Path(tempfile.mkdtemp(prefix="tree.", dir=R))
+    try:
+        return change_tree(work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def canon(path: str, has) -> str:
@@ -158,6 +191,17 @@ def _resolve(entries: dict, path: str) -> tuple[tuple[str, str, str] | None, str
         if path == ".." or path.startswith("../"):
             return None, path, "link leaves the repository"
     return None, path, "link loop"
+
+
+def file_at(entries: dict, path: str) -> tuple[bytes | None, str]:
+    """The content of the file a path names in a commit's tree (`tree_entries`), links followed inside the tree; or
+    (None, why not) when there is no such file."""
+    e, _, reason = _resolve(entries, path)
+    if e is None:
+        return None, reason
+    if e[1] != "blob":
+        return None, "not a file"
+    return blob(e[2]), ""
 
 
 def conventions(commit: str) -> tuple[list[tuple[str, str, bytes]], list[tuple[str, str]]]:

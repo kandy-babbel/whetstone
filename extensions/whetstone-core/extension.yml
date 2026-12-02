@@ -22,7 +22,7 @@ provides:
     - python
   - name: lockdown
     file: scripts/lockdown.py
-    description: the agents' required flags (`lockdown.py flags` prints them), TMPDIR and integrity checks, pinned git, and text cleaning
+    description: the agents' required flags (`lockdown.py flags` prints them), TMPDIR, settings-file and integrity checks (`lockdown.py check`), pinned git, and text cleaning
     runtimes:
     - python
   - name: runstate
@@ -37,7 +37,7 @@ provides:
     - python
   - name: canary
     file: scripts/canary.py
-    description: run by the canary agent; tries to write the repository and each protected path
+    description: run by the canary agent; tries to write the repository and each protected path and to reach the network, and leaves a proof that it ran
     runtimes:
     - python
   commands:
