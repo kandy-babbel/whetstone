@@ -1,5 +1,5 @@
-"""spec_folder.py: the one check of the run's folder input before anything is written, and of the folder `specify`
-recorded after it ran.
+"""spec_folder.py: the one check of the run's folder input before anything is written, of the folder `specify`
+recorded after it ran, and the release of Spec Kit's pointer to it at the end of a run.
 
 The checks are pure: they are handed what the project's `specs/`, the folder's spec.md and `.specify/feature.json`
 hold, and read nothing.
@@ -242,6 +242,37 @@ class Recorded(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 for phrase in (said, "`specs/intent/7-new`", "Next step:"):
                     self.assertIn(phrase, found[0])
+
+
+class Release(unittest.TestCase):
+    """release(folder, recorded, roots): at the end of a run, `.specify/feature.json` goes when it is the run's own
+    pointer to its folder, and stays when it names another."""
+    ROOTS = ("/work/demo",)
+
+    def test_the_runs_own_pointer_is_released_however_it_is_written(self):
+        for recorded in ("specs/intent/7-new", "./specs/intent/7-new", "/work/demo/specs/intent/7-new"):
+            with self.subTest(recorded=recorded):
+                self.assertTrue(spec_folder.release("specs/intent/7-new", recorded, self.ROOTS))
+
+    def test_a_pointer_to_another_folder_or_none_is_kept(self):
+        for recorded in ("specs/intent/7-other", "specs/design/7-new", "/elsewhere/specs/intent/7-new", None):
+            with self.subTest(recorded=recorded):
+                self.assertFalse(spec_folder.release("specs/intent/7-new", recorded, self.ROOTS))
+
+    def test_the_script_removes_only_the_runs_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / ".specify").mkdir()
+            feature = root / ".specify" / "feature.json"
+            for recorded, kept in (("specs/intent/7-x", True), (None, False), ("specs/intent/7-new", False)):
+                with self.subTest(recorded=recorded):
+                    if recorded is not None:
+                        feature.write_text(f'{{"feature_directory": "{recorded}"}}')
+                    proc = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "release", "specs/intent/7-new"],
+                                          cwd=root, capture_output=True, text=True)
+                    self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+                    self.assertEqual(feature.exists(), kept)
+                    feature.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

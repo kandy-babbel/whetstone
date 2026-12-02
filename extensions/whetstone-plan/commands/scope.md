@@ -1,5 +1,5 @@
 ---
-description: "Scope or re-scope a GitHub issue in a spec folder before it is built, by running the whetstone-plan workflow (premise → specify → grill → plan → critique → tasks; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all. Use for an issue that needs scoping (`#<issue>`) or a spec folder that needs re-scoping (`rescope <spec folder> #<issue>`)."
+description: "Scope or re-scope a GitHub issue's intent with the person before it is designed and built, by running the whetstone-plan workflow, the planner's Intent mode (premise → draft → spec → grill → critique → ADR check; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all, and ends with the person signing the intent. Use for an issue that needs scoping (`#<issue>`) or an intent folder that needs re-scoping (`rescope <spec folder> #<issue>`)."
 ---
 
 # Scope an issue with Whetstone
@@ -7,21 +7,28 @@ description: "Scope or re-scope a GitHub issue in a spec folder before it is bui
 The request: $ARGUMENTS
 
 Drive the `whetstone-plan` Spec Kit workflow. The workflow owns the step order and the checks; you pick the inputs,
-run the three interactive steps in this session, and pass the person's verdicts with the verdict command. Never do a
-workflow step's work yourself in its place.
+run the interactive steps in this session with the person, and pass the person's verdicts with the verdict command.
+Never do a workflow step's work yourself in its place.
 
-Whetstone writes the spec folder and nothing else: it commits nothing, pushes nothing, and posts nothing on GitHub.
+The intent is the person's. Agents draft it and raise questions about it; the person writes `spec.md` and
+`criticise.md`, writes the ADRs, and signs. You never write under `specs/intent/` or in an ADR folder, and never run
+`freeze.py sign`: deny rules keep every agent from them, you included. When something only the intent can settle
+comes up, say so in the conversation, and the person decides.
+
+Whetstone writes `idea.md` (and, on `no spec needed`, `spec.md`) in the intent folder, the critique report under
+the design folder, and the run's own state, and nothing else: it commits nothing, pushes nothing, signs nothing, and
+posts nothing on GitHub.
 
 ## Stop first if
 
 - You are one of a Whetstone run's agents: another `speckit-whetstone-*` skill gave you your task, or `$TMPDIR`
   starts with `/tmp/whet.`. Then do nothing with this skill.
-- The project root has a clone at `repo/` (a Whetstone harness). Planning writes into the repository it plans for,
-  and a harness exists so that nothing is written there: tell the person, and stop.
 
 ## Paths
 
-Work from the project root, the directory that holds `.specify/`, and run every command below from there.
+Work from the project root, the directory that holds `.specify/`, and run every command below from there. In a
+repository (Mode 2) the specs and the code are both in it. In a harness (Mode 1) the root has a clone at `repo/`: the
+specs live in the harness, and the code and its ADRs in `repo/`, which nothing writes.
 `DRIVE` is `.specify/extensions/whetstone-plan/scripts/drive.py` and `PREMISE` is
 `.specify/extensions/whetstone-plan/scripts/premise_report.py`; run each as `python3 -I -B <script> ...`.
 
@@ -32,15 +39,18 @@ first.
 
 `$ARGUMENTS` is one of:
 
-- **`#<issue>`**: scope a new bug or feature. `ISSUE` is the issue number. Write the issue to `SPEC_FILE`:
-  `repo=$(git remote get-url origin) && gh issue view <ISSUE> --repo "$repo" --json url,title,body --jq '"\(.url)\n# \(.title)\n\n\(.body)"' > <SPEC_FILE>`.
+- **`#<issue>`**: scope a new bug or feature. `ISSUE` is the issue number. Write the issue to `SPEC_FILE`, reading
+  the repository from its origin: in a repository,
+  `repo=$(git remote get-url origin) && gh issue view <ISSUE> --repo "$repo" --json url,title,body --jq '"\(.url)\n# \(.title)\n\n\(.body)"' > <SPEC_FILE>`;
+  in a harness, from the clone's origin,
+  `repo=$(git -C repo remote get-url origin) && gh issue view <ISSUE> --repo "$repo" --json url,title,body --jq '"\(.url)\n# \(.title)\n\n\(.body)"' > <SPEC_FILE>`.
   `FEATURE` is `<ISSUE>-<short name>`, and `SPEC_DIR` is `specs/intent/<ISSUE>-<short name>`, the feature's intent
-  folder, picked once, here, and never changed for the run: the workflow's `specify` step writes the spec there.
-  `<short name>` is 1 to 4 words of the issue title, lowercased, each a run of `[a-z0-9]`, joined by single hyphens:
-  the words that name the change. A title with no such word: stop before writing anything, and tell the person to
-  retitle the issue. The feature's design folder is `specs/design/<FEATURE>`.
-- **`rescope <spec folder> #<issue>`**: re-scope that spec folder in place; both are required. `ISSUE` is as above,
-  and `SPEC_DIR` is the folder, `specs/intent/<feature>`. The folder may hold the wrong scope, so the issue is
+  folder, picked once, here, and never changed for the run. `<short name>` is 1 to 4 words of the issue title,
+  lowercased, each a run of `[a-z0-9]`, joined by single hyphens: the words that name the change. A title with no
+  such word: stop before writing anything, and tell the person to retitle the issue. The feature's design folder is
+  `specs/design/<FEATURE>`.
+- **`rescope <spec folder> #<issue>`**: re-scope that intent folder in place; both are required. `ISSUE` is as
+  above, and `SPEC_DIR` is the folder, `specs/intent/<feature>`. The folder may hold the wrong scope, so the issue is
   re-read as first stated: write it to `SPEC_FILE` with the same `gh issue view` command, then append, with the Edit
   tool, a blank line and `Open decision: …`, the decision to re-scope as this conversation states it. If the
   conversation states none, ask the person for it.
@@ -56,14 +66,15 @@ into a command line.
 ## 2. Run it
 
 `DRIVE` passes the inputs to `specify workflow`, and prints one JSON report: `run_id`, `status`, `step`; on a
-failed step also `stderr` and `open_markers`; paused at `review-critique` also `critique`; completed after
-`not worth doing` also `close`, the close to make and its reason. Run every `DRIVE` call, the verdict command
-included, in the background if your tools allow, or with the longest timeout they allow: headless steps take up to
-about ten minutes each.
+failed step also `stderr` and `open_markers`; paused at a gate that shows a file also `show`, that file's path;
+completed after `not worth doing` also `close`, the close to make and its reason; completed with an intent also
+`sign`, the command the person signs it with. Run every `DRIVE` call, the verdict command included, in the
+background if your tools allow, or with the longest timeout they allow: headless steps take up to about ten minutes
+each.
 
 1. **Start.** `python3 -I -B DRIVE start <SPEC_FILE> <ISSUE> <SPEC_DIR>` on a new scope,
    `python3 -I -B DRIVE rescope <SPEC_FILE> <ISSUE> <SPEC_DIR>` on a rescope. Note the `run_id`.
-   Expect `paused` at `premise`; on a rescope of a spec, `paused` at `grill`, and the next step is 4; on a rescope
+   Expect `paused` at `premise`; on a rescope of a spec, `paused` at `grill`, and the next step is 6; on a rescope
    of a folder whose spec.md says no spec is needed, `paused` at `premise`.
 2. **Premise.** Write the output of `python3 -I -B PREMISE form` to
    `.specify/workflows/runs/<run_id>/premise-report.md`. Answer each of its questions in this session, from the
@@ -74,28 +85,51 @@ about ten minutes each.
    two stop picks the question it rests on and the reason, as the form says.
 3. **Premise verdict.**
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> premise "<pick>"`.
-   After `write the spec`, expect `paused` at `grill`. After either stop pick, expect `completed`. After
-   `not worth doing`, the run names the close: tell the person to close the issue as not planned with that reason,
-   and stop. After `no spec needed`, the workflow has written `SPEC_DIR` with a spec.md that says no spec is
-   needed: tell the person to commit it, so that a later scope of the issue sees it was judged, and stop.
-4. **Grill.** Invoke `/speckit-grill-me` in this session. On a rescope, give grill the open decision first: it is
-   the first question. The person answers every question. Do not answer for the person.
-5. **Grill verdict.** Only after grill finished:
+   After `write the spec`, the specify agent drafts the intent: expect `paused` at `write-spec`, with the draft in
+   `show`. After either stop pick, expect `completed`. After `not worth doing`, the run names the close: tell the
+   person to close the issue as not planned with that reason, and stop. After `no spec needed`, the workflow has
+   written `SPEC_DIR` with idea.md and a spec.md that says no spec is needed: go to step 12, so that the person signs
+   it and a later scope of the issue sees it was judged.
+4. **Spec.** Show the person the draft; when it opens with `Whetstone:` notes, the agent's answer was empty or cut,
+   and the notes say so. The person writes `SPEC_DIR/spec.md` from it themselves: in their editor,
+   or by copying the draft there (`! cp <show> <SPEC_DIR>/spec.md` in Claude Code) and editing it. Open
+   clarification markers may stay: grill settles them. Discuss it with them as they ask; never write the file.
+5. **Spec verdict.** Only once the person says spec.md is written:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> spec "approve"`.
+   Expect `paused` at `grill`. If the person wants to stop:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> spec "reject"`.
+6. **Grill.** Invoke `/speckit-grill-me` in this session. On a rescope, give grill the open decision first: it is
+   the first question. The person answers every question, by editing spec.md themselves. Do not answer for the
+   person, and do not edit the spec.
+7. **Grill verdict.** Only after grill finished:
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> grill "approve"`.
    Expect `paused` at `review-critique`. If the person wants to stop:
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> grill "reject"`.
-6. **Critique review.** Read the report's `critique` file and show the person its findings. Apply to
-   spec.md/plan.md only the findings the person accepts.
-7. **Critique verdict.** Only when the person approves:
+8. **Critique review.** Read the report's `show` file and show the person its findings. The person folds each
+   finding they accept into `criticise.md` (the edge cases the intent must hold under) and `spec.md`, themselves.
+9. **Critique verdict.** Only when the person approves:
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> critique "approve"`.
-   Expect `completed`. If the person rejects:
+   Expect `paused` at `review-adrs`, or `completed` when the planner config lists no ADR folder. If the person
+   rejects:
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> critique "reject"`.
-8. **Done.** When the report says `completed`, the spec folder is in the working tree and nothing is committed.
-   End with `Spec folder: <SPEC_DIR>` and tell the person:
-   - to review it and commit it themselves;
-   - that Spec Kit recorded the folder in `.specify/feature.json`. Where Whetstone's review is installed too, a
-     review refuses to start while an uncommitted file sits under `.specify/`: delete it once the spec needs no
-     more `/speckit-*` work, before the next review.
+10. **ADR review.** Read the report's `show` file and show the person each decision the intent needs that no ADR
+    makes, and any `Whetstone:` note before them: it says when the answer was empty, cut or not in the form asked,
+    and then the list may be incomplete. The person writes each ADR they agree is needed, through the repository's
+    own pull-request process (in a harness, the repository in `repo/`), and lands it before they sign: the sign-off
+    pins the ADRs at the code repository's HEAD. What changes the intent, they fold into spec.md themselves.
+    Whetstone writes no ADR.
+11. **ADR verdict.** Only when the person approves:
+    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> adrs "approve"`.
+    Expect `completed`. If the person rejects:
+    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> adrs "reject"`.
+12. **Done.** When the report says `completed` with `sign`, the intent is in the working tree, unsigned, and
+    nothing is committed. The run has removed the `.specify/feature.json` it wrote for grill. End with
+    `Intent folder: <SPEC_DIR>` and tell the person:
+    - to read the intent and sign it themselves, once the ADRs it needs have landed, from the project root: the
+      report's `sign` command, with `!` in front of it in Claude Code, or in a terminal. You never run it;
+    - to commit the folder with its FREEZE themselves: in a repository through a spec pull request, in a harness
+      in the harness;
+    - that the design is planned from the signed intent, with `/speckit-whetstone-plan-design`.
 
 A verdict is the person's decision. Never pass `approve`, or a premise pick, without the person saying so in this
 session. The verdict command takes only the gate the run is paused at and one of that gate's options. Claude Code
@@ -112,16 +146,15 @@ the message or the report (`stderr` included) and stop. The exceptions, each res
   each step, not you; resume only once they say it is done.
 - `step: premise-report`, with `stderr` lines that each name a Next step: complete the report as they say. An
   answer only the person has is the person's to give.
-- `step: root-cause`, `root-cause-after-grill` or `root-cause-of-rescope`, with a `stderr` line that names a
-  Next step: fix the `## Root cause` section of spec.md as it says.
-- `step: premise-answers` or `premise-answers-after-grill`, with `stderr` lines that each name a Next step: copy
-  the premise report's answers into the `## Why this is worth doing` section of spec.md as they say.
-- `step: write-no-spec`, with a `stderr` line that names a Next step: show the person the message. When it names a
-  path to clear or make writable, the person does that, not you; resume only once they say it is done. When it
-  names `premise_report.py check`, complete the report as it says.
-- `open_markers: true` goes back to step 4 first.
-- `step: settled-design`: settle each `stderr` line with the person as its Next step says; do not fill in a
-  decision for them.
+- `step: write-no-spec` or `write-idea`, with a `stderr` line that names a Next step: show the person the message.
+  When it names a path to clear or make writable, the person does that, not you; resume only once they say it is
+  done. When it names `premise_report.py check`, complete the report as it says.
+- `step: intent-written`, `intent-after-grill`, `intent-after-critique` or `intent-after-adrs`, with `stderr`
+  lines that each name a Next step: show them to the person, who fixes the intent themselves; resume only once they
+  say it is done. `open_markers: true` goes back to step 6 first: the person settles each marker with grill.
+- `step: lane-draft`, `lane-critique` or `lane-adrs`: an agent changed something outside what its step may change,
+  each path named in `stderr`. Show the person the paths. The person decides whether to undo them; resume only once
+  they say so. Advise planning in a checkout nobody edits during a run.
 
 `DRIVE resume` exiting with `stopped:` means the run's last resumes keep failing (3 in a row at one step, or 20 in
 the run). That guards against a loop, not against tampering. Show the person the message and the last report, and

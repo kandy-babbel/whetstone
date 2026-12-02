@@ -3,8 +3,9 @@ extension:
   id: whetstone-plan
   name: 'Whetstone: plan'
   version: 0.9.0
-  description: Scopes a GitHub issue in a spec folder before it is built (premise, specify, grill, plan, critique,
-    tasks), each step gated by a check. Writes the spec folder only; commits, pushes and posts nothing.
+  description: The planner's Intent mode scopes a GitHub issue's intent with the person before it is designed and
+    built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the
+    person writes the intent and signs it. Commits, pushes, signs and posts nothing.
   author: Kirill Andriychuk
   license: MIT
 requires:
@@ -18,7 +19,7 @@ provides:
   - name: drive
     file: scripts/drive.py
     description: start the whetstone-plan workflow, pass the person's verdict at the gate the run is paused at, or
-      resume it with no input, and report where the run stands
+      resume it with no input, and report where the run stands, the sign-off it leaves to the person included
     runtimes: &id001
     - python
   - name: preflight
@@ -29,7 +30,12 @@ provides:
   - name: spec-folder
     file: scripts/spec_folder.py
     description: the run's spec folders, specs/intent/<feature> and specs/design/<feature> for a feature
-      <issue>-<short-name>, checked before and after specify
+      <issue>-<short-name>, checked before a run writes; releases .specify/feature.json at its end
+    runtimes: *id001
+  - name: intent
+    file: scripts/intent.py
+    description: writes idea.md from the issue, keeps the draft and the ADR check's answer in the run's own folder,
+      and checks spec.md against the intent template after each step the person edits it in
     runtimes: *id001
   - name: premise-report
     file: scripts/premise_report.py
@@ -72,7 +78,8 @@ provides:
   commands:
   - name: speckit.whetstone-plan.scope
     file: commands/scope.md
-    description: Scope or re-scope a GitHub issue in a spec folder before it is built, with the whetstone-plan workflow
+    description: Scope or re-scope a GitHub issue's intent with the person, with the whetstone-plan workflow (Intent
+      mode), ending with the person's sign-off
 tags:
 - planning
 - whetstone

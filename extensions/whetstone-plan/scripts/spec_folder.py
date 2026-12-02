@@ -10,10 +10,14 @@ yet in either tier; a rescope needs the issue's one intent folder, holding a spe
 layout, `specs/<feature>`, stops both until it is moved. `recorded` grades the folder `specify` named in
 `.specify/feature.json` against the one the run gave it: Spec Kit names a folder itself when it does not take the
 one it is given. A leading `./`, or the project root's absolute path, is not a difference: Spec Kit writes either.
+`release` removes `.specify/feature.json` at the end of a run when it names the run's folder: left behind, it is a
+file under `.specify/` that HEAD does not hold, and a Whetstone review refuses to start beside one. A pointer to
+another folder is not the run's, and is left as it is.
 
-Usage: spec_folder.py check <folder> <issue> new|rescope | recorded <folder>. Run in the project, in a git checkout.
-Prints one problem per line and exits 1 when there are any, 2 when the check cannot run. A folder that passes `check`
-prints `{"starts_at": "premise" | "grill"}`, where the run starts, for the workflow's steps to branch on.
+Usage: spec_folder.py check <folder> <issue> new|rescope | recorded <folder> | release <folder>. Run in the project,
+in a git checkout. Prints one problem per line and exits 1 when there are any, 2 when the check cannot run. A folder
+that passes `check` prints `{"starts_at": "premise" | "grill"}`, where the run starts, for the workflow's steps to
+branch on.
 """
 from __future__ import annotations
 
@@ -123,6 +127,11 @@ def recorded_problems(folder: str, recorded: str | None, roots: tuple[str, ...] 
             f"everything `specify` wrote, `{folder}` included (`git status` shows it), then start the scope again."]
 
 
+def release(folder: str, recorded: str | None, roots: tuple[str, ...] = ()) -> bool:
+    """Whether `.specify/feature.json`, naming `recorded`, is the run's pointer to `folder`, and so is removed."""
+    return recorded is not None and _relative(recorded, roots) == folder
+
+
 def _existing() -> dict[str, bool]:
     found = {}
     for parent in (INTENT, DESIGN, SPECS):
@@ -167,6 +176,10 @@ def main() -> None:
                 print(json.dumps({"starts_at": starts_at(args[3], spec)}))
         elif len(args) == 2 and args[0] == "recorded":
             found = recorded_problems(args[1], _recorded(), _roots())
+        elif len(args) == 2 and args[0] == "release":
+            found = []
+            if release(args[1], _recorded(), _roots()):
+                FEATURE_JSON.unlink()
         else:
             raise ValueError(__doc__)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Start or resume the whetstone-plan workflow from the project, then print where the run stands as JSON.
+"""Start or resume the whetstone-plan workflow, the planner's Intent mode, from the project, then print where the run
+stands as JSON.
 
     drive.py start <spec file> <issue> <spec dir>      a new scope
     drive.py rescope <spec file> <issue> <spec dir>    a rescope
@@ -12,6 +13,10 @@ committed with it, so a run installs nothing.
 Values reach specify as argv, never through a shell: issue and ruling text routinely carry backticks.
 The report is read from the run's state.json because the specify CLI prints only a generic error for a
 failed step; the step's own stderr is recorded nowhere else.
+
+The report names the file a paused gate shows (`show`), whether a failed check found open clarification markers
+(`open_markers`), the close a `not worth doing` pick leaves to the person (`close`), and, when a run that leaves an
+intent completes, the sign-off the person runs themselves (`sign`).
 
 A run's inputs are fixed when it starts. After that, `verdict` passes one gate's verdict, only at the gate the run is
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
@@ -43,9 +48,15 @@ RESUME = "python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py resu
 # Each gate the run pauses at: its step, the workflow input its verdict travels in, and its options.
 GATES = {
     "premise": ("premise", "premise_verdict", ("write the spec", "no spec needed", "not worth doing")),
+    "spec": ("write-spec", "spec_verdict", ("approve", "reject")),
     "grill": ("grill", "grill_verdict", ("approve", "reject")),
     "critique": ("review-critique", "critique_verdict", ("approve", "reject")),
+    "adrs": ("review-adrs", "adr_verdict", ("approve", "reject")),
 }
+# The checks that run after the person edits the intent and fail on an open clarification marker.
+MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-adrs")
+# As the person runs it, with `!` in Claude Code or in a terminal; a deny rule keeps every agent from running it.
+SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
 # The headless agent steps get only what they need to write the spec folder. This replaces any review lockdown the
@@ -74,6 +85,7 @@ SHELL_DENY = ("Bash(*../*)", "Bash(bash .specify/extensions/git/*)", "Bash(.spec
 PYC_ENV = "PYTHONPYCACHEPREFIX"
 PYC_DEFAULT = Path.home() / ".cache" / "whetstone-pyc"
 OPEN_MARKERS = "Open clarification markers remain"
+NO_PERSIST = "SPECIFY_FEATURE_NO_PERSIST"
 KIND = {"start": "new", "rescope": "rescope"}
 # The agents' prompts fence the issue's text as data; text that would close the fence is refused.
 FENCE_END = re.compile(r"</\s*issue\b", re.IGNORECASE)
@@ -108,20 +120,23 @@ def report(state):
         current = record is not None and record["status"] == "failed" and record["error"] == state["error"]
         out["error"] = state["error"]
         out["stderr"] = record["output"].get("stderr", "") if current else ""
-        out["open_markers"] = step == "no-open-markers" and OPEN_MARKERS in out["stderr"]
+        out["open_markers"] = step in MARKER_CHECKS and OPEN_MARKERS in out["stderr"]
     if state["status"] == "paused" and record is not None and record["output"].get("show_file"):
-        out["critique"] = record["output"]["show_file"]
-    # The close is the person's to make (Whetstone posts nothing), and the session reads nothing of the run but this
-    # report, so the line the run names it with travels here.
+        out["show"] = record["output"]["show_file"]
+    # The close and the sign-off are the person's to make (Whetstone posts and signs nothing), and the session reads
+    # nothing of the run but this report, so they travel here.
     named = state["step_results"].get("name-close")
     if state["status"] == "completed" and named is not None:
         out["close"] = named["output"]["stdout"].strip()
+    elif state["status"] == "completed" and state.get("inputs", {}).get("spec_dir"):
+        out["sign"] = f"{SIGN} {Path(state['inputs']['spec_dir']).name}"
     return out
 
 
 def _specify(args, env):
     """specify, with the agents' flags built afresh on every call. stdin is closed, so a gate with no verdict pauses
-    instead of prompting on a terminal."""
+    instead of prompting on a terminal. Spec Kit's scripts record no feature folder: only the run's own step points
+    `.specify/feature.json` at the intent folder, for grill."""
     try:
         extra = agent_args(is_harness(), plan_config.read_adr_folders())
     except (OSError, ValueError) as exc:
@@ -130,7 +145,7 @@ def _specify(args, env):
     proc = subprocess.run(["specify", "workflow", *args, "--json"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
                           env={**os.environ, PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
-                               "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, **env})
+                               "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", **env})
     return proc
 
 

@@ -79,7 +79,9 @@ class Scripts(unittest.TestCase):
 class ScopeSkill(unittest.TestCase):
     """What /speckit-whetstone-plan-scope takes, how it starts the driver, and what it ends with."""
     FORMS = ("#<issue>", "rescope <spec folder> #<issue>")
-    ORIGIN = 'repo=$(git remote get-url origin) && gh issue view <ISSUE> --repo "$repo" '
+    # In a repository the issue is on its own origin; in a harness, on the origin of the clone at repo/.
+    ORIGINS = ('repo=$(git remote get-url origin) && gh issue view <ISSUE> --repo "$repo" ',
+               'repo=$(git -C repo remote get-url origin) && gh issue view <ISSUE> --repo "$repo" ')
 
     def test_takes_its_two_forms_and_refuses_anything_else_naming_them(self):
         text = COMMAND.read_text()
@@ -138,25 +140,39 @@ class ScopeSkill(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             with self.subTest(call=call):
-                self.assertTrue(call.startswith(self.ORIGIN), call)
+                self.assertTrue(call.startswith(self.ORIGINS), call)
+        self.assertEqual({origin for origin in self.ORIGINS for call in calls if call.startswith(origin)},
+                         set(self.ORIGINS))
 
-    def test_a_completed_run_ends_with_the_spec_folder_and_leaves_the_commit_to_the_person(self):
+    def test_a_completed_run_ends_with_the_intent_folder_and_leaves_the_sign_off_and_commit_to_the_person(self):
         text = squashed(COMMAND)
-        self.assertIn("End with `Spec folder: <SPEC_DIR>`", text)
-        self.assertIn("to review it and commit it themselves", text)
-        self.assertIn("Whetstone writes the spec folder and nothing else: it commits nothing, pushes nothing, and "
-                      "posts nothing on GitHub.", text)
+        done = text.split("**Done.**", 1)[1].split("## Stops", 1)[0]
+        self.assertIn("End with `Intent folder: <SPEC_DIR>`", done)
+        self.assertIn("the report's `sign` command, with `!` in front of it in Claude Code, or in a terminal. You never "
+                      "run it", done)
+        self.assertIn("to commit the folder with its FREEZE themselves", done)
+        self.assertIn("`/speckit-whetstone-plan-design`", done)
+        self.assertIn("it commits nothing, pushes nothing, signs nothing, and posts nothing on GitHub.", text)
         self.assertNotRegex(text, r"git (commit|push)")
 
-    def test_a_completed_run_says_what_stands_in_the_way_of_the_next_review(self):
-        """Spec Kit records the folder in .specify/feature.json, and a review refuses any file under .specify/ that
-        HEAD does not hold."""
-        self.assertIn("`.specify/feature.json`", squashed(COMMAND).split("**Done.**", 1)[1])
+    def test_the_skill_writes_nothing_in_the_intent_tier_and_never_signs(self):
+        text = squashed(COMMAND)
+        self.assertIn("You never write under `specs/intent/` or in an ADR folder, and never run `freeze.py sign`", text)
+        self.assertNotIn(f"`{SCRIPT_DIR}freeze.py sign", text)
 
-    def test_refuses_a_harness_and_a_whetstone_agent(self):
-        first = squashed(COMMAND).split("## Stop first if", 1)[1].split("## Paths", 1)[0]
+    def test_a_completed_run_has_released_what_stands_in_the_way_of_the_next_review(self):
+        """The run writes .specify/feature.json for grill, and a review refuses any file under .specify/ that HEAD
+        does not hold: the run's last step removes it."""
+        self.assertIn("The run has removed the `.specify/feature.json` it wrote for grill.",
+                      squashed(COMMAND).split("**Done.**", 1)[1])
+
+    def test_refuses_only_a_whetstone_agent_and_plans_in_a_harness_from_its_clone(self):
+        text = squashed(COMMAND)
+        first = text.split("## Stop first if", 1)[1].split("## Paths", 1)[0]
         self.assertIn("`$TMPDIR` starts with `/tmp/whet.`", first)
-        self.assertIn("a clone at `repo/`", first)
+        self.assertNotIn("repo/", first)
+        self.assertIn("In a harness (Mode 1) the root has a clone at `repo/`: the specs live in the harness, and the "
+                      "code and its ADRs in `repo/`, which nothing writes.", text.split("## Paths", 1)[1])
 
     def test_a_preflight_stop_is_the_persons_to_clear_and_resumes(self):
         stops = re.sub(r"\s+", " ", COMMAND.read_text().split("## Stops", 1)[1])
@@ -165,11 +181,11 @@ class ScopeSkill(unittest.TestCase):
 
     def test_no_spec_needed_says_the_folder_was_written_and_to_commit_it(self):
         said = [s for s in re.split(r"(?<=\.)\s+", squashed(COMMAND)) if s.startswith("After `no spec needed`")]
-        self.assertTrue([s for s in said if "the workflow has written `SPEC_DIR` with a spec.md that says no spec is "
-                         "needed" in s and "tell the person to commit it" in s], said)
+        self.assertTrue([s for s in said if "the workflow has written `SPEC_DIR` with idea.md and a spec.md that says "
+                         "no spec is needed" in s and "go to step 12, so that the person signs it" in s], said)
 
     def test_a_rescope_of_a_no_spec_folder_is_expected_to_pause_at_the_premise(self):
-        self.assertIn("on a rescope of a spec, `paused` at `grill`, and the next step is 4; on a rescope of a folder "
+        self.assertIn("on a rescope of a spec, `paused` at `grill`, and the next step is 6; on a rescope of a folder "
                       "whose spec.md says no spec is needed, `paused` at `premise`.", squashed(COMMAND))
 
     def test_names_the_premise_form_the_report_its_recommendation_and_pick_and_the_resume_in_that_order(self):
@@ -188,7 +204,7 @@ class ScopeSkill(unittest.TestCase):
 
     def test_a_no_spec_folder_that_cannot_be_written_is_a_stop_that_resumes(self):
         stops = re.sub(r"\s+", " ", COMMAND.read_text().split("## Stops", 1)[1])
-        self.assertIn("- `step: write-no-spec`, with a `stderr` line that names a Next step: show the person the "
+        self.assertIn("- `step: write-no-spec` or `write-idea`, with a `stderr` line that names a Next step: show the person the "
                       "message. When it names a path to clear or make writable, the person does that, not you; resume "
                       "only once they say it is done. When it names `premise_report.py check`, complete the report as "
                       "it says.", stops)
@@ -200,14 +216,31 @@ class ScopeSkill(unittest.TestCase):
     def test_every_verdict_goes_through_the_verdict_command_spelled_out(self):
         """An ask rule matches the command as the skill spells it; resume passes no verdict."""
         text = squashed(COMMAND)
-        for gate, value in (("premise", "<pick>"), ("grill", "approve"), ("grill", "reject"),
-                            ("critique", "approve"), ("critique", "reject")):
+        for gate, value in (("premise", "<pick>"), ("spec", "approve"), ("spec", "reject"), ("grill", "approve"),
+                            ("grill", "reject"), ("critique", "approve"), ("critique", "reject"), ("adrs", "approve"),
+                            ("adrs", "reject")):
             with self.subTest(gate=gate, value=value):
                 self.assertIn(f'`{VERDICT} <run_id> {gate} "{value}"`', text)
         self.assertEqual(len(re.findall(r"drive\.py verdict", text)), len(re.findall(re.escape(VERDICT), text)))
         self.assertNotRegex(text, r"DRIVE verdict|_verdict=")
         self.assertIn("never run `specify workflow` yourself", text)
         self.assertIn("if they decline, ask them what they want", text)
+
+    def test_every_check_after_the_person_edits_and_every_lane_check_is_a_stop_that_resumes(self):
+        stops = re.sub(r"\s+", " ", COMMAND.read_text().split("## Stops", 1)[1])
+        self.assertIn("- `step: intent-written`, `intent-after-grill`, `intent-after-critique` or `intent-after-adrs`, "
+                      "with `stderr` lines that each name a Next step: show them to the person, who fixes the intent "
+                      "themselves; resume only once they say it is done. `open_markers: true` goes back to step 6 "
+                      "first", stops)
+        self.assertIn("- `step: lane-draft`, `lane-critique` or `lane-adrs`: an agent changed something outside what "
+                      "its step may change", stops)
+
+    def test_every_check_step_the_skill_names_is_the_workflows(self):
+        ids = {s["id"] for s in steps(yaml.safe_load(WORKFLOW.read_text())["steps"])}
+        stops = COMMAND.read_text().split("## Stops", 1)[1]
+        named = set(re.findall(r"`(?:step: )?((?:intent|lane|write)-[a-z-]+)`", stops))
+        self.assertTrue(named)
+        self.assertEqual(named - ids, set())
 
     def test_resume_is_given_no_input_but_the_persons_release(self):
         resumes = re.findall(r"`python3 -I -B DRIVE resume ([^`]*)`", squashed(COMMAND))
