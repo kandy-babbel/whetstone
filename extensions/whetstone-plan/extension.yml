@@ -5,7 +5,9 @@ extension:
   version: 0.9.0
   description: The planner's Intent mode scopes a GitHub issue's intent with the person before it is designed and
     built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the
-    person writes the intent and signs it. Commits, pushes, signs and posts nothing.
+    person writes the intent and signs it. Its interactive Design mode then plans the design from the signed intent
+    (requirements, plan, tasks), every part traced to the intent and read by the person. Commits, pushes, signs and
+    posts nothing.
   author: Kirill Andriychuk
   license: MIT
 requires:
@@ -18,14 +20,16 @@ provides:
   scripts:
   - name: drive
     file: scripts/drive.py
-    description: start the whetstone-plan workflow, pass the person's verdict at the gate the run is paused at, or
-      resume it with no input, and report where the run stands, the sign-off it leaves to the person included
+    description: start the whetstone-plan or whetstone-design workflow, pass the person's verdict at the gate the run
+      is paused at, or resume it with no input, and report where the run stands, the sign-off it leaves to the person
+      included
     runtimes: &id001
     - python
   - name: preflight
     file: scripts/preflight.py
     description: the run's first step; checks the project is a checkout's top level and a harness's repo/ a clone of
-      its own, the grill and critique extensions are there, and no Spec Kit hook would switch a branch or commit
+      its own, the grill and critique extensions are there for Intent mode, and no Spec Kit hook would switch a branch
+      or commit
     runtimes: *id001
   - name: spec-folder
     file: scripts/spec_folder.py
@@ -47,7 +51,7 @@ provides:
     runtimes: *id001
   - name: rootcause
     file: scripts/rootcause.py
-    description: checks spec.md's root cause section
+    description: checks the root cause section of a design folder's research.md
     runtimes: *id001
   - name: settled-design
     file: scripts/settled_design.py
@@ -70,6 +74,12 @@ provides:
     description: signs a feature's intent tier and the ADRs it rests on (FREEZE), and checks a sign-off still holds,
       in the working tree or at a commit
     runtimes: *id001
+  - name: design
+    file: scripts/design.py
+    description: checks a feature can be designed, and that its design traces to the intent after each step that
+      writes it - each requirement cites the intent, each story its requirements, each task its story, and every
+      acceptance scenario is covered by a task
+    runtimes: *id001
   - name: lane
     file: scripts/lane.py
     description: marks the project's state before a planning step, and refuses every change outside the paths the
@@ -80,6 +90,10 @@ provides:
     file: commands/scope.md
     description: Scope or re-scope a GitHub issue's intent with the person, with the whetstone-plan workflow (Intent
       mode), ending with the person's sign-off
+  - name: speckit.whetstone-plan.design
+    file: commands/design.md
+    description: Plan the design of a signed intent with the person, with the whetstone-design workflow (interactive
+      Design mode), each part traced to the intent
 tags:
 - planning
 - whetstone

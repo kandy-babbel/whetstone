@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""The planning run's first step: whether this project can scope an issue, checked before any step writes.
+"""The planning run's first step: whether this project can scope an issue, or design one, checked before any step
+writes.
 
-Usage: preflight.py <issue>. Run in the project, the directory that holds `.specify/`. Prints one stop per line,
-each naming its next step, and exits 1 when there are any; exits 2 when the check cannot run.
+Usage: preflight.py <issue> [intent|design]. `intent`, the default, is the whetstone-plan workflow, the planner's
+Intent mode; `design` is the whetstone-design workflow, its Design mode. Run in the project, the directory that holds
+`.specify/`. Prints one stop per line, each naming its next step, and exits 1 when there are any; exits 2 when the
+check cannot run.
 
 It reaches no network and reads nothing outside the project but what git says about it. It stops the run when:
 - the issue is not a number as GitHub writes it;
@@ -11,9 +14,10 @@ It reaches no network and reads nothing outside the project but what git says ab
 - the project is a harness (a `repo` entry at its root, directory or link) whose `repo/` is not a local clone of its
   own: a directory, not a link, holding a `.git` directory, not a link, that git sees as its own top level with its
   own git directory (the rules whetstone-core's repo.py applies);
-- a Spec Kit extension the workflow runs is not installed and enabled: grill (`speckit.grill.me`, run in the
-  session) and critique (`speckit.critique.run`, a step of the workflow). Neither is part of Spec Kit or of
-  Whetstone, so each is vetted and installed by the person (the whetstone-plan README says how);
+- in Intent mode, a Spec Kit extension the workflow runs is not installed and enabled: grill (`speckit.grill.me`,
+  run in the session) and critique (`speckit.critique.run`, a step of the workflow). Neither is part of Spec Kit or
+  of Whetstone, so each is vetted and installed by the person (the whetstone-plan README says how). Design mode runs
+  Spec Kit's own plan and tasks commands, and needs neither;
 - Spec Kit's `git` extension is enabled, or `.specify/extensions.yml` registers a hook, not marked `enabled: false`,
   that Spec Kit's specify, plan or tasks command runs before or after itself. The git extension's hooks create or
   switch a branch and can commit; a planning run runs its own steps, and switches and commits nothing.
@@ -32,8 +36,9 @@ import isolated_git  # noqa: E402
 REGISTRY = Path(".specify/extensions/.registry")
 HOOKS = Path(".specify/extensions.yml")
 MOUNT = Path("repo")
-# The extension that provides it, and the command the run needs from it.
+# The extension that provides it, and the command the run needs from it, for each mode.
 NEEDED = {"grill": "speckit.grill.me", "critique": "speckit.critique.run"}
+MODES = {"intent": NEEDED, "design": {}}
 # The hook events Spec Kit's specify, plan and tasks commands run.
 LIFECYCLE = tuple(f"{when}_{command}" for command in ("specify", "plan", "tasks") for when in ("before", "after"))
 _ISSUE = re.compile(r"[1-9][0-9]*")
@@ -159,14 +164,14 @@ def layout_stops() -> list[str]:
     return harness_stops() if MOUNT.exists() or MOUNT.is_symlink() else []
 
 
-def stops(issue: str, layout: list[str], registry: dict, hooks: str) -> list[str]:
+def stops(issue: str, layout: list[str], registry: dict, hooks: str, needed: dict = NEEDED) -> list[str]:
     found = []
     if not _ISSUE.fullmatch(issue):
         found.append(f"the issue is `{issue}`, not an issue number as GitHub writes it. Next step: start the run "
                      "with the issue's number.")
     found += layout
     commands = _commands(registry)
-    for extension, command in NEEDED.items():
+    for extension, command in needed.items():
         if command not in commands:
             found.append(f"the `{extension}` extension is not installed and enabled here; the run needs its "
                          f"`{command}` command. Next step: vet it and install it as the whetstone-plan README says.")
@@ -184,16 +189,17 @@ def stops(issue: str, layout: list[str], registry: dict, hooks: str) -> list[str
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        print("Usage: preflight.py <issue>, run in the project as the whetstone-plan workflow's first step. Next "
-              "step: start the run with drive.py.", file=sys.stderr)
+    mode = sys.argv[2] if len(sys.argv) == 3 else "intent"
+    if len(sys.argv) not in (2, 3) or mode not in MODES:
+        print("Usage: preflight.py <issue> [intent|design], run in the project as the planning workflows' first "
+              "step. Next step: start the run with drive.py.", file=sys.stderr)
         sys.exit(2)
     try:
         registry = json.loads(REGISTRY.read_text()) if REGISTRY.is_file() else {}
         if not isinstance(registry, dict):
             raise ValueError(f"{REGISTRY} holds no JSON object")
         hooks = HOOKS.read_text(encoding="utf-8") if HOOKS.is_file() else ""
-        found = stops(sys.argv[1], layout_stops(), registry, hooks)
+        found = stops(sys.argv[1], layout_stops(), registry, hooks, MODES[mode])
     except (OSError, ValueError) as exc:
         print(f"The planning preflight could not run: {type(exc).__name__}: {exc}. Next step: fix what it names, "
               "then resume the run.", file=sys.stderr)

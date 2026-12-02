@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Start or resume the whetstone-plan workflow, the planner's Intent mode, from the project, then print where the run
-stands as JSON.
+"""Start or resume one of the planner's workflows from the project, then print where the run stands as JSON:
+whetstone-plan, its Intent mode, or whetstone-design, its interactive Design mode.
 
-    drive.py start <spec file> <issue> <spec dir>      a new scope
-    drive.py rescope <spec file> <issue> <spec dir>    a rescope
+    drive.py start <spec file> <issue> <spec dir>      a new scope (Intent mode)
+    drive.py rescope <spec file> <issue> <spec dir>    a rescope (Intent mode)
+    drive.py design <feature>                          the design of a feature whose intent is signed (Design mode)
     drive.py verdict <run id> <gate> <value>           the person's verdict at the gate the run is paused at
     drive.py resume <run id> [--after-person]          run on from where the run stopped; takes no input
 
-The workflow, its preset and this extension are installed by the whetstone-planner bundle (`install.sh --plan`) and
+The workflows, their preset and this extension are installed by the whetstone-planner bundle (`install.sh --plan`) and
 committed with it, so a run installs nothing.
 
 Values reach specify as argv, never through a shell: issue and ruling text routinely carry backticks.
@@ -15,8 +16,9 @@ The report is read from the run's state.json because the specify CLI prints only
 failed step; the step's own stderr is recorded nowhere else.
 
 The report names the file a paused gate shows (`show`), whether a failed check found open clarification markers
-(`open_markers`), the close a `not worth doing` pick leaves to the person (`close`), and, when a run that leaves an
-intent completes, the sign-off the person runs themselves (`sign`).
+(`open_markers`), the close a `not worth doing` pick leaves to the person (`close`), when a run that leaves an
+intent completes, the sign-off the person runs themselves (`sign`), and when a design run completes, the design folder
+the person reads and commits (`design`).
 
 A run's inputs are fixed when it starts. After that, `verdict` passes one gate's verdict, only at the gate the run is
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
@@ -39,22 +41,28 @@ from pathlib import Path
 # Under `python3 -I` the script's own folder is not on the path; its sibling modules are.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plan_config  # noqa: E402
+import spec_folder  # noqa: E402
 
 RUNS = Path(".specify/workflows/runs")
-WORKFLOW = "whetstone-plan"
+WORKFLOW, DESIGN = "whetstone-plan", "whetstone-design"
 # The commands as the skill spells them; an ask rule matches the verdict command.
 VERDICT = "python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict"
 RESUME = "python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py resume"
-# Each gate the run pauses at: its step, the workflow input its verdict travels in, and its options.
+# Each gate a run pauses at, in either workflow: its step, the workflow input its verdict travels in, and its options.
+# Every step id is its workflow's own, so a run takes only its own workflow's gates.
 GATES = {
     "premise": ("premise", "premise_verdict", ("write the spec", "no spec needed", "not worth doing")),
     "spec": ("write-spec", "spec_verdict", ("approve", "reject")),
     "grill": ("grill", "grill_verdict", ("approve", "reject")),
     "critique": ("review-critique", "critique_verdict", ("approve", "reject")),
     "adrs": ("review-adrs", "adr_verdict", ("approve", "reject")),
+    "requirements": ("review-requirements", "requirements_verdict", ("approve", "reject")),
+    "plan": ("review-plan", "plan_verdict", ("approve", "reject")),
+    "tasks": ("review-tasks", "tasks_verdict", ("approve", "reject")),
 }
-# The checks that run after the person edits the intent and fail on an open clarification marker.
-MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-adrs")
+# The checks that run after the person edits the intent or the design and fail on an open clarification marker.
+MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-adrs", "requirements-after-review",
+                 "plan-after-review", "tasks-after-review")
 # As the person runs it, with `!` in Claude Code or in a terminal; a deny rule keeps every agent from running it.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
@@ -126,10 +134,13 @@ def report(state):
     # The close and the sign-off are the person's to make (Whetstone posts and signs nothing), and the session reads
     # nothing of the run but this report, so they travel here.
     named = state["step_results"].get("name-close")
+    inputs = state.get("inputs", {})
     if state["status"] == "completed" and named is not None:
         out["close"] = named["output"]["stdout"].strip()
-    elif state["status"] == "completed" and state.get("inputs", {}).get("spec_dir"):
-        out["sign"] = f"{SIGN} {Path(state['inputs']['spec_dir']).name}"
+    elif state["status"] == "completed" and state.get("workflow_id") == DESIGN and inputs.get("feature"):
+        out["design"] = spec_folder.design_folder(inputs["feature"])
+    elif state["status"] == "completed" and inputs.get("spec_dir"):
+        out["sign"] = f"{SIGN} {Path(inputs['spec_dir']).name}"
     return out
 
 
@@ -153,21 +164,33 @@ def _state(run_id):
     return json.loads((RUNS / run_id / "state.json").read_text())
 
 
-def _step_env(inputs):
+def _step_env(workflow, inputs):
     """The inputs a shell step reads from its environment. A resume re-runs the step the run stopped in, so a
-    resume needs them as much as the start does."""
+    resume needs them as much as the start does. Spec Kit's scripts read the feature directory from it too: a design
+    run's is the design folder."""
+    if workflow == DESIGN:
+        feature = inputs["feature"]
+        return {"ISSUE": feature.split("-", 1)[0], "FEATURE": feature,
+                "SPECIFY_FEATURE_DIRECTORY": spec_folder.design_folder(feature)}
     return {"ISSUE": inputs["issue"], "SPECIFY_FEATURE_DIRECTORY": inputs["spec_dir"]}
 
 
 def _run(run_id):
-    """The run's state and inputs; exits naming the next step when there is no such run, or it is too old."""
+    """The run's state, workflow and inputs; exits naming the next step when there is no such run, or it is too
+    old."""
     if not (RUNS / run_id / "state.json").is_file():
         sys.exit(f"no run {run_id} under {RUNS}. Next step: use the run_id the start printed.")
+    state = _state(run_id)
+    workflow = state.get("workflow_id") or WORKFLOW
     inputs = json.loads((RUNS / run_id / "inputs.json").read_text())["inputs"]
-    if not (inputs.get("spec_dir") and inputs.get("kind")):
+    if workflow == DESIGN:
+        if not (isinstance(inputs.get("feature"), str) and spec_folder.FEATURE.fullmatch(inputs["feature"])):
+            sys.exit(f"run {run_id} holds no feature, so no step can tell which design it is for. Next step: start "
+                     "the design again with /speckit-whetstone-plan-design.")
+    elif not (inputs.get("spec_dir") and inputs.get("kind")):
         sys.exit(f"run {run_id} was started before every run took its spec folder and kind, so no step can tell "
                  "which folder it is for. Next step: start the scope again with /speckit-whetstone-plan-scope.")
-    return _state(run_id), inputs
+    return state, workflow, inputs
 
 
 def _log(run_id, action, state, **extra):
@@ -219,6 +242,19 @@ def _verdict_form(run_id, gate):
     return f"`{VERDICT} {run_id} {gate} \"<{'|'.join(GATES[gate][2])}>\"`"
 
 
+def _start(workflow, inputs, action):
+    before = set(RUNS.iterdir()) if RUNS.is_dir() else set()
+    flags = [arg for name, value in inputs.items() for arg in ("-i", f"{name}={value}")]
+    proc = _specify(["run", workflow, *flags], _step_env(workflow, inputs))
+    new = set(RUNS.iterdir()) - before if RUNS.is_dir() else set()
+    if len(new) != 1:
+        sys.exit(f"specify started no run:\n{proc.stdout}{proc.stderr}")
+    run_id = new.pop().name
+    state = _state(run_id)
+    _log(run_id, action, state)
+    return state
+
+
 def start(kind, spec_file, issue, spec_dir):
     spec = Path(spec_file).read_text()
     if not spec.strip():
@@ -232,20 +268,19 @@ def start(kind, spec_file, issue, spec_dir):
                  "the agents' prompts. Next step: show the person; only if they agree, take it out of the file and "
                  "start again.")
     inputs = {"spec": spec, "issue": issue, "spec_dir": spec_dir, "kind": kind}
-    before = set(RUNS.iterdir()) if RUNS.is_dir() else set()
-    flags = [arg for name, value in inputs.items() for arg in ("-i", f"{name}={value}")]
-    proc = _specify(["run", WORKFLOW, *flags], _step_env(inputs))
-    new = set(RUNS.iterdir()) - before if RUNS.is_dir() else set()
-    if len(new) != 1:
-        sys.exit(f"specify started no run:\n{proc.stdout}{proc.stderr}")
-    run_id = new.pop().name
-    state = _state(run_id)
-    _log(run_id, "start" if kind == "new" else "rescope", state)
-    return state
+    return _start(WORKFLOW, inputs, "start" if kind == "new" else "rescope")
 
 
-def _resume(run_id, inputs, action, given=None, **extra):
-    proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(inputs))
+def design(feature):
+    """The design run of a feature: its intent folder must hold a signed intent, which the run checks first."""
+    if not spec_folder.FEATURE.fullmatch(feature):
+        sys.exit(f"`{feature}` is not a feature, `<issue>-<short-name>`, the name of its folder under "
+                 f"`{spec_folder.INTENT}/`. Next step: name the feature whose intent the person signed.")
+    return _start(DESIGN, {"feature": feature}, "design")
+
+
+def _resume(run_id, workflow, inputs, action, given=None, **extra):
+    proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs))
     state = _state(run_id)
     _log(run_id, action, state, **extra)
     if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
@@ -255,9 +290,9 @@ def _resume(run_id, inputs, action, given=None, **extra):
 
 def verdict(run_id, gate, value):
     if gate not in GATES:
-        sys.exit(f"`{gate}` is not a gate of the run; its gates are {', '.join(GATES)}. Next step: name the gate "
-                 "the run is paused at.")
-    state, inputs = _run(run_id)
+        sys.exit(f"`{gate}` is not a gate of the planner's runs, whose gates are {', '.join(GATES)}. Next step: "
+                 "name the gate the run is paused at.")
+    state, workflow, inputs = _run(run_id)
     _, key, options = GATES[gate]
     paused_at = _gate_at(state)
     if paused_at != gate:
@@ -269,11 +304,11 @@ def verdict(run_id, gate, value):
     if value not in options:
         sys.exit(f"`{value}` is not a {gate} verdict; the {gate} gate takes {', '.join(f'`{o}`' for o in options)}. "
                  "Next step: ask the person which one they give.")
-    return _resume(run_id, inputs, "verdict", f"{key}={value}", gate=gate, value=value)
+    return _resume(run_id, workflow, inputs, "verdict", f"{key}={value}", gate=gate, value=value)
 
 
 def resume(run_id, after_person):
-    state, inputs = _run(run_id)
+    state, workflow, inputs = _run(run_id)
     gate = _gate_at(state)
     if gate:
         sys.exit(f"run {run_id} is paused at the {gate} gate and waits for the person's verdict, which resume does "
@@ -284,7 +319,7 @@ def resume(run_id, after_person):
             sys.exit(f"stopped: {why}; hand this to the person. This guards against a loop, not against tampering. "
                      "Next step: show the person the last report; only once they say so, "
                      f"`{RESUME} {run_id} --after-person`.")
-    return _resume(run_id, inputs, "resume", after_person=after_person)
+    return _resume(run_id, workflow, inputs, "resume", after_person=after_person)
 
 
 def main():
@@ -295,6 +330,8 @@ def main():
         s.add_argument("spec_file")
         s.add_argument("issue")
         s.add_argument("spec_dir")
+    d = sub.add_parser("design")
+    d.add_argument("feature")
     v = sub.add_parser("verdict")
     v.add_argument("run_id")
     v.add_argument("gate")
@@ -312,6 +349,8 @@ def main():
         state = resume(args.run_id, args.after_person)
     elif args.action == "verdict":
         state = verdict(args.run_id, args.gate, args.value)
+    elif args.action == "design":
+        state = design(args.feature)
     else:
         state = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
     print(json.dumps(report(state)))

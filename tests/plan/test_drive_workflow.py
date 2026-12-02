@@ -1010,9 +1010,17 @@ class Verdict(unittest.TestCase):
         self.assertEqual(self.project.prompts.read_text(), "")
 
     def test_the_gates_and_their_options_are_the_workflows(self):
+        """drive.GATES holds the gates of both planning workflows; test_design_workflow checks the design run's."""
         gates = {s["id"]: (s["verdict_input"], tuple(s["options"])) for s in workflow_steps() if s.get("type") == "gate"}
-        self.assertEqual({step: (key, options) for step, key, options in drive.GATES.values()}, gates)
-        self.assertEqual(set(drive.GATES), {"premise", "spec", "grill", "critique", "adrs"})
+        self.assertEqual({step: (key, options) for step, key, options in drive.GATES.values() if step in gates}, gates)
+        self.assertEqual(set(drive.GATES), {"premise", "spec", "grill", "critique", "adrs", "requirements", "plan",
+                                            "tasks"})
+
+    def test_a_verdict_for_a_design_runs_gate_is_refused(self):
+        for gate in ("requirements", "plan", "tasks"):
+            with self.subTest(gate=gate):
+                proc, _ = self.project.verdict(self.run_id, gate, "approve")
+                self.assert_refused(proc, f"takes no {gate} verdict", f"{VERDICT} {self.run_id} premise")
 
     def test_a_resume_given_any_input_is_refused_and_the_input_never_reaches_the_run(self):
         """`resume <id> spec_dir=elsewhere` used to retarget every later step at a folder no check had graded."""

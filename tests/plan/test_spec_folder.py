@@ -17,7 +17,7 @@ import no_spec
 import spec_folder
 from premise_report import NO_SPEC
 from test_premise_report import report
-from test_rootcause import SPEC
+from test_design import SPEC
 
 FORM = "specs/intent/<issue>-<short-name>"
 # K1: the form of a feature's name.
@@ -172,7 +172,7 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             subprocess.run([*GIT, "init", "-q", str(root)], check=True)
-            for folder, spec in (("specs/intent/7-demo", SPEC.format(section="Not a defect report.")),
+            for folder, spec in (("specs/intent/7-demo", SPEC),
                                  ("specs/design/8-x", None), ("specs/9-old", "# Old\n"), ("specs/intent/notes", None)):
                 (root / folder).mkdir(parents=True)
                 if spec is not None:
@@ -197,7 +197,7 @@ class StartsAt(unittest.TestCase):
         """A no-spec spec.md has nothing to grill."""
         no_spec_md = no_spec.text(report(NO_SPEC, rests_on="needs-spec", reason="a typo", wrong="no"))
         self.assertEqual(spec_folder.starts_at("rescope", no_spec_md), "premise")
-        self.assertEqual(spec_folder.starts_at("rescope", SPEC.format(section="Not a defect report.")), "grill")
+        self.assertEqual(spec_folder.starts_at("rescope", SPEC), "grill")
 
 
 class Recorded(unittest.TestCase):

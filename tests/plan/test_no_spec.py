@@ -6,7 +6,7 @@ from pathlib import Path
 
 from paths import PY, SCRIPTS
 from test_premise_report import report
-from test_rootcause import SPEC
+from test_design import SPEC
 
 import no_spec
 from premise_report import NO_SPEC
@@ -39,7 +39,7 @@ class Folder(unittest.TestCase):
 
     def test_what_it_writes_is_a_no_spec_spec_md_and_a_spec_is_not(self):
         self.assertTrue(no_spec.is_no_spec(no_spec.text(NO_SPEC_REPORT)))
-        for spec in (SPEC.format(section="Not a defect report."), "", "# Demo\n\nRests on: needs-spec\n"):
+        for spec in (SPEC, "", "# Demo\n\nRests on: needs-spec\n"):
             with self.subTest(spec=spec[:20]):
                 self.assertFalse(no_spec.is_no_spec(spec))
 
@@ -47,7 +47,7 @@ class Folder(unittest.TestCase):
         """A person or another tool may put a front matter block at the top of either."""
         front_matter = "---\nowner: platform\nstatus: draft\n---\n"
         self.assertTrue(no_spec.is_no_spec(front_matter + no_spec.text(NO_SPEC_REPORT)))
-        self.assertFalse(no_spec.is_no_spec(front_matter + SPEC.format(section="Not a defect report.")))
+        self.assertFalse(no_spec.is_no_spec(front_matter + SPEC))
 
     def test_a_second_no_spec_pick_writes_the_spec_md_again_from_its_own_report(self):
         """A rescope of a no-spec folder that picks `no spec needed` again."""

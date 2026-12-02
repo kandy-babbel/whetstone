@@ -4,7 +4,9 @@ Scopes a GitHub issue's intent with you before anyone designs or builds it: the
 planner's Intent mode. Reviews sharpen a change after it is written; planning
 settles what the change is before it is written. The `whetstone-plan` workflow runs
 its steps in a fixed order, and a check stands between each step and the next.
-Agents draft and raise questions; you write the intent and sign it.
+Agents draft and raise questions; you write the intent and sign it. Once you have
+signed it, the interactive Design mode plans the design from it with you (see
+*Design mode*).
 
 1. **preflight**: the project is the top level of a git checkout; a `repo` entry
    there must be a local clone of its own (a harness); the `grill` and `critique`
@@ -79,14 +81,15 @@ Claude Code asks you before each verdict command runs, through an ask rule
 ```
 drive.py start <spec file> <issue> <spec dir>      a new scope
 drive.py rescope <spec file> <issue> <spec dir>    a rescope
-drive.py verdict <run id> <gate> "<value>"         premise, spec, grill, critique or adrs
+drive.py design <feature>                          a design (Design mode)
+drive.py verdict <run id> <gate> "<value>"         premise, spec, grill, critique or adrs;
+                                                   requirements, plan or tasks in Design mode
 drive.py resume <run id> [--after-person]
 ```
 
 A run's inputs are fixed when it starts. `verdict` takes only the gate the run is
 paused at, and only one of that gate's options: `write the spec`, `no spec needed`
-or `not worth doing` at `premise`; `approve` or `reject` at `spec`, `grill`,
-`critique` and `adrs`.
+or `not worth doing` at `premise`; `approve` or `reject` at every other gate.
 `resume` takes no input, and refuses a run that waits at a gate. So no call after
 the start can point the run at another folder.
 
@@ -97,10 +100,81 @@ your session can write: this guards against a loop, not against tampering.
 
 The report `drive.py` prints names the file a paused gate shows (`show`), whether
 a failed check found open clarification markers (`open_markers`), the close a
-`not worth doing` pick leaves to you (`close`), and, once a run that leaves an
-intent completes, the sign-off you run (`sign`).
+`not worth doing` pick leaves to you (`close`), once a run that leaves an intent
+completes, the sign-off you run (`sign`), and once a design run completes, the
+design folder (`design`).
 
 A change with no issue yet: open one first (`gh issue create`), then scope it.
+
+## Design mode
+
+Plans the design of a feature whose intent you signed, with the `whetstone-design`
+workflow. Agents write the design tier, `specs/design/<feature>/`, and nothing
+else; you read each part before the next is written.
+
+```
+/speckit-whetstone-plan-design 123-ledger-binding
+/speckit-whetstone-plan-design #123
+```
+
+1. **preflight**, as in Intent mode, without grill and critique, which Design mode
+   does not run. Then `design.py ready`: the feature has an intent of its own, not a
+   no-spec one, and no other spec folder of its issue is in the way. Then
+   `freeze.py check`: the run starts only from an intent whose FREEZE still holds.
+2. **requirements**: a headless agent writes `requirements.md` on the requirements
+   template. Each requirement ends with `Serves:` and the acceptance scenarios,
+   success criteria or ADRs it serves; every acceptance scenario is served.
+3. **plan**: Spec Kit's own plan, with the design folder as its feature directory.
+   It reads the intent's `spec.md` in place of a spec of its own, and writes
+   `research.md`, which opens with the root cause, and `plan.md`, which lists the
+   user stories, one pull request each, every requirement built by a story.
+4. **tasks**: Spec Kit's own tasks writes `tasks.md`, every task labelled with the
+   one story whose pull request does it.
+5. The run checks FREEZE again, so the design is of the intent you signed, and
+   ends.
+
+After each headless step, the lane check allows only that step's files: the
+requirements step `requirements.md`, the plan the design folder, the tasks
+`tasks.md`. Then `design.py written` checks the design so far, and you read it at
+a gate: `requirements`, `plan` or `tasks`. Change what you want changed, yourself
+or through your session, and approve; `design.py check` then checks it again, and
+also refuses an open `NEEDS CLARIFICATION` marker. What only the intent can
+settle, you settle there and sign again; the last FREEZE check catches an intent
+changed during the run.
+
+`design.py`, from the project root:
+
+```
+python3 -I -B .specify/extensions/whetstone-plan/scripts/design.py ready <feature>
+python3 -I -B .specify/extensions/whetstone-plan/scripts/design.py written <feature> requirements|plan|tasks
+python3 -I -B .specify/extensions/whetstone-plan/scripts/design.py check <feature> requirements|plan|tasks
+```
+
+Each stage checks its own files and the earlier stages':
+
+- **requirements**: `## Functional requirements` lists each as
+  `- **FR-001**: <text>. Serves: <cites>`. A cite is an `AS-` or `SC-` id the
+  intent's `spec.md` gives, or `ADR <path>`, an ADR FREEZE pins, by its path in the
+  repository the work is on. Every acceptance scenario is served.
+- **plan**: `## User stories` lists each as a `### US1: <title>` heading over one
+  `- **Requirements**: FR-001, FR-002` line citing requirements `requirements.md`
+  gives, and every requirement is built by a story. `research.md` opens with the
+  root cause (`rootcause.py`), and each mechanism `plan.md` lists cites a complete
+  decision (`settled_design.py`).
+- **tasks**: every task carries one story's label (`[US1]`), a story `plan.md`
+  gives, setup and polish included, and every story has a task. So every
+  acceptance scenario is covered by a task of a story that builds a requirement
+  serving it.
+- In a harness, no design file outside `critiques/` holds a path starting with
+  `repo/`: every path is relative to the repository the work is on.
+
+These checks prove that the design traces to the intent, not that it is right:
+that is yours to read at each gate.
+
+A design run leaves the design folder in the working tree, uncommitted. Read it,
+and commit it yourself: in a repository through a pull request, in a harness in the
+harness. It writes no `.specify/feature.json`: Spec Kit's scripts read the design
+folder from the run's environment.
 
 ## Requirements
 
@@ -109,9 +183,10 @@ A change with no issue yet: open one first (`gh issue create`), then scope it.
   planning machine needs nothing the review does (no sandbox, no `uv`, no
   `base_ref`), and a review machine never gets the planner. Both can share a
   repository or a harness.
-- Two Spec Kit community extensions. They are part of neither Spec Kit nor Whetstone,
-  and Spec Kit's catalog lists them as discovery-only, not vetted. Read each, then
-  install it from an archive you have checked, or from a local copy:
+- For Intent mode, two Spec Kit community extensions. They are part of neither
+  Spec Kit nor Whetstone, and Spec Kit's catalog lists them as discovery-only, not
+  vetted. Read each, then install it from an archive you have checked, or from a
+  local copy:
 
   | Extension | Author | Command the run needs |
   |---|---|---|
@@ -181,12 +256,15 @@ text and the code, as you would.
   yourself: in a repository through a spec pull request, in a harness in the
   harness.
 - The critique's report, under `specs/design/<feature>/critiques/`.
+- From a design run, the design folder, uncommitted: `requirements.md`,
+  `research.md`, `plan.md` and `tasks.md`, with whatever else Spec Kit's plan
+  writes there (`data-model.md`, `contracts/`, `quickstart.md`).
 - The run's state under `.specify/workflows/runs/<run id>/`: the premise report, the
   draft (`spec-draft.md`), the ADR check's answer (`adr-check.md`), the critique and
   lane baselines, and `drive.jsonl`. The install's `.gitignore` already excludes it.
 
-The run points `.specify/feature.json` at the intent folder for grill, and removes
-it at the end. Spec Kit's own scripts record no folder during a run
+An Intent mode run points `.specify/feature.json` at the intent folder for grill,
+and removes it at the end. Spec Kit's own scripts record no folder during a run
 (`SPECIFY_FEATURE_NO_PERSIST`). A run that fails or is rejected leaves the pointer
 behind: where the review is installed too, a review refuses to start while any file
 under `.specify/` differs from `HEAD`, so delete it before the next review.
@@ -312,12 +390,16 @@ compared.
 ## The settled-design preset
 
 The `whetstone-planner` bundle also installs the `whetstone-settled-design` preset,
-which the workflow's checks rely on. It adds to Spec Kit's spec template the `## Why this is worth doing`
-and `## Root cause` sections, and to the plan template a `## Mechanisms` section and
-the `research.md` decision format. Like any preset, it applies to every
-`/speckit-specify` and `/speckit-plan` in the project, not only to planning runs.
-Without a premise report, `speckit.specify` leaves the two sections for you to
-fill in.
+which the workflows' checks rely on. It adds to Spec Kit's spec template the
+`## Why this is worth doing` section, and to the plan template the `## User stories`
+and `## Mechanisms` sections and the `research.md` format: the root cause, then the
+decisions. The root cause is the planner's analysis, so it is in the design's
+`research.md`, not in a spec. Its `speckit.plan` and `speckit.tasks` additions tell
+them, when the feature directory is a design folder, to read the intent in place of
+a spec, and to label every task with its story. Like any preset, it applies to every
+`/speckit-specify`, `/speckit-plan` and `/speckit-tasks` in the project, not only to
+planning runs. Without a premise report, `speckit.specify` leaves the premise
+section for you to fill in.
 
 It adds two templates for the tiers: `intent-spec-template` (acceptance scenarios
 and success criteria, each with an id, and non-goals; no requirement, design or
@@ -340,6 +422,13 @@ the scenarios, criteria or ADRs it serves, such as `Serves: AS-001, SC-002` or
   skill writes. The critique writes its report under
   `specs/design/<feature>/critiques/`. You write `spec.md`, `criticise.md`, the
   ADRs and FREEZE.
+- **Design mode inputs** (`specify workflow run whetstone-design`, which `drive.py`
+  passes): `feature` (`<issue>-<short-name>`) at the start; `requirements_verdict`,
+  `plan_verdict` or `tasks_verdict`, one at a time, from `drive.py verdict`.
+- **Design mode writes:** through its agents, `requirements.md`, `research.md`,
+  `plan.md` and `tasks.md` in `specs/design/<feature>/`, with what else Spec Kit's
+  plan writes there; in the run's folder, the lane baselines and `drive.jsonl`. It
+  reads the intent and writes nothing in it.
 - Every check prints one problem per line, each naming its next step, and exits 1;
   it exits 2 when it could not run.
 

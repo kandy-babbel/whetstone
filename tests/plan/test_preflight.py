@@ -170,9 +170,43 @@ class Layout(unittest.TestCase):
         self.assert_stopped("below the top level", str(self.root), cwd=below)
 
     def test_a_usage_error_exits_2(self):
-        proc = subprocess.run([*PY, str(SCRIPT)], cwd=self.root, capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 2)
-        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        for args in ((), ("7", "build"), ("7", "design", "x")):
+            with self.subTest(args=args):
+                proc = subprocess.run([*PY, str(SCRIPT), *args], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 2)
+                self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+                self.assertIn("Next step:", proc.stderr)
+
+
+class Modes(unittest.TestCase):
+    """Intent mode runs grill and critique; Design mode runs Spec Kit's own plan and tasks, and needs neither."""
+
+    def test_intent_mode_needs_grill_and_critique_and_design_mode_neither(self):
+        for mode, stopped in (("intent", {"grill", "critique"}), ("design", set())):
+            with self.subTest(mode=mode):
+                found = preflight.stops("7", [], {"extensions": {}}, "", preflight.MODES[mode])
+                self.assertEqual({e for e in ("grill", "critique") if any(f"`{e}` extension" in f for f in found)},
+                                 stopped, found)
+
+    def test_design_mode_still_stops_on_the_git_extension_and_a_live_plan_or_tasks_hook(self):
+        registry = {"extensions": {"git": {"enabled": True, "registered_commands": {}}}}
+        hooks = extensions_yml({"after_tasks": [hook("other", "speckit.other.commit")]})
+        found = preflight.stops("7", [], registry, hooks, preflight.MODES["design"])
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(any("`git` extension" in f for f in found), found)
+
+    def test_the_cli_takes_the_mode_after_the_issue_and_defaults_to_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            subprocess.run([*GIT, "init", "-q", str(root)], check=True, capture_output=True)
+            (root / ".specify" / "extensions").mkdir(parents=True)
+            (root / ".specify" / "extensions" / ".registry").write_text(json.dumps({"extensions": {}}))
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for args, code in ((("7",), 1), (("7", "intent"), 1), (("7", "design"), 0)):
+                with self.subTest(args=args):
+                    proc = subprocess.run([*PY, str(SCRIPT), *args], cwd=root, capture_output=True, text=True,
+                                          env=env)
+                    self.assertEqual(proc.returncode, code, proc.stderr)
 
 
 if __name__ == "__main__":

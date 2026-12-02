@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The settled-design check over one spec folder: every mechanism plan.md builds or changes cites a recorded decision.
+"""The settled-design check over one design folder, `specs/design/<feature>/`: every mechanism plan.md builds or
+changes cites a recorded decision.
 
 plan.md lists its mechanisms under `## Mechanisms`, one `- <mechanism>: R<n>` bullet each. Each cited
 decision is a `## R<n>: <title>` section of research.md carrying non-empty Decision, Rationale and
-Existing tools fields. Whether the choice is right is for critique and review; this only proves it
-was recorded.
+Existing tools fields. research.md also carries the root cause, which rootcause.py checks. Whether the choice is right
+is for the person and review; this only proves it was recorded.
 
-Usage: settled_design.py <spec folder>. Prints one problem per line and exits 1 when there are any, 2 when the
+Usage: settled_design.py <design folder>. Prints one problem per line and exits 1 when there are any, 2 when the
 check cannot run.
 """
 from __future__ import annotations
@@ -114,9 +115,9 @@ def _run(argv: list[str]) -> list[str]:
     if len(argv) == 1 and argv[0] and not argv[0].startswith("-"):
         folder = Path(argv[0])
         if not folder.is_dir():
-            raise ValueError(f"{folder}: not a spec folder")
+            raise ValueError(f"{folder}: not a design folder")
         return problems(folder)
-    print("usage: settled_design.py <spec folder>", file=sys.stderr)
+    print("usage: settled_design.py <design folder>", file=sys.stderr)
     sys.exit(2)
 
 
