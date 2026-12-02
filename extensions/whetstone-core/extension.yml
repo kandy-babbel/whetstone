@@ -13,7 +13,7 @@ provides:
   config:
   - name: whetstone-core-config.yml
     template: whetstone-core-config.template.yml
-    description: Base ref the loop reviews against
+    description: Base ref the loop reviews against, and where the review reads the spec
   scripts:
   - name: whetstone
     file: scripts/whetstone.py
@@ -33,6 +33,11 @@ provides:
   - name: repo
     file: scripts/repo.py
     description: the repository under review (the working directory, or the clone under repo/), its change tree and path canonicalisation
+    runtimes:
+    - python
+  - name: spec
+    file: scripts/spec.py
+    description: the spec a review grades against; finds the feature, checks its FREEZE, and copies the intent, the design and the pinned ADRs to .review/current/spec/
     runtimes:
     - python
   - name: canary

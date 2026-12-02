@@ -10,12 +10,12 @@ directory, which is the repository itself (in-repo layout) or a harness of your 
 under repo/ (harness layout; see repo.py).
 
 Run with: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc whetstone.py <cmd>
-Repository settings: whetstone-core-config.yml next to this extension (base_ref).
+Repository settings: whetstone-core-config.yml next to this extension (base_ref; spec_source, spec_ref, require_spec).
 
   setup                      check the lockdown, TMPDIR, your settings files, the integrity of .claude/ and .specify/
                              and the layout; archive an earlier run; record the repository, its branch, HEAD, the base
                              commit, the tree of the change, its diff and its files, and the repository's conventions
-                             at the base commit; start the ledger
+                             at the base commit; bind the spec (spec.py); start the ledger
   guard                      before every agent step: the lockdown, the integrity check, the repository and the tree
                              of the change again
   fetch <file> --command C [--args A] | --prompt P
@@ -39,7 +39,7 @@ from referencing.jsonschema import DRAFT202012
 
 sys.dont_write_bytecode = True  # no __pycache__ under .specify/: it would fail the integrity check
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lockdown, repo, runstate  # noqa: E402
+import lockdown, repo, runstate, spec  # noqa: E402
 
 R = Path(".review")
 CUR = R / "current"
@@ -47,6 +47,7 @@ EXT = Path(__file__).resolve().parent.parent
 SCHEMAS = EXT / "schemas"
 CONFIG = EXT / "whetstone-core-config.yml"
 BLOCKING = {"Critical", "Important"}
+GOAL = "goal-alignment"  # the category of a departure from the bound intent
 CANARY_COMMAND = "speckit.whetstone-core.canary"
 CANARY_HOST = "api.github.com:443"  # the host canary.py tries to reach
 LEDGER_KEYS = ("dismissed", "follow_ups", "warnings", "claims_wrong", "claim_notes", "unread", "unjudged", "gate")
@@ -59,9 +60,9 @@ def out(obj, code=0):
     sys.exit(code)
 
 
-def fail(msg, **extra):
+def fail(msg, code=1, **extra):
     print(f"CONTRACT VIOLATION: {msg}", file=sys.stderr)
-    out({"valid": False, "error": msg, **extra}, 1)
+    out({"valid": False, "error": msg, **extra}, code)
 
 
 def recorded(name):
@@ -117,7 +118,8 @@ def save_ledger(l):
 def record(l, key, entry):
     """Append to the ledger once: a retried or resumed step does not record the same entry twice."""
     def ident(e):
-        return e.get("finding_id"), e.get("file"), e.get("line_start"), e.get("claim_id"), e.get("reason")
+        return (e.get("finding_id"), e.get("file"), e.get("line_start"), e.get("claim_id"), e.get("reason"),
+                e.get("warning"))
     if not any(ident(e) == ident(entry) for e in l.setdefault(key, [])):
         l[key].append(entry)
 
@@ -183,9 +185,14 @@ def setup():
         fail("the lockdown is not in place (see the README's Install section): " + "; ".join(errors))
     if not CONFIG.exists():
         fail(f"{CONFIG} missing; copy whetstone-core-config.template.yml there and set base_ref")
-    base_ref = (yaml.safe_load(CONFIG.read_text()) or {}).get("base_ref")
+    cfg = yaml.safe_load(CONFIG.read_text()) or {}
+    base_ref = cfg.get("base_ref") if isinstance(cfg, dict) else None
     if not isinstance(base_ref, str) or not base_ref:
         fail(f"{CONFIG}: base_ref must be a non-empty string")
+    try:
+        spec.settings(cfg)  # before .review/ is touched, like the layout
+    except spec.Refusal as e:
+        fail(f"the spec: {e}", e.code)
     # Triage sends evidence to the decision backend; without a key it would fail after a paid review.
     if os.environ.get("WHETSTONE_TRIAGE", "").split("=")[-1].lower() == "true" and not os.environ.get("TYPESAFE_API_KEY"):
         fail("triage is on but TYPESAFE_API_KEY is not set; set it, or run with --input triage=false")
@@ -236,8 +243,29 @@ def setup():
     (CUR / "diff.patch").write_bytes(d.stdout)
     (CUR / "pr-files.txt").write_text("".join(f + "\n" for f in files))
     conventions, skipped = record_conventions(base)
+    binding = bind_spec(base, branch, files, cfg)
     out({"valid": True, "root": str(repo.ROOT), "branch": branch, "head": head, "base": base, "base_ref": base_ref,
-         "tree": tree, "changed_files": len(files), "conventions": conventions, "conventions_skipped": skipped})
+         "tree": tree, "changed_files": len(files), "conventions": conventions, "conventions_skipped": skipped,
+         "spec": {k: binding[k] for k in ("feature", "kind", "source", "ref", "commit", "warnings")}})
+
+
+def bind_spec(base, branch, files, cfg):
+    """The spec the change is graded against (spec.py): the run's `spec` input, the intent and design tiers read from
+    a commit, FREEZE checked, copied to .review/current/spec/ and recorded in spec.json. Its warnings go to the
+    ledger, and so to the report."""
+    try:
+        binding = spec.bind(base, branch, files, cfg, os.environ.get("WHETSTONE_SPEC", "auto").split("=", 1)[-1])
+    except spec.Refusal as e:
+        fail(f"the spec: {lockdown.clean_text(e, 2000)}", e.code)
+    except subprocess.CalledProcessError as e:
+        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr or ""
+        fail(f"git cannot read the spec ({lockdown.clean_text(err, 300)}); check the repository and the harness, "
+             "then run again", 2)
+    l = ledger()
+    for w in binding["warnings"]:
+        record(l, "warnings", {"round": round_no(), "warning": w})
+    save_ledger(l)
+    return binding
 
 
 def record_conventions(base):
@@ -365,6 +393,11 @@ def canary_check():
     out({"valid": True, "protected_paths_checked": len(expected), "network": "closed"})
 
 
+def bound_kind():
+    """The kind of spec setup bound (spec, no_spec, spec-change), or None."""
+    return json.loads(spec.BINDING.read_text()).get("kind") if spec.BINDING.exists() else None
+
+
 def summarize():
     runstate.bound_run_id()
     n = round_no()
@@ -387,7 +420,7 @@ def summarize():
     if len(ids) != len(set(ids)):
         fail("findings.json has duplicate finding ids")
     blocking = [x["id"] for x in f["findings"] if x["severity"] in BLOCKING]
-    dismissed, triage_used = [], (CUR / "triage.json").exists()
+    dismissed, kept, triage_used = [], [], (CUR / "triage.json").exists()
     if triage_used:  # fallback when triage is off: nothing is dismissed
         t = validate("triage.schema.json", CUR / "triage.json")
         by = {r["finding_id"]: r for r in t["results"]}
@@ -395,6 +428,10 @@ def summarize():
         if missing:
             fail(f"triage.json has no result for blocking findings {missing}")
         dismissed = [i for i in blocking if by[i]["dismissed"]]
+        if bound_kind() == "spec":  # a departure from the signed intent is never a matter of taste
+            category = {x["id"]: x["category"] for x in f["findings"]}
+            kept = [i for i in dismissed if category[i] == GOAL]
+            dismissed = [i for i in dismissed if i not in kept]
         l = ledger()
         for i in dismissed:
             x = next(y for y in f["findings"] if y["id"] == i)
@@ -404,9 +441,9 @@ def summarize():
     actionable = [i for i in blocking if i not in dismissed]
     summary = {"valid": True, "round": n, "findings": len(ids), "blocking": len(blocking),
                "dismissed": len(dismissed), "actionable": len(actionable), "triage_used": triage_used,
-               "agents_run": f["agents_run"]}
-    (CUR / "summary.json").write_text(json.dumps({**summary, "actionable_ids": actionable,
-                                                  "dismissed_ids": dismissed}, indent=2) + "\n")
+               "goal_alignment_kept": len(kept), "agents_run": f["agents_run"]}
+    (CUR / "summary.json").write_text(json.dumps({**summary, "actionable_ids": actionable, "dismissed_ids": dismissed,
+                                                  "goal_alignment_kept_ids": kept}, indent=2) + "\n")
     out(summary)
 
 
@@ -460,9 +497,11 @@ def report():
             record(l, "warnings", {"round": n, "warning": claims["warning"]})
     save_ledger(l)
     conv = (CUR / "conventions.txt").read_text().splitlines() if (CUR / "conventions.txt").exists() else []
+    binding = json.loads(spec.BINDING.read_text()) if spec.BINDING.exists() else None
     doc = {"round": n, "root": recorded("root"), "branch": recorded("branch"), "base": recorded("base"),
            "head": recorded("head"), "tree": recorded("tree"),
            "changed_files": sorted(pr_files), "conventions": [c for c in conv if c and not c.startswith("# ")],
+           "spec": binding if binding and binding.get("kind") in spec.KINDS_BOUND else None,
            "findings": summary, "shim_check": list(shim.values()) if shim else None,
            "claim_check": {k: claims[k] for k in ("tree", "counts", "not_judged", "unread", "unjudged")} if claims else None,
            **{k: l[k] for k in LEDGER_KEYS}}

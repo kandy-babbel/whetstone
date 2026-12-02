@@ -32,8 +32,9 @@ def harness() -> bool:
     return ROOT != Path(".")
 
 
-def git_cmd(*args: str) -> list[str]:
-    return lockdown.git_cmd("-C", str(ROOT), *args)
+def git_cmd(*args: str, at: Path | None = None) -> list[str]:
+    """git in the repository under review, or in the repository at `at` (the harness, `Path(".")`)."""
+    return lockdown.git_cmd("-C", str(ROOT if at is None else at), *args)
 
 
 def git(*args: str, env: dict | None = None) -> str:
@@ -158,9 +159,9 @@ def canon(path: str, has) -> str:
     return p
 
 
-def tree_entries(commit: str) -> dict[str, tuple[str, str, str]]:
+def tree_entries(commit: str, at: Path | None = None) -> dict[str, tuple[str, str, str]]:
     """Every entry of the commit's tree, directories and links included: path -> (mode, type, sha)."""
-    out = subprocess.run(git_cmd("ls-tree", "-r", "-t", "-z", commit), check=True, capture_output=True,
+    out = subprocess.run(git_cmd("ls-tree", "-r", "-t", "-z", commit, at=at), check=True, capture_output=True,
                          env=lockdown.git_env()).stdout
     entries = {}
     for rec in out.decode("utf-8", "surrogateescape").split("\0"):
@@ -171,8 +172,9 @@ def tree_entries(commit: str) -> dict[str, tuple[str, str, str]]:
     return entries
 
 
-def blob(sha: str) -> bytes:
-    return subprocess.run(git_cmd("cat-file", "blob", sha), check=True, capture_output=True, env=lockdown.git_env()).stdout
+def blob(sha: str, at: Path | None = None) -> bytes:
+    return subprocess.run(git_cmd("cat-file", "blob", sha, at=at), check=True, capture_output=True,
+                          env=lockdown.git_env()).stdout
 
 
 def _resolve(entries: dict, path: str) -> tuple[tuple[str, str, str] | None, str, str]:

@@ -68,6 +68,11 @@ echo "exit=$?"
   report: triage sends findings to an outside service and needs that key.
 - Never add `--input allow_protected=true` unless the person asked for it. Add other
   inputs only when the person asked.
+- Never add `--input spec=...` unless the person asked for it: `spec=<issue>` to grade
+  against another issue's spec, `spec=none` to grade against none. By default the run
+  binds the spec of the issue whose number starts the branch name's last part
+  (`feature/123-x`: issue 123). Do not fetch, commit, sign or move a spec, or
+  `spec_ref`, yourself.
 - A run takes from a few minutes to over half an hour. Run it in the background if
   your tools allow, or with the longest timeout they allow, and wait for it. Do not
   stop it early or start a second one.
@@ -82,8 +87,9 @@ Read the end of the log, then the run's state:
 `specify workflow status "$(cat .review/run-id)" --json`.
 
 - **Refused at setup** (flags, `TMPDIR`, a settings file, the integrity check, a
-  change touching `.claude/` or `.specify/`): give the person the message as
-  printed. Do not work around it.
+  change touching `.claude/` or `.specify/`, or the spec: a `FREEZE` that does not
+  match, a spec not yet approved, a change that edits its own intent): give the
+  person the message as printed. Do not work around it.
 - **Canary failed:** the lockdown does not hold on this machine (a write
   succeeded, the network was reachable, or the canary's script did not run).
   Report the message and stop. Never weaken the flags.
@@ -107,6 +113,9 @@ Give the person:
 
 - **What was reviewed:** `branch`, `head` against `base`, the number of
   `changed_files`.
+- **Spec:** from `spec`, the `feature` and `kind` the change was graded against,
+  with `source` and `commit`; or that no spec was bound. Name each warning about the
+  spec from `warnings`.
 - **Findings:** the counts in `findings`. For each id in `findings.actionable_ids`,
   from `findings.json`: severity, `file:line_start`, and the problem in a sentence.
   Dismissed findings only as a count.
