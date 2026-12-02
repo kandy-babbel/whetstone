@@ -343,8 +343,12 @@ refuses an issue that still has one, naming it. Move it by hand:
 ```bash
 mkdir -p specs/intent/<feature> specs/design/<feature>
 git mv specs/<feature>/spec.md specs/intent/<feature>/
-git mv specs/<feature>/* specs/design/<feature>/
+git mv specs/<feature>/* specs/design/<feature>/   # skip it when spec.md was the only file
+rmdir specs/<feature>
 ```
+
+`git mv` leaves the emptied folder behind, and a run counts even an empty
+`specs/<feature>/` as a 0.9.0 folder, so remove it.
 
 Then take the functional requirements out of `spec.md` into
 `specs/design/<feature>/requirements.md`, each citing what it serves, and the root

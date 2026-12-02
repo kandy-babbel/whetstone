@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "whetstone-design"
   name: "Whetstone: design"
-  version: "0.9.0"
+  version: "0.10.0"
   author: "Kirill Andriychuk"
   description: "The planner's interactive Design mode: plan the design of a feature whose intent the person signed, each step gated by a check: FREEZE → requirements → plan → tasks. Agents write the design folder and nothing else; every requirement, story and task traces to the intent, and the person reads each part before the next. Commits, pushes, signs and posts nothing."
 

@@ -3,7 +3,7 @@ schema_version: "1.0"
 preset:
   id: "whetstone-settled-design"
   name: "Whetstone: settled design"
-  version: "0.9.0"
+  version: "0.10.0"
   description: "The intent tier's spec.md and the design tier's requirements.md, each requirement citing what it serves; plan.md lists its user stories, one pull request each, and its mechanisms, each citing a research.md decision that has an Existing tools field; research.md carries the root cause; plan and tasks read the intent from a design folder, and every task names its story. The planner's workflows check them."
   author: "Kirill Andriychuk"
   repository: "https://github.com/kandy-babbel/whetstone"

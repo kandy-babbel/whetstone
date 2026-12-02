@@ -25,7 +25,7 @@
 # harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
-VERSION=0.9.0
+VERSION=0.10.0
 CATALOG=https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog
 SPECKIT=https://raw.githubusercontent.com/github/spec-kit/main
 HARNESS=
@@ -547,13 +547,14 @@ if [ "$PLAN" = 1 ]; then
     [ "$IN_HARNESS" = 0 ] || say "  the repository you plan for is cloned at $ROOT/repo; specs go in $ROOT/specs"
     say ""
     say "Next:"
-    say "  1. Vet and install the grill and critique Spec Kit extensions (extensions/whetstone-plan/README.md, Requirements)."
+    say "  1. Vet and install the grill and critique Spec Kit extensions, which Intent mode needs (extensions/whetstone-plan/README.md, Requirements)."
     if [ "$IN_HARNESS" = 1 ]; then
         say "  2. Commit what they add, in the harness."
     else
         say "  2. Commit .specify/, .claude/ (with its settings.json) and .gitignore."
     fi
     say "  3. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
+    say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
     exit 0
 fi
 

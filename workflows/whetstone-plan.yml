@@ -2,7 +2,7 @@ schema_version: "1.0"
 workflow:
   id: "whetstone-plan"
   name: "Whetstone: plan"
-  version: "0.9.0"
+  version: "0.10.0"
   author: "Kirill Andriychuk"
   description: "The planner's Intent mode: scope an issue in its intent folder with the person, each step gated by a check: premise → draft → spec → grill → critique → ADR check. Agents draft and raise; the person writes the intent and signs it. Commits, pushes, signs and posts nothing."
 

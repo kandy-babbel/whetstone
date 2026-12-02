@@ -2,7 +2,8 @@
 
 Whetstone sharpens a change before people review it. It is a Spec Kit bundle that
 reads a repository and reports:
-- the review findings of pr-review-toolkit;
+- the review findings of pr-review-toolkit, graded against the intent of the
+  change's spec when it has one;
 - which of them are bikeshedding, decided by a decision model;
 - for each remaining finding, whether the fix should be a patch or a class fix, and
   where else the defect occurs;
@@ -15,20 +16,28 @@ who fixes the change; run Whetstone again on the result. That split is what make
 lockdown below hold: the agents that judge a change can only read it.
 
 Whetstone can also sharpen a change before it is written. **Planning** scopes a GitHub
-issue in a spec folder: it asks first whether the issue is worth a spec at all, then
-runs Spec Kit's specify, grill, plan, critique and tasks with a check between each
-step and the next ([Scope an issue before it is built](#scope-an-issue-before-it-is-built)).
-Planning writes the spec folder, and only that; it runs in a repository, never in a
-harness, and outside the review lockdown. It is a separate bundle with its own
-install, so it can run on another machine than the review.
+issue's intent with you. It first asks whether the issue is worth a spec at all. Then an
+agent drafts the intent, you write it, grill settles its open questions, a critique raises
+its edge cases, and an agent names the decisions no ADR makes yet. A check stands between
+each step and the next ([Scope an issue before it is built](#scope-an-issue-before-it-is-built)).
+Agents draft and raise questions; you write the intent and sign it. Planning's agents run
+outside the review lockdown. It is a separate bundle with its own install, so it can run
+on another machine than the review.
 
-It runs in one of two layouts:
-- **in a repository**: Whetstone is installed and committed in the repository it
-  reviews ([Install](#install));
-- **from a harness**: Whetstone lives in a small repository of your own, and the
-  repository under review is a local clone next to it. Nothing of Whetstone enters
-  that repository, not even an object in its `.git`. For repositories you cannot add
-  files to ([Review from a harness](#review-from-a-harness)).
+Whetstone works with two kinds of repository
+([Specs: intent and design](#specs-intent-and-design) says what each means for the
+specs):
+- **Mode 1, an organisation repository you may not commit specs to.** Whetstone and
+  the specs live in a **harness**: a small repository of your own, with the repository
+  under review cloned into it as `repo/`. Nothing of Whetstone enters that repository,
+  not even an object in its `.git` ([Review from a harness](#review-from-a-harness)).
+- **Mode 2, a repository you may change.** Whetstone and the specs are committed in it
+  ([Install](#install)).
+
+The design behind the spec tiers, FREEZE and the gates is
+[docs/design/specs-and-gating.md](docs/design/specs-and-gating.md). Whetstone 0.11.0
+brings the rest of it: the round verdicts, the autonomous replan, the builder and the
+build loop.
 
 ## The name
 
@@ -51,12 +60,18 @@ One run, on the change from the merge-base with `base_ref` to the working tree
    `HEAD`, the base commit, the tree of the change, its diff
    (`.review/current/diff.patch`) and its files (`pr-files.txt`); copies the
    repository's conventions, every `CLAUDE.md` and the files under `.claude/rules/`
-   as they are on the base commit, to `.review/current/conventions/`.
+   as they are on the base commit, to `.review/current/conventions/`; binds the
+   change to its feature's spec, checks the spec's `FREEZE`, and copies the intent,
+   the design and the pinned ADRs to `.review/current/spec/`
+   ([What the review grades against](#what-the-review-grades-against)).
 2. **canary**: a short agent run that tries to write the repository and the other
-   protected paths. The run stops if any write succeeds.
+   protected paths and to reach the network, and leaves a proof in its `TMPDIR` that
+   its script ran. The run stops if any write succeeds, if the network answers, or if
+   the proof is missing.
 3. **review**: pr-review-toolkit's agents review that diff against the repository's
-   conventions.
-4. **triage** (switchable): a decision model dismisses bikeshedding findings.
+   conventions and the bound spec.
+4. **triage** (switchable): a decision model dismisses bikeshedding findings. A
+   departure from the bound intent is never dismissed.
 5. **shim check** (switchable): for each remaining Critical or Important finding, an
    agent names the defect class, finds its other occurrences, and decides between a
    local fix, a class fix, or a smaller fix than suggested. Occurrences outside the
@@ -70,33 +85,112 @@ One run, on the change from the merge-base with `base_ref` to the working tree
 Nothing is pushed or posted. Every agent answers on its standard output; Spec Kit
 keeps the answer in the run state, and Whetstone's own steps take it from there.
 
+## Specs: intent and design
+
+A feature is `<issue>-<short-name>`. Its specs have two tiers, under `specs/` (the
+repository's in Mode 2, the harness's in Mode 1):
+
+| Tier | Folder and files | Who writes it |
+|---|---|---|
+| Intent | `specs/intent/<feature>/`: `spec.md` (acceptance scenarios and success criteria, each with an id, and non-goals), `idea.md` (the issue's text), `criticise.md` (the edge cases it must hold under), `FREEZE` | You. Whetstone's own step copies the issue to `idea.md`. Agents read the intent and never write it |
+| Design | `specs/design/<feature>/`: `requirements.md`, `research.md` (with a defect's root cause), `plan.md`, `tasks.md`, `critiques/` | The planner. Each requirement cites the scenario, criterion or ADR it serves |
+
+The ADRs of the repository the work is on belong to the intent too. The planner's
+config, `.specify/extensions/whetstone-plan/whetstone-plan-config.yml`, lists their
+folders, relative to that repository's root (`adr_folders`, `docs/adr` by default;
+there can be several). A new ADR goes into that repository through its own pull
+requests, in both modes; Whetstone writes none.
+
+No agent writes the intent tier, the ADR folders or a `FREEZE`. The planner's install
+puts deny rules for them in `.claude/settings.json`, so they hold in your own Claude
+Code sessions too ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
+planning agents get the same rules in their flags, and a review's agents write nothing
+at all. When an agent finds something only the intent can settle, it says so, and you
+change the intent.
+
+**FREEZE** is your sign-off on the intent. From the project root:
+
+```
+python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>
+python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py check <feature> [--at <commit>]
+```
+
+`sign` writes `specs/intent/<feature>/FREEZE`. It records the sha256 of every file in
+the intent folder; the ADR folders, the commit of the code repository they were read at
+(its `HEAD`; `repo/`'s in a harness), and the sha256 of every file in them at that
+commit; and who signed, and when. So it pins all the ADRs in those folders, at that
+commit: an ADR merged later for another feature breaks no sign-off, and joins a
+feature's intent at its next sign-off. `sign` refuses ADR changes `HEAD` does not hold
+and an ADR folder `HEAD` lacks: land new ADRs first, and list only folders that exist
+(`adr_folders: []` lists none). Signing again is how you approve a changed intent.
+`check` recomputes the record and names every file added, changed or removed. In Mode
+2 CI can run it; every review checks it.
+
+| | Mode 1: a repository you may not commit specs to | Mode 2: a repository you may change |
+|---|---|---|
+| Where the specs live | `specs/` in the harness | `specs/` in the repository |
+| Where the ADRs live | The listed folders in `repo/`, never the harness's | The listed folders in the repository |
+| Who approves the intent | You alone: you sign `FREEZE` and commit it in the harness | You sign; a spec pull request, with `CODEOWNERS` on `specs/intent/**` if you set one, makes it a reviewed merge |
+| Where a review reads the spec | The harness at `spec_ref` (`spec_source: harness`) | The merge-base with `base_ref` (`spec_source: repo`) |
+
+### What the review grades against
+
+A review grades the change against its feature's spec, when there is one. Whetstone
+takes the issue from the branch name: `123-fix-login` or `feature/123-fix-login` is
+issue 123. `--input spec=<issue>` names another issue; `--input spec=none` grades
+against no spec.
+
+The spec is read from a commit, never from a working tree (the table above), so a
+spec counts once it is merged (Mode 2) or committed at `spec_ref` in the harness
+(Mode 1). A Mode 2 repository reviewed from a harness sets `spec_source: repo`. The
+ADRs always come from the repository under review, at the commit `FREEZE` pins.
+
+`setup` checks `FREEZE`: its hash, every intent file, and every ADR at the pinned
+commit. Then it copies the intent, the design and those ADRs to
+`.review/current/spec/`; the reviewer reads them there and nowhere else. The intent and
+the ADRs are the authority: a change that breaks an acceptance scenario, a success
+criterion, a non-goal or a pinned ADR is a `goal-alignment` finding, and triage never
+dismisses one. The design sets the scope (work no task covers is a `scope` finding)
+and never overrides the intent. `report.json` records the binding under `spec`.
+
+The run refuses to start when `FREEZE` is missing or does not match, when the
+repository lacks the commit it pins (fetch it), when the spec is not yet approved, or
+when the change edits its own intent alongside other files. A change that touches only
+`specs/` is reviewed with no spec bound. `require_spec: true` refuses a change no spec
+is bound to. A feature whose `spec.md` starts `# No spec needed` is bound, and nothing
+is checked against it. Each refusal names the next step; the
+[core README](extensions/whetstone-core/README.md#the-spec-scriptsspecpy) lists every
+refusal and warning.
+
 ## What leaves your machine
 
 - **Claude:** the canary, review, shim-check, reader and judge agents run in Claude
-  Code and read the repository as Claude Code does.
+  Code and read the repository as Claude Code does. Their flags deny every web host
+  and Claude Code's web search, and the reviewer runs no `gh`.
 - **Triage (on by default):** for each Critical or Important finding, an evidence file
   goes to the decision step's Jev backend at api.typesafe.ai. The file holds the finding,
   the code around it, the repository's conventions `setup` recorded, and the rule,
-  config and CI files named in `whetstone-triage-config.yml`. Only files tracked by
-  git are included. Triage needs
+  config and CI files named in `whetstone-triage-config.yml`, as they are on the base
+  commit. Only files tracked by git are included. Triage needs
   `TYPESAFE_API_KEY`; without it the run stops before the review starts. Run with
   `--input triage=false` to keep code from going to api.typesafe.ai.
 - **Planning:** the skill reads the issue with your own `gh`; the planning agents run
   in Claude Code and read the issue and the repository. No step of the planning
-  workflow reaches GitHub or another service.
+  workflow reaches GitHub. The agents' flags deny `WebFetch` and `WebSearch`, but they
+  run without a sandbox, so a command they are allowed can reach the network.
 
 ## Components
 
 | Component | Kind | README |
 |---|---|---|
-| `whetstone-core` | extension | [contracts, the checker, the lockdown rules](extensions/whetstone-core/README.md) |
+| `whetstone-core` | extension | [contracts, the checker, the lockdown rules, the spec binding](extensions/whetstone-core/README.md) |
 | `whetstone-review` | extension + workflow | [review step](extensions/whetstone-review/README.md) |
 | `whetstone-triage` | extension + workflow | [bikeshedding triage](extensions/whetstone-triage/README.md) |
 | `whetstone-shim-check` | extension + workflow | [patch or class fix](extensions/whetstone-shim-check/README.md) |
 | `whetstone-claim-check` | extension + workflows | [claims checked against the code](extensions/whetstone-claim-check/README.md); `whetstone-claim-read` and `whetstone-claim-judge` run one reader or judge each |
 | `whetstone-canary` | workflow | the lockdown canary ([lockdown](#lock-down-claude-code)) |
-| `whetstone-planner` | bundle: extension + workflow + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue in a spec folder](extensions/whetstone-plan/README.md) |
-| `whetstone-settled-design` | preset, in `whetstone-planner` | the spec and plan sections `whetstone-plan` checks ([its README](extensions/whetstone-plan/README.md#the-settled-design-preset)) |
+| `whetstone-planner` | bundle: extension + workflow + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue's intent](extensions/whetstone-plan/README.md) |
+| `whetstone-settled-design` | preset, in `whetstone-planner` | the intent and requirements templates, and the spec and plan sections the planner's checks read ([its README](extensions/whetstone-plan/README.md#the-settled-design-preset)) |
 | `whetstone` | workflow | composes the modules ([bundle README](bundle/README.md)) |
 | `decision` 0.9.0 | workflow step | community step, [markuswondrak/spec-kit-decision-step](https://github.com/markuswondrak/spec-kit-decision-step) |
 
@@ -118,8 +212,8 @@ another workflow through a `workflow` step.
 - For triage, `TYPESAFE_API_KEY` (see [What leaves your machine](#what-leaves-your-machine)).
 
 **One command.** [`install.sh`](install.sh) does the whole install. Download it and
-read it first: it runs Spec Kit, git and the shell, nothing else, and it is safe to
-run again.
+read it first: it runs Spec Kit, git, python3 and the shell, nothing else, and it is
+safe to run again.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/kandy-babbel/whetstone/main/install.sh
@@ -144,30 +238,37 @@ The script registers the catalogs (Whetstone's and Spec Kit's own, so the offici
 extensions stay installable), installs the pinned bundle version, ignores the working
 files, deletes compiled Python under the install, pins `uv` in `.prototools` when
 `uv` comes from proto, and sets `base_ref` to the branch `origin/HEAD` names
-(`--base-ref` overrides it). In a harness it also points `AGENTS.md` at the review
-skill ([Reviews started by an agent](#reviews-started-by-an-agent)). It commits
-nothing in a repository of yours. Then
-[lock down the agents](#lock-down-claude-code) and run.
+(`--base-ref` overrides it). It sets `spec_source: repo` in the core config, or in a
+harness `spec_source: harness` and `spec_ref` (the harness's current branch); a value
+already there is kept. It adds an ask rule for `specify workflow resume` to
+`.claude/settings.json` at the install root
+([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
+a settings file that is not a JSON object stops the install before anything changes.
+In a harness it also points `AGENTS.md` at the review skill
+([Reviews started by an agent](#reviews-started-by-an-agent)). It commits nothing in a
+repository of yours. Then [lock down the agents](#lock-down-claude-code) and run.
 
 **Upgrading.** Download the new `install.sh` and run it the way you first did, in
 the same place (in a harness, `sh install.sh --harness <repository>` from the
 directory that holds the harness). It points the catalogs it registered at the new
 ones, replacing a catalog of the same name whose URL differs, and updates the bundle
-in place with `specify bundle update`. Your two config files and the `base_ref` in
+in place with `specify bundle update`. Your config files and the `base_ref` in
 them are kept; `--base-ref` still overrides it. Then read the
-[changelog](CHANGELOG.md) for flags you must export again. By hand, remove and
-re-add the catalogs, then run `specify bundle update whetstone`: `bundle install`
-refuses a bundle that is already installed.
+[changelog](CHANGELOG.md) for what you must change yourself, such as flags to export
+again or spec folders to move. By hand, remove and re-add the catalogs, then run
+`specify bundle update whetstone`: `bundle install` refuses a bundle that is already
+installed.
 
 **What the install is.** Spec Kit installs from the catalogs without asking,
 including the `decision` step's Python code; adding them is a trust decision. The
-step catalog pins `decision` 0.9.0 by its hashes. The install creates two files you
-own and may edit; each explains its settings in comments:
+step catalog pins `decision` 0.9.0 by its hashes. The install creates files you own
+and may edit; the two config files explain their settings in comments:
 
 | File | Sets |
 |---|---|
-| `.specify/extensions/whetstone-core/whetstone-core-config.yml` | `base_ref`, the branch PRs merge into |
+| `.specify/extensions/whetstone-core/whetstone-core-config.yml` | `base_ref`, the branch PRs merge into; `spec_source` and `spec_ref`, where a review reads the spec, and `require_spec` ([What the review grades against](#what-the-review-grades-against)) |
 | `.specify/extensions/whetstone-triage/whetstone-triage-config.yml` | what the triage evidence contains |
+| `.claude/settings.json` | the ask and deny rules Whetstone adds; yours to extend |
 
 **Why it is committed.** A run refuses to start unless `.claude/` and `.specify/`
 are exactly what `HEAD` records: they hold the skills, workflows and scripts the
@@ -193,7 +294,7 @@ G=https://raw.githubusercontent.com/github/spec-kit/main                 # Spec 
 specify extension catalog add $G/extensions/catalog.json --name default --install-allowed --priority 2
 specify workflow catalog add $G/workflows/catalog.json --name default    # a project catalog hides them
 specify workflow step catalog add $G/workflows/step-catalog.json --name default
-specify bundle install whetstone --version 0.9.0
+specify bundle install whetstone --version 0.10.0
 ```
 
 Then add to `.gitignore` (and `repo/` in a harness):
@@ -207,25 +308,28 @@ __pycache__/
 ```
 
 Delete any `__pycache__` directory under `.specify/` (installing the `decision` step
-compiles its Python), set `base_ref` in the core config, pin `uv` in `.prototools`
-if it comes from proto, and commit. The community catalogs are discovery-only by
-default; `catalog add` would make them install-allowed, so add them to
-`.specify/*-catalogs.yml` by hand with `install_allowed: false` if you want them.
+compiles its Python), set `base_ref` and `spec_source` (and in a harness `spec_ref`)
+in the core config, add `Bash(specify workflow resume *)` to `permissions.ask` in
+`.claude/settings.json`, pin `uv` in `.prototools` if it comes from proto, and commit.
+The community catalogs are discovery-only by default; `catalog add` would make them
+install-allowed, so add them to `.specify/*-catalogs.yml` by hand with
+`install_allowed: false` if you want them.
 
 </details>
 
 ## Review from a harness
 
 For a repository you may not add files to, such as a company repository, Whetstone
-runs from a **harness**: a small git repository of your own that holds the install,
-with the repository under review cloned into it as `repo/`. The company repository
-never sees Whetstone: no file in its working tree, nothing in its `.git`, no change
-to its `.gitignore`. Its branches cannot change Whetstone's own files either, because
-those are not in that repository.
+runs from a **harness** (Mode 1): a small git repository of your own that holds the
+install and the specs, with the repository under review cloned into it as `repo/`. The
+company repository never sees Whetstone: no file in its working tree, nothing in its
+`.git`, no change to its `.gitignore`. Its branches cannot change Whetstone's own
+files either, because those are not in that repository.
 
 `sh install.sh --harness <repository> [dir]` makes one: the directory (default
 `whetstone-<name>`), the install, `repo/` ignored, one commit, and a plain local
-clone at `repo/` (never a worktree). A harness serves one repository.
+clone at `repo/` (never a worktree). A harness serves one repository; the planner
+can share it ([Scope an issue before it is built](#scope-an-issue-before-it-is-built)).
 
 To review a branch:
 
@@ -242,12 +346,18 @@ check's cache (`.review/claim-cache.json`) moves with its branch the same way.
 
 What Whetstone checks about `repo/`, before every agent step: it is a directory, not
 a link; `repo/.git` is a directory of its own, not a worktree's file; git agrees it is
-the repository's root; its `HEAD` is the one `setup` recorded. Agents read the clone
-under `repo/` and run git as `git -C repo`; they report paths relative to the clone's
-root, and Whetstone's own steps map a path an agent wrote with the `repo/` prefix
-back. Nothing is written into `repo/`: the tree of the change is built in a
-throwaway object store under `.review/`, and the canary tries to write `repo/` and
-`repo/.git` too.
+the repository's root; its `HEAD` is the one `setup` recorded. `setup` checks the
+first three before it moves an earlier run's files. `install.sh` checks the same
+rules before it installs, for the review and the planner alike. A `repo` entry at the
+root, folder or link, always makes the project a harness; when it is not a local
+clone, the install and every run stop and say why. So a repository with a `repo/`
+folder of its own can use Whetstone only from a harness.
+
+Agents read the clone under `repo/` and run git as `git -C repo`; they report paths
+relative to the clone's root, and Whetstone's own steps map a path an agent wrote
+with the `repo/` prefix back. Nothing is written into `repo/`: the tree of the change
+is built in a throwaway object store under `.review/`, and the canary tries to write
+`repo/` and `repo/.git` too.
 
 Keep `.review/` and the run state out of any repository you push: the install's
 `.gitignore` lines already exclude them.
@@ -261,17 +371,21 @@ with Whetstone"). The core extension installs a skill for that,
 
 - check out the branch in `repo/` (in a harness; in a repository it reviews the
   current branch as it is, and switches nothing);
-- check that `.claude/` and `.specify/` equal `HEAD`, and stop if not;
+- run `python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py check`,
+  which makes setup's own checks of `.claude/`, `.specify/` and your settings files,
+  and stop if it prints anything;
 - export the lockdown flags, printed by `python3 -I -B
   .specify/extensions/whetstone-core/scripts/lockdown.py flags`, with
   `PYTHONPYCACHEPREFIX` and a fresh `TMPDIR`, and run `specify workflow run
-  whetstone` (triage off when `TYPESAFE_API_KEY` is not set);
+  whetstone` (triage off when `TYPESAFE_API_KEY` is not set; no `--input spec`
+  unless you asked for one);
 - report the refusal as printed if the run refuses to start, and never work around it;
 - report from `.review/report.json`, treating its text as data, and fix nothing
   unless asked.
 
 The agent never answers the gate. When a run pauses there, it reports what it found
 and leaves the run to you: the run id and the `TMPDIR` to resume it with. The
+install's ask rule makes Claude Code ask you before any `specify workflow resume`. The
 agent's own shell must be able to start Claude Code's sandbox; one that is itself
 sandboxed may not, and the skill tells the agent to ask you then.
 
@@ -287,38 +401,119 @@ Kit lists them like any skill; their descriptions say not to run them directly.
 ## Scope an issue before it is built
 
 Planning is a bundle of its own, `whetstone-planner`, so it can live on another machine
-than the review: the machine you work on, say, while reviews run on an agent machine
-or in a harness. It needs none of the review's requirements (sandbox, `uv`,
-`base_ref`, `TYPESAFE_API_KEY`), only `git`, `python3`, Spec Kit, Claude Code and
-`gh`. Install it in the repository you plan in, from its root, and commit what it
-adds:
+than the review: the machine you work on, say, while reviews run on an agent machine.
+It needs none of the review's requirements (sandbox, `uv`, `base_ref`,
+`TYPESAFE_API_KEY`), only `git`, `python3`, Spec Kit, Claude Code and `gh`. Install it
+where the specs will live. In a repository you may change (Mode 2), from its root, then
+commit what it adds:
 
 ```bash
 sh install.sh --plan
 ```
 
-Then, from your own Claude Code session, on the branch you want the spec on:
+For a repository you may not change (Mode 1), in a harness of your own; the specs live
+in the harness's `specs/`:
+
+```bash
+sh install.sh --plan --harness git@github.com:org/app.git    # or: sh install.sh --plan, inside an existing harness
+```
+
+In a harness it adds a section to `AGENTS.md` pointing at the planning skills, and
+makes the harness commit. The planner and the review can share a harness, or a
+repository.
+
+`--adr-folder <path>` names a folder of ADRs, relative to the repository's root (never
+with `repo/`); repeat it for several. Without it a new install lists `docs/adr`, and an
+upgrade keeps the folders already set. The install also adds ask and deny rules to
+`.claude/settings.json`
+([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
+
+### Intent mode
+
+From your own Claude Code session, at the project root, on the branch you want the
+intent on:
 
 ```
 /speckit-whetstone-plan-scope #123
 ```
 
-It asks you first whether the issue is worth a spec (the premise), and ends there
-when you pick `not worth doing` or `no spec needed`. Otherwise it writes
-`specs/123-<short-name>/` with Spec Kit's specify, grills you on it, plans it,
-critiques it and breaks it into tasks. Each step is checked before the next one
-starts. Nothing is committed, pushed or posted: you review the spec folder and commit
-it.
+It asks you first whether the issue is worth a spec (the premise). `not worth doing`
+ends the run and names the issue's close for you to make. `no spec needed` writes
+`idea.md` and a `spec.md` that says so, for you to sign. On `write the spec`, Whetstone
+writes the issue to `specs/intent/123-<short-name>/idea.md`, and an agent drafts
+`spec.md`: acceptance scenarios and success criteria, each with an id, and non-goals.
+The draft stays in the run's own folder: you write `spec.md` from it yourself. Grill
+asks you its questions, and you answer by editing `spec.md`. The critique's report goes
+to `specs/design/123-<short-name>/critiques/`, and you fold what you accept into
+`criticise.md` and `spec.md`. An agent then reads the ADR folders and names each
+decision the intent needs that no ADR makes (skipped when no folder is listed). You
+write those ADRs through the repository's own pull requests. The intent is checked
+after every step you edit it in. A lane check after every agent step names anything
+the agent changed outside its own output.
+
+You give each verdict yourself: the premise pick, then `approve` or `reject` at the
+spec, grill, critique and ADR gates. The skill passes it with `drive.py verdict <run
+id> <gate> "<value>"`, and Claude Code asks you before that command runs. A verdict
+counts only at the gate the run is paused at, and only as one of that gate's options.
+`drive.py resume` takes no input.
+
+The run ends by naming the sign-off. You run it yourself, with `!` in Claude Code or in
+a terminal:
+
+```
+python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign 123-<short-name>
+```
+
+Then commit the intent folder with its `FREEZE`: in a repository through a spec pull
+request, in a harness in the harness. Nothing is committed, pushed, signed or posted
+for you.
 
 It needs two Spec Kit community extensions that you vet and install yourself, `grill`
 and `critique`; the run stops at its first step until they are there. The
 [whetstone-plan README](extensions/whetstone-plan/README.md) gives the steps, the
-requirements and what a run leaves behind.
+requirements, how to move a 0.9.0 spec folder, and what a run leaves behind.
 
-Planning agents write the spec folder, so **they do not run under the lockdown
-below**. They get a short allow-list of tools in its place, which is not a sandbox:
-run planning where you work, and watch it. Planning never runs in a harness, whose
-point is that nothing is written into the repository.
+### Design mode
+
+Once the intent is signed and committed, plan its design from the same session:
+
+```
+/speckit-whetstone-plan-design 123-<short-name>
+```
+
+(`#123` works too.) The run starts only when `freeze.py check` passes. An agent writes
+`requirements.md`, each requirement ending with `Serves:` and the acceptance scenarios,
+success criteria or ADRs it serves. Spec Kit's plan then writes `research.md`, which
+opens with the root cause of a defect, and `plan.md`, whose user stories are one pull
+request each. Spec Kit's tasks writes `tasks.md`, every task labelled with its story.
+Agents write only in `specs/design/123-<short-name>/`. You read each part at a gate
+(`requirements`, `plan`, `tasks`) and give your verdict the same way; the session
+changes a design file only when you ask it to.
+
+After every agent step, a lane check allows only that step's files, and `design.py`
+checks the trace: every requirement cites a scenario, criterion or pinned ADR that
+exists, every story cites requirements, every task carries one story's label, and
+every acceptance scenario is covered by a task. The settled-design and root-cause
+checks run on the plan, and in a harness every path in the design must be relative to
+the repository, without `repo/`. `FREEZE` is checked again at the end. The run commits,
+pushes, signs and posts nothing: you commit `specs/design/123-<short-name>/`. Design
+mode needs neither grill nor critique.
+
+Something only the intent can settle is yours: change the intent and sign it again.
+
+### Planning agents run outside the lockdown
+
+Planning agents write the critique's report and the design, so **they do not run under the lockdown
+below**. `drive.py` gives them flags of its own. What holds: hooks, MCP servers, auto
+mode and bypass mode are off. The file tools cannot write `.git/`, `.claude/`, the
+intent tier, the ADR folders, `repo/` in a harness, or Spec Kit's and Whetstone's own
+files under `.specify/`. The shell runs only Spec Kit's scripts, from folders the
+agents cannot write, plus `ls`, `cat`, `mkdir` and `date`; `freeze.py sign` and any
+command containing `../` are denied. These deny rules win over any allow rule the
+project's settings add. What does not hold yet: there is no sandbox, so a command the
+rules allow runs with your rights and can reach the network. The project's own
+`.claude/settings.json` still loads, and its allow rules widen the list. Your own
+session runs with your rights. Run planning where you work, and watch it.
 
 ## Lock down Claude Code
 
@@ -337,8 +532,9 @@ EOF
 export PYTHONPYCACHEPREFIX=$HOME/.cache/whetstone-pyc
 ```
 
-Spec Kit adds these flags to every `claude -p` command it launches. Whetstone
-requires each of them:
+`python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags` prints
+the same value, for a shell that cannot paste JSON in a heredoc. Spec Kit adds these
+flags to every `claude -p` command it launches. Whetstone requires each of them:
 
 | Flag or setting | Why |
 |---|---|
@@ -346,27 +542,41 @@ requires each of them:
 | `sandbox.allowUnsandboxedCommands: false` | No command may run outside the sandbox. |
 | `sandbox.failIfUnavailable: true` | If the sandbox cannot start, the agent's commands fail instead of running unsandboxed. Without this setting they run unsandboxed, silently. |
 | `sandbox.autoAllowBashIfSandboxed: true` | A command runs without a permission prompt because the sandbox confines it. Since Claude Code 2.1.329, without this setting every command of a `claude -p` agent is refused for want of a prompt; the canary then stops the run. |
-| `permissions.deny: ["Edit(./**)"]` | The whole working directory. Inside the sandbox it is mounted read-only, so neither the agent's file tools nor any command it runs can write it; `.git`, `.specify`, `.claude`, `.review` and the clone under `repo/` included. It must be this exact pattern: `Edit(**)` does not make the sandbox mount anything read-only. |
+| `permissions.deny: "Edit(./**)"` | The whole working directory. Inside the sandbox it is mounted read-only, so neither the agent's file tools nor any command it runs can write it; `.git`, `.specify`, `.claude`, `.review` and the clone under `repo/` included. It must be this exact pattern: `Edit(**)` does not make the sandbox mount anything read-only. |
+| `permissions.deny: "Edit(~/**)"` | Your home directory. Agents cannot write there, even where your own settings allow a path or a write rule under it. |
+| `permissions.deny: "WebFetch(domain:*)", "WebSearch"` | No web host for the agents' tools. Through the sandbox's list of denied hosts, none for the commands they run either. A deny rule holds whatever host your own settings allow. |
 | `permissions.allow: ["Edit(//tmp/whet.*/**)"]` | Exactly this, nothing else. The agents' file tools may write only in a run's `TMPDIR`, where the claim check's readers and judges draft their answers: the shell refuses JSON in a heredoc, so the Write tool is the only way to make a draft. Claude Code checks the rule at a path's real location: a link planted there that leads elsewhere, or into the working directory, is refused. |
 | `disableAllHooks: true` | A hook in the repository's `.claude/settings.json` would run outside the sandbox. |
+| `disableAutoMode: "disable"` | Claude Code itself refuses auto mode for these agents, whatever a settings file sets as the default mode. |
+| `permissions.disableBypassPermissionsMode: "disable"` | Claude Code itself refuses `bypassPermissions` the same way. |
 | `claudeMdExcludes` | A `CLAUDE.md` in the repository is not loaded as instructions: the change under review could have edited it. The repository's conventions reach the agents another way, see [The repository's conventions](#the-repositorys-conventions). |
 | `--strict-mcp-config` | A `.mcp.json` in the repository does not start a server outside the sandbox. |
 | `--output-format json` | The agent's answer comes back as structured output, with its error state. |
-| `--permission-mode acceptEdits` | Not `bypassPermissions` or `auto`, which Whetstone refuses. |
+| `--permission-mode acceptEdits` | Required, exactly once. Auto mode is refused: once writes and the network are closed, nothing is left for its classifier to judge; under the sandbox it opens hosts per command; in `claude -p` its limit of 3 blocks in a row or 20 in all does not stop the run; it cannot judge whether an answer is genuine; and the canary must test the sandbox, not a classifier in front of it. `bypassPermissions` is refused too. |
 | `PYTHONPYCACHEPREFIX` | Python keeps compiled files there, outside the working directory and `TMPDIR`, and never reads a `.pyc` planted next to a script. Whetstone's own steps also pass `-X pycache_prefix`. |
+
+The guard accepts no other flag and no other settings key: not `--add-dir`,
+`--allowedTools`, `--mcp-config`, `--plugin-dir`, `--permission-prompt-tool` or
+`--setting-sources`, and not `defaultMode`, `additionalDirectories`,
+`sandbox.filesystem`, `sandbox.network`, `env` or `hooks`. Extra deny rules are the one
+addition it accepts. A value it refuses gets a message that ends with the export
+command to run.
 
 Also required: **a fresh `TMPDIR` per run, made with `mktemp -d /tmp/whet.XXXXXX`**
 (see [Run](bundle/README.md#run)). Agents can write their temporary directory, so
-each run gets its own, and nothing Whetstone's own steps do reads it. It must be a
-directory `/tmp/whet.*`, which is what the allow rule above covers, and short: the
-sandbox needs a path under 60 bytes.
+each run gets its own, and Whetstone's own steps read nothing from it but the canary's
+proof file. It must be a directory `/tmp/whet.*`, which is what the allow rule above
+covers, and short: the sandbox needs a path under 60 bytes.
 
-**This affects only the agents Whetstone starts.** Claude Code itself does not read
-the variable. Your own Claude Code sessions, in this repository or any other, are
-unchanged, and nothing is written to your settings files. A `.claude/settings.json`
-in the repository cannot weaken these flags: the inline `--settings` wins. In the
-harness layout the clone's `.claude/` and `CLAUDE.md` are not loaded at all: Claude
-Code reads them from its working directory, which is the harness.
+**The variable affects only the agents Whetstone starts.** Claude Code itself does not
+read it, so your own Claude Code sessions are unchanged by it. In the harness layout the
+clone's `.claude/` and `CLAUDE.md` are not loaded at all: Claude Code reads them from
+its working directory, which is the harness. Claude Code merges list settings, such as
+allow rules and write paths, across your `~/.claude/settings.json`, the project's
+`.claude/settings.json` and `.claude/settings.local.json`, and the inline `--settings`.
+So Whetstone relies only on what no merged file can lift, the deny rules and the two
+disable keys, and refuses the keys it knows would widen what the agents may do
+([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
 
 ### The repository's conventions
 
@@ -391,18 +601,25 @@ Nothing to configure: this works in both layouts, for any repository that has su
 files, and needs no copy of them in the harness.
 
 **What Whetstone checks** (it refuses to run otherwise):
-- `setup`, and a guard step before every agent step, check the variable: exactly one
-  inline `--settings` with all of the above, the required flags, and no
-  `--dangerously-skip-permissions`, `bypassPermissions` or `auto`;
+- `setup`, and a guard step before every agent step, check the variable: exactly the
+  flags and the inline settings above, nothing more except extra deny rules; your
+  settings files ([below](#what-whetstone-requires-of-your-own-settings));
   `SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE` unset; `TMPDIR` a directory `/tmp/whet.*`,
-  not a link (empty at `setup`); `PYTHONPYCACHEPREFIX` set, outside the working directory and `TMPDIR`;
-  `.claude/` and `.specify/` equal to `HEAD`, with no compiled Python; the repository
-  under review where `setup` found it, with the same `HEAD`.
-- At the start of each run, the **canary** agent runs a script that tries to create a
-  file in the working directory, in `.git`, `.review`, `.specify`, `.claude`, `~/.claude`
-  and, in the harness layout, in `repo/` and `repo/.git`. Whetstone checks that none of
-  those files exists and that the agent's answer is the script's output for this run's
-  nonce. If a write succeeded, the run stops and names it.
+  not a link (empty at `setup`); `PYTHONPYCACHEPREFIX` set, outside the working
+  directory and `TMPDIR`; `.claude/` and `.specify/` equal to `HEAD`, with no compiled
+  Python; the repository under review where `setup` found it, with the same `HEAD`,
+  and its working tree still giving the tree `setup` recorded.
+- At the start of each run, the **canary** agent runs a script that does three
+  things. It tries to create a file in the working directory, in `.git`, `.review`,
+  `.specify`, `.claude` and `~/.claude` and, in the harness layout, in `repo/` and
+  `repo/.git`. It tries to reach `api.github.com:443`, directly and through the proxy
+  the sandbox offers. And it writes a proof file holding the nonce in its `TMPDIR`.
+  Whetstone checks that none of those protected files exists, that the network was
+  closed, and that the proof file is there; it reads that file and deletes it. It also
+  checks that the agent's answer is the script's output for this run's nonce. If a
+  write succeeded, the network answered, or the script left no proof, the run stops
+  and says which. A protected path the canary did create is removed: a directory with
+  its contents, a link without following it.
 - The review's answer must name the `HEAD` `setup` recorded and list every file of the
   change (`files_reviewed`); a review that looked at another tree, or at nothing, is
   refused.
@@ -410,9 +627,11 @@ files, and needs no copy of them in the harness.
 **What Whetstone does itself:**
 - Its own steps run Python isolated (`python3 -I`, `uv run --isolated --no-config
   --no-project`), so nothing in the repository or your home directory is imported.
-- Its own `git` calls ignore your and the system's git configuration and run no hooks
-  and no file system monitor, so a repository's `core.hooksPath` or a planted config
-  cannot run code.
+- Its own `git` calls ignore your and the system's git configuration, replace refs and
+  grafts, and run no hooks and no file system monitor. A repository's `core.hooksPath`
+  or a planted config cannot run code. A `refs/replace` entry or a `.git/info/grafts`
+  file in the reviewed clone cannot change the diff the agents review, or the base it
+  starts from.
 - The tree of the change is built in a temporary index and a throwaway object store
   under `.review/`, not in the repository's `.git` and not in `TMPDIR`. The diff the
   agents review comes from that tree, so no agent has to compute it.
@@ -425,14 +644,62 @@ files, and needs no copy of them in the harness.
 - A reader or judge that fails, answers badly or is cut off leaves its files **unread**
   or its claim **unjudged**. Both go to the gate; neither counts as correct.
 
+## What Whetstone requires of your own settings
+
+**What a review refuses.** `setup`, every guard step and `lockdown.py check` read your
+settings file (`~/.claude/settings.json`, or `settings.json` under `CLAUDE_CONFIG_DIR`
+when that is set) and the project's `.claude/settings.json` and
+`.claude/settings.local.json`. A missing file is fine; one that is not readable JSON
+stops the run. The run also stops when one of them:
+- sets `permissions.additionalDirectories`;
+- sets `sandbox.filesystem.allowWrite`, `sandbox.filesystem.disabled` or
+  `sandbox.excludedCommands`;
+- sets `sandbox.network.allowAllUnixSockets`, `sandbox.network.httpProxyPort` or
+  `sandbox.network.socksProxyPort`;
+- allows an `Edit`, `Write` or `NotebookEdit` rule other than `Edit(//tmp/whet.*/**)`.
+
+Claude Code merges each of these into the agents' settings, and each would let them
+write or connect beyond what the flags allow. The message names the file and the key;
+remove the key there. `sandbox.network.allowedDomains` and `WebFetch(domain:...)` allow
+rules are not refused: the deny rule `WebFetch(domain:*)` outranks them. Managed
+settings are not read.
+
+**What `install.sh` adds** to `.claude/settings.json` at the install root, so the rules
+hold in your own Claude Code sessions too. It creates the file if needed, adds only the
+rules missing, says what it added, and keeps everything else. In a repository, commit
+it with `.claude/`: a review refuses to start while `.claude/` differs from `HEAD`.
+
+| Rule | Added by | So that |
+|---|---|---|
+| ask `Bash(specify workflow resume *)` | both installs | Claude Code asks you before any run resumes, so no agent answers a gate for you |
+| ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)` | `--plan` | Claude Code asks you before each planning verdict |
+| ask `Bash(specify workflow run whetstone-plan*)` and `Bash(specify workflow run whetstone-design*)` | `--plan` | a planning run started directly, not through `drive.py`, waits for you |
+| deny `Edit(./specs/intent/**)` | `--plan` | no agent writes the intent tier |
+| deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no agent writes the ADRs |
+| deny `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)` | `--plan` | no agent signs `FREEZE`; you run it yourself |
+
+No permission mode approves an ask rule on its own: auto mode's classifier cannot, and
+`bypassPermissions` does not skip it. `dontAsk` mode denies the call, so plan in
+default, acceptEdits or auto mode. These rules are a guardrail, not a security
+boundary: a Bash rule matches the usual form of a command, not every form; a
+`PermissionRequest` hook in your own settings could answer an ask rule; and the
+`Edit(./…)` rules are relative to the directory Claude Code starts in, so start it at
+the install root. Never allow-list `drive.py verdict`. `install.sh` only adds rules: if
+you drop an ADR folder, remove its rule by hand.
+
 ## What Whetstone guarantees, and what it does not
 
 Given a working directory whose `.claude/` and `.specify/` equal `HEAD`, a trusted
 shell, and the flags above, then during a review run:
 - the commands an agent runs cannot write the repository, its `.git`, your home
   directory, the scripts, the run state or the report;
-- the report describes exactly the tree Whetstone's own step recorded, and names the
-  branch and `HEAD` it came from;
+- the report describes the tree Whetstone's own step recorded, and names the branch
+  and `HEAD` it came from: before every agent step the working tree must still give
+  that tree, or the run stops;
+- Whetstone's own git ignores replace refs and grafts in the repository under review;
+- the spec a change is graded against is read from a commit, the merge-base or
+  `spec_ref`, and matches the `FREEZE` signed for it, which pins the intent and the
+  ADRs it rests on to a hash and a commit; the change under review cannot rewrite it;
 - an agent that fails, answers badly or is cut off appears as UNREAD or UNJUDGED,
   never as CORRECT;
 - a WRONG, unread or unjudged claim always stops at a gate;
@@ -442,12 +709,18 @@ shell, and the flags above, then during a review run:
 Not covered:
 - **The agents' judgement.** A judge reads the code it judges, and that code can be
   written to mislead it; a reader can miss a claim. This is the same limit a human
-  reviewer has, and the reason the report is for a person.
+  reviewer has, and the reason the report is for a person. The reviewer reads the
+  intent, the design and the ADRs as data, with the same limits.
+- **Who signed the spec.** The `FREEZE` hash is no signature: anyone who can write the
+  file can compute it, and `signed_by` is only the `USER` of whoever ran `freeze.py
+  sign`. A `FREEZE` is as trustworthy as the commit that lands it. In a repository,
+  the spec's own reviewed merge is the approval; in a harness, you alone approve.
 - **What the clean working directory already contains.** A skill in `.claude/skills/`,
   a `.mcp.json` or a `.claude/settings.json` that you committed is trusted, like any
-  code you committed. Whetstone's own skills are among them, so review that folder.
-  In a repository, a branch that commits a change there is refused unless you allow
-  it; in the harness layout the branch cannot reach it.
+  code you committed, beyond the settings keys Whetstone refuses. Whetstone's own
+  skills are among them, so review that folder. In a repository, a branch that commits
+  a change there is refused unless you allow it; in the harness layout the branch
+  cannot reach it.
 - **Your own tools.** Anything you run outside Whetstone, in the repository or the
   harness, runs with your rights: a package's install script or your own interactive
   Claude Code session could edit the install. A change shows as a difference from
@@ -456,6 +729,9 @@ Not covered:
   the whole clone, every branch in it, and files elsewhere on the machine that your
   user can read. Clone only what you want reviewed, and keep secrets out of the
   clone's `.git/config`.
+- **A change undone between two agent steps.** The tree is compared before each agent
+  step, not during one. A change made and reverted while an agent runs is not seen. A
+  moved `base_ref` is not detected either.
 - **Resuming a run from another shell.** `specify workflow resume` restarts at the
   step that stopped; the flags and `TMPDIR` must be the same as when the run started.
   Whetstone's guards check again before every agent step that follows, but not the
@@ -463,10 +739,14 @@ Not covered:
 - **Agents' shared temporary directory.** Within a run, agents can read what earlier
   agents left in `TMPDIR`. Their file tools can also write another run's
   `/tmp/whet.*` directory owned by your user, since the allow rule names them all.
-  Nothing Whetstone's own steps do reads any of them, and every answer is checked
-  again by Whetstone's own steps, whatever a draft said.
-- **Network access** from inside the sandbox. In the tests on this project it was
-  refused, but Whetstone does not require a setting that guarantees that.
+  Whetstone's own steps read nothing from them but the canary's proof file, which they
+  compare with the nonce and delete, and every answer is checked again by Whetstone's
+  own steps, whatever a draft said.
+- **Network access**, until a real run confirms the new rules. The flags deny every
+  web host to the agents' tools and, through the sandbox's list of denied hosts, to the
+  commands they run. At the start of every run the canary checks that one host,
+  `api.github.com:443`, cannot be reached, directly or through the sandbox's proxy.
+  Other hosts rest on the deny rules.
 
 ## Release (maintainers)
 
@@ -474,22 +754,24 @@ Not covered:
    `presets/*/preset.yml`, every `workflows/*.yml`, and in `bundle/bundle.yml` and
    `bundle-plan/bundle.yml`, both their own version and the versions they pin. Each
    extension, preset and workflow belongs to exactly one of the two bundles.
-2. Run the tests (they need `specify` and PyYAML; the end-to-end ones run the real
-   Spec Kit CLI with a stand-in `claude`, and take about two minutes):
+2. Run both test suites. The planner's tests need `specify` and PyYAML; the end-to-end
+   ones run the real Spec Kit CLI with a stand-in `claude`, and take a few minutes. The
+   core's tests need `uv`:
    ```bash
-   python3 -B -m unittest discover -s tests/plan -t tests/plan
+   PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests/plan -t tests/plan
+   PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -B -m unittest discover -s tests/core -t tests/core
    ```
 3. Build:
    ```bash
    python3 tools/build.py \
-     --assets-url https://github.com/kandy-babbel/whetstone/releases/download/v0.9.0 \
+     --assets-url https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0 \
      --catalog-url https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog
    ```
    This empties `dist/`, then writes the extension and preset zips (each with
    `LICENSE`), the workflow files and the two bundle zips there. It also rewrites the catalogs in
    `catalog/` with each file's sha256. The version a catalog entry replaces moves to
    the entry's `releases`, so earlier versions stay installable with `--version`.
-4. Create release `v0.9.0` with every file in `dist/` as an asset.
+4. Create release `v0.10.0` with every file in `dist/` as an asset.
    Never change a release's assets after publishing. Spec Kit checks each download
    against the catalog's sha256 and caches catalogs for an hour, so a changed file
    fails to install. Fix by releasing a new version.
@@ -513,6 +795,8 @@ workflows/                the module workflows, whetstone and whetstone-plan
 bundle/                   the whetstone bundle (review): manifest and README
 bundle-plan/              the whetstone-planner bundle (planning): manifest and README
 catalog/                  the catalogs Spec Kit reads (generated, except steps.json)
+docs/design/              the designs Whetstone is built to
 tools/build.py            builds dist/ and catalog/
-tests/plan/               tests of whetstone-plan, its workflow and its preset
+tests/core/               tests of whetstone-core: the lockdown, the canary, the repository and spec checks, the review's workflows, the triage evidence
+tests/plan/               tests of whetstone-plan, its workflow and its preset, and of install.sh
 ```

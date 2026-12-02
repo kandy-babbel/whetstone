@@ -2,7 +2,7 @@ schema_version: '1.0'
 extension:
   id: whetstone-plan
   name: 'Whetstone: plan'
-  version: 0.9.0
+  version: 0.10.0
   description: The planner's Intent mode scopes a GitHub issue's intent with the person before it is designed and
     built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the
     person writes the intent and signs it. Its interactive Design mode then plans the design from the signed intent
