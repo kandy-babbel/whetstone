@@ -277,9 +277,11 @@ class Freeze(Driven):
         self.expect(self.go("resume", self.run_id), "paused", "review-requirements")
 
     def test_an_intent_changed_since_it_was_signed_fails_at_freeze_check(self):
+        # FREEZE reads what git stores, never the working tree: the change counts once it is staged.
         self.project.sign()
         spec = self.project.root / INTENT_DIR / "spec.md"
         spec.write_text(spec.read_text().replace("a later issue", "out of scope"))
+        git(self.project.root, "add", "--", str(INTENT_DIR))
         self.assert_failed(self.started(), "freeze-check", "spec.md")
         self.assertEqual(self.project.calls(), [])
 
@@ -288,6 +290,7 @@ class Freeze(Driven):
         self.at("tasks")
         spec = self.project.root / INTENT_DIR / "spec.md"
         spec.write_text(spec.read_text().replace("a later issue", "out of scope"))
+        git(self.project.root, "add", "--", str(INTENT_DIR))
         self.assert_failed(self.give("tasks"), "freeze-check-end", "spec.md")
 
 

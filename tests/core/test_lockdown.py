@@ -178,7 +178,7 @@ class SettingsSources(unittest.TestCase):
                                                                         lockdown.REQUIRED_ALLOW],
                                                               "deny": ["Edit(./x)"], "defaultMode": "auto"},
                              "sandbox": {"network": {"allowedDomains": ["github.com"]},
-                                         "filesystem": {"denyRead": ["~/.ssh"], "disabled": False},
+                                         "filesystem": {"denyRead": ["~/.ssh"]},
                                          "excludedCommands": []}})
         self.assertEqual(lockdown.settings_source_errors(), [])
 
@@ -193,7 +193,8 @@ class SettingsSources(unittest.TestCase):
                  "sandbox.network.allowLocalBinding": {"sandbox": {"network": {"allowLocalBinding": True}}},
                  "sandbox.enableWeakerNestedSandbox": {"sandbox": {"enableWeakerNestedSandbox": True}},
                  "sandbox.socatPath": {"sandbox": {"socatPath": "/tmp/socat"}},
-                 "sandbox.someSettingAddedLater": {"sandbox": {"someSettingAddedLater": True}}}
+                 "sandbox.someSettingAddedLater": {"sandbox": {"someSettingAddedLater": True}},
+                 "sandbox.aProtectionAddedLater": {"sandbox": {"aProtectionAddedLater": False}}}
         for key, doc in cases.items():
             for where in (self.home, self.project):
                 with self.subTest(key=key, where=where.name):

@@ -231,7 +231,8 @@ def settings_source_errors() -> list[str]:
                 errors.append(f"{path} sets {key}, which {why}; remove it from that file")
         sandbox = _setting(doc, "sandbox")
         for key, value in _leaves(sandbox, "sandbox") if isinstance(sandbox, dict) else ():
-            if key not in SANDBOX_ALLOWED and value not in (None, False, [], {}, 0, ""):
+            # Any value, false included: a setting not on the list may widen the sandbox when it is false.
+            if key not in SANDBOX_ALLOWED and value not in (None, [], {}):
                 errors.append(f"{path} sets {key}, a sandbox setting a review allows only when it narrows the sandbox; "
                               "remove it from that file")
         allow = _setting(doc, "permissions.allow")

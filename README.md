@@ -498,7 +498,9 @@ checks the trace: every requirement cites a scenario, criterion or pinned ADR th
 exists, every story cites requirements, every task carries one story's label, and
 every acceptance scenario is covered by a task. The settled-design and root-cause
 checks run on the plan, and in a harness every path in the design must be relative to
-the repository, without `repo/`. `FREEZE` is checked again at the end. The run commits,
+the repository, without `repo/`. `FREEZE` is checked again at the end, against the
+staged intent: leave the intent folder as you signed it during a run, since an edit
+you have not staged is not checked. The run commits,
 pushes, signs and posts nothing: you commit `specs/design/123-<short-name>/`. Design
 mode needs neither grill nor critique.
 

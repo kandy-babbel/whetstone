@@ -163,8 +163,8 @@ review grades a change against that intent. The design is
   file added, changed or removed. It reads the ADRs at the pinned commit, so an ADR
   merged later breaks no sign-off. Every side hashes git's blobs, never a working tree,
   so your git's line-end and filter settings cannot make a commit differ from what you
-  signed: you stage the intent before you sign it, and `sign` and `check` refuse changes
-  not staged. The hash is no signature: a `FREEZE` is as
+  signed: you stage the intent before you sign it, and a change you leave unstaged is
+  not signed, so a commit that holds it does not check. The hash is no signature: a `FREEZE` is as
   trustworthy as the commit that lands it. `signed_by` and `signed_at` are outside the
   hash.
 - **ADR folders** are listed in `.specify/extensions/whetstone-plan/whetstone-plan-config.yml`

@@ -19,9 +19,9 @@ that lands it, which in a repository is the spec's reviewed pull request.
 
 Every side hashes the intent as git stores it, never as a working tree holds it: `sign` the blobs staged in the
 project's index, which the person's own git wrote, with its line-end and filter settings; `check` and the review the
-blobs of a commit. So no conversion can make them differ. `sign` and `check` without `--at` refuse an intent folder
-whose working tree holds changes not staged: the person stages the intent (`git add`) before signing. `sign` reads the
-ADRs at the code repository's HEAD. It refuses a link or a submodule in the intent folder; an intent with no spec.md;
+blobs of a commit. So no conversion can make them differ, and nothing reads the working tree, which only the person's
+own git, with its own config, can compare with what it stored. The person stages the intent (`git add`) before
+signing; a file left unstaged is not signed, and a commit that holds it does not check. `sign` reads the ADRs at the code repository's HEAD. It refuses a link or a submodule in the intent folder; an intent with no spec.md;
 an ADR folder HEAD lacks or holds a link in; and changes to an ADR folder that HEAD does not hold. It replaces an
 earlier FREEZE: signing again is how a changed intent is approved.
 
@@ -140,7 +140,7 @@ def _feature(feature: str) -> Path:
 
 def intent_staged(folder: Path) -> dict[str, str]:
     """The sha256 of every file under `folder` in the project's index, FREEZE aside, as git stores it, by its path
-    there. Refuses a link, a submodule, an unmerged file, and a folder whose working tree holds changes not staged."""
+    there. Refuses a link, a submodule and an unmerged file."""
     for path in (*reversed(folder.parents[:-1]), folder):
         if path.is_symlink():
             raise Stop(1, f"`{path}` is a link; the intent tier is read only from folders of its own. Next step: "
@@ -148,21 +148,13 @@ def intent_staged(folder: Path) -> dict[str, str]:
     if not folder.is_dir():
         raise Stop(1, f"there is no `{folder}`, so there is no intent. Next step: name a feature that has one.")
     label = f"`{folder}`"
-    unstaged = [_text(p, label) for p in _listed(".", "diff", "--name-only", "-z", "--", folder.as_posix())]
-    unstaged += [_text(p, label) for p in _listed(".", "ls-files", "--others", "--exclude-standard", "-z", "--",
-                                                   folder.as_posix())]
-    unstaged = sorted(p for p in set(unstaged) if p != (folder / NAME).as_posix())
-    if unstaged:
-        raise Stop(1, f"{label} has changes not staged: {_shown(unstaged)}. FREEZE signs the intent as git stores it, "
-                      f"so it is read from what is staged. Next step: stage the intent (`git add {folder}`), then run "
-                      "this again.")
-    entries, refused = {}, []
+    entries, refused = {}, set()
     for item in _listed(".", "ls-files", "-s", "-z", "--", folder.as_posix()):
         meta, _, path = item.partition(b"\t")
         mode, oid, stage = meta.decode("ascii").split(" ")
         relative = _text(path, label)[len(folder.as_posix()) + 1:]
         if mode not in _BLOB or stage != "0":
-            refused.append(relative)
+            refused.add(relative)
         elif relative != NAME:
             entries[relative] = oid
     if refused:

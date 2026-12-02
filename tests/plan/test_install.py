@@ -248,6 +248,15 @@ class PlanInAHarness(Case):
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain").splitlines(),
                          ["A  specs/intent/1-x/spec.md", "?? notes.txt"])
 
+    def test_a_path_git_ignores_is_left_out_of_the_commit(self):
+        h = self.box.harness_by_hand()
+        (h / ".git" / "info" / "exclude").write_text("CLAUDE.md\n")
+        self.assertInstalled(self.box.install(h, "--plan"))
+        self.assertEqual(self.box.commits(h), [f"Whetstone {VERSION} planning harness"])
+        committed = self.box.git("-C", str(h), "show", "--name-only", "--format=", "HEAD").splitlines()
+        self.assertIn("AGENTS.md", committed)
+        self.assertNotIn("CLAUDE.md", committed)
+
     def test_the_review_and_the_planner_share_a_harness(self):
         self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), "h"))
         self.assertInstalled(self.box.install(self.box.dir, "--plan", "--harness", str(self.box.origin), "h"))
@@ -526,9 +535,9 @@ class ReviewConfig(Case):
         self.assertIn("speckit-whetstone-core-review", (h / "AGENTS.md").read_text())
 
     def test_a_branch_named_like_a_number_or_a_boolean_is_written_as_a_string(self):
-        for branch in ("2024", "on", "it's"):
+        for n, branch in enumerate(("2024", "on", "it's")):
             with self.subTest(branch):
-                h = self.box.dir / f"h-{len(branch)}"
+                h = self.box.dir / f"h-{n}"
                 self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), h.name))
                 self.box.git("-C", str(h), "checkout", "-q", "-b", branch)
                 config = h / CORE_CONFIG
@@ -538,6 +547,17 @@ class ReviewConfig(Case):
                 self.assertIn(f"spec_ref: '{quoted}'", self.core(h))
                 # base_ref, read back from its quotes and written again, keeps one pair of them.
                 self.assertEqual(len([l for l in self.core(h) if re.fullmatch(r"base_ref: '[^']+'", l)]), 1)
+
+    def test_a_reinstall_leaves_the_config_as_it_is_written(self):
+        app = self.box.repository()
+        self.assertInstalled(self.box.install(app))
+        config = app / CORE_CONFIG
+        text = re.sub(r"^base_ref:.*$", 'base_ref: "origin/main"  # trunk', config.read_text(), flags=re.M)
+        config.write_text(text)
+        self.assertInstalled(self.box.install(app))
+        self.assertEqual(config.read_text(), text)
+        self.assertInstalled(self.box.install(app, "--base-ref", "origin/dev"))
+        self.assertEqual(config.read_text(), text.replace('base_ref: "origin/main"  # trunk', "base_ref: 'origin/dev'"))
 
     def test_settings_already_there_are_kept(self):
         self.assertInstalled(self.box.install(self.box.dir, "--harness", str(self.box.origin), "h"))

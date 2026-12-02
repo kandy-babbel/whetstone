@@ -341,18 +341,29 @@ else
     specify bundle install "$BUNDLE" --version "$VERSION"
 fi
 
-# config_set file key value: sets the key, its value written as a single-quoted YAML string, so
-# a branch named like a number or a boolean (2024, on) is read as the string it is.
+# config_set file key value: sets a key of a YAML config to a single-quoted string, so a
+# branch named like a number or a boolean (2024, on) is read as the string it is. The key's
+# line is replaced where it stands, comments around it kept; a missing key is added at the
+# end. A file that already says so is not written.
 config_set() {
-    cs_value=$(printf '%s' "$3" | sed "s/'/''/g")
-    if grep -q "^$2:" "$1"; then
-        grep -v "^$2:" "$1" > "$1.tmp" && cat "$1.tmp" > "$1" && rm -f "$1.tmp"
-    fi
-    append_line "$1" "$2: '$cs_value'"
-}
-# config_get file key: the key's value, as config_set wrote it or as a plain scalar.
-config_get() {
-    sed -n "s/^$2: *//p" "$1" | head -1 | sed "s/^'\(.*\)'\$/\1/; s/''/'/g"
+    python3 -I - "$@" <<'PY'
+import re, sys
+path, key, value = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    lines = f.read().splitlines(keepends=True)
+line = f"{key}: '" + value.replace("'", "''") + "'\n"
+at = [i for i, text in enumerate(lines) if re.match(re.escape(key) + r"\s*:", text)]
+if at == [] or [lines[i] for i in at] != [line]:
+    for i in reversed(at[1:]):
+        del lines[i]
+    if at:
+        lines[at[0]] = line
+    else:
+        lines[-1:] = [lines[-1].rstrip("\n") + "\n"] if lines else []
+        lines.append(line)
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+PY
 }
 
 # append_line file line: adds the line at the end of the file, on a line of its own.
@@ -457,12 +468,15 @@ EOF
 else
     [ -f "$CONFIG" ] || die "$CONFIG is missing after the install"
     # An install that was here before keeps its base_ref; a new one gets origin's default.
-    [ -n "$BASE_REF" ] || [ -z "$OLD" ] || BASE_REF=$(config_get "$CONFIG" base_ref)
-    if [ -z "$BASE_REF" ]; then
-        BASE_REF=$(wgit -C "$REPO" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
-        [ -n "$BASE_REF" ] || BASE_REF=origin/main
+    # An install that was here before keeps its base_ref as it is written, unless --base-ref
+    # gives another; a new one gets origin's default.
+    if [ -n "$BASE_REF" ] || [ -z "$OLD" ] || ! grep -q '^base_ref:' "$CONFIG"; then
+        if [ -z "$BASE_REF" ]; then
+            BASE_REF=$(wgit -C "$REPO" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)
+            [ -n "$BASE_REF" ] || BASE_REF=origin/main
+        fi
+        config_set "$CONFIG" base_ref "$BASE_REF"
     fi
-    config_set "$CONFIG" base_ref "$BASE_REF"
     # Where the review reads the approved spec: the repository's history, or the harness's
     # at its current branch. A setting already there is kept.
     if [ "$IN_HARNESS" = 1 ]; then
@@ -541,12 +555,13 @@ fi
 # anything else in the harness, a spec you are writing among it, is left as it is.
 if [ "$IN_HARNESS" = 1 ]; then
     if [ "$PLAN" = 1 ]; then MESSAGE="Whetstone $VERSION planning harness"; else MESSAGE="Whetstone $VERSION harness"; fi
+    # Named only when git does not ignore them: git refuses an ignored path it is given by name.
     INSTALLED=
     for p in .specify .claude .gitignore .prototools AGENTS.md CLAUDE.md; do
-        [ -e "$p" ] && INSTALLED="$INSTALLED $p"
+        [ -e "$p" ] && ! git check-ignore -q -- "$p" && INSTALLED="$INSTALLED $p"
     done
-    git add -A -- $INSTALLED
-    if ! git diff --cached --quiet -- $INSTALLED; then
+    [ -n "$INSTALLED" ] && git add -A -- $INSTALLED
+    if [ -n "$INSTALLED" ] && ! git diff --cached --quiet -- $INSTALLED; then
         if git config user.email >/dev/null; then
             git -c core.hooksPath=/dev/null commit -q -m "$MESSAGE" -- $INSTALLED
         else
@@ -575,7 +590,7 @@ fi
 
 say ""
 say "Whetstone $VERSION is installed in $ROOT"
-say "  base_ref: $BASE_REF  ($CONFIG)"
+say "  $(grep -m1 '^base_ref:' "$CONFIG")  ($CONFIG)"
 if [ "$IN_HARNESS" = 1 ]; then
     say "  the repository under review is cloned at $ROOT/repo"
     say ""

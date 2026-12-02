@@ -209,7 +209,6 @@ class Base:
         (folder / "spec.md").write_text("changed\n")
         (folder / "notes" / "new.md").write_text("new\n")
         (folder / "idea.md").unlink()
-        self.assert_problem(self.project.run("check", FEATURE), 1, "changes not staged", "`git add specs/intent/")
         self.project.stage()
         done = self.project.run("check", FEATURE)
         self.assert_problem(done, 1, "added `notes/new.md`", "changed `spec.md`", "removed `idea.md`", "signs again")
@@ -293,8 +292,6 @@ class Base:
         done = self.project.run("check", FEATURE, "--at", before)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.project.run("check", FEATURE, "--at", "HEAD").returncode, 0)
-        self.assert_problem(self.project.run("check", FEATURE), 1, "changes not staged: `specs/intent/7-demo/spec.md`")
-        self.project.stage()
         self.assert_problem(self.project.run("check", FEATURE), 1, "not signed")
 
     def test_check_at_a_commit_names_its_differences(self):
@@ -343,7 +340,6 @@ class Base:
 
     def test_no_intent_folder_or_no_spec_md_is_not_signed(self):
         (self.project.root / INTENT / "spec.md").unlink()
-        self.assert_unsigned(self.project.run("sign", FEATURE), 1, "changes not staged")
         self.project.stage()
         self.assert_unsigned(self.project.run("sign", FEATURE), 1, "holds no spec.md")
         self.assert_problem(self.project.run("sign", "8-none"), 1, "there is no `specs/intent/8-none`")
@@ -367,6 +363,12 @@ class Base:
         (self.project.root / INTENT / ".spec.md.swp").write_text("swap\n")
         self.project.sign()
         self.assertNotIn(".spec.md.swp", self.project.record()["intent"])
+        self.assertEqual(self.project.run("check", FEATURE).returncode, 0)
+
+    def test_what_is_signed_is_what_is_staged_never_the_working_tree(self):
+        (self.project.root / INTENT / "spec.md").write_text("# An edit not staged\n")
+        self.project.sign()
+        self.assertEqual(self.project.record()["intent"]["spec.md"], sha256(INTENT_FILES["spec.md"]))
         self.assertEqual(self.project.run("check", FEATURE).returncode, 0)
 
     def test_the_intent_is_signed_as_git_stores_it(self):
