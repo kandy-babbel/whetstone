@@ -29,6 +29,8 @@ provides:
   workflows:
   - id: whetstone-plan
     version: 0.9.0
+  - id: whetstone-design
+    version: 0.9.0
 tags:
 - planning
 - workflow

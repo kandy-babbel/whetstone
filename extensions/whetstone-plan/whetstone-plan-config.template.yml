@@ -1,0 +1,10 @@
+# Repository settings for whetstone-plan.
+# Spec Kit copies this file to .specify/extensions/whetstone-plan/whetstone-plan-config.yml
+# when the extension is installed and never overwrites that copy. Edit and commit the copy.
+
+# The folders that hold the ADRs of the repository the work is on, relative to its root
+# (repo/ in a harness): one `- <folder>` per line, a plain folder name, no quotes or patterns.
+# `freeze.py sign` pins every file in them, and no planning agent may write them.
+# `adr_folders: []` lists none.
+adr_folders:
+  - docs/adr
