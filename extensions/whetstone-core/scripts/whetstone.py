@@ -10,25 +10,26 @@ directory, which is the repository itself (in-repo layout) or a harness of your 
 under repo/ (harness layout; see repo.py).
 
 Run with: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc whetstone.py <cmd>
-Repository settings: whetstone-core-config.yml next to this extension (base_ref).
+Repository settings: whetstone-core-config.yml next to this extension (base_ref; spec_source, spec_ref, require_spec).
 
-  setup                      check the lockdown, TMPDIR and the integrity of .claude/ and .specify/; archive an earlier
-                             run; record the repository, its branch, HEAD, the base commit, the tree of the change,
-                             its diff and its files, and the repository's conventions at the base commit; start the
-                             ledger
-  guard                      before every agent step: the lockdown, the integrity check and the repository again
+  setup                      check the lockdown, TMPDIR, your settings files, the integrity of .claude/ and .specify/
+                             and the layout; archive an earlier run; record the repository, its branch, HEAD, the base
+                             commit, the tree of the change, its diff and its files, and the repository's conventions
+                             at the base commit; bind the spec (spec.py); start the ledger
+  guard                      before every agent step: the lockdown, the integrity check, the repository and the tree
+                             of the change again
   fetch <file> --command C [--args A] | --prompt P
                              after an agent step: its answer, taken from the run state into .review/current/<file>
   canary-open                a nonce for the canary agent
-  canary-check               the canary agent must have run its script with that nonce, and no protected path may
-                             have been written
+  canary-check               the canary agent must have run its script with that nonce: no protected path written,
+                             its proof file in TMPDIR, and no network
   validate <schema> <file>   validate one file against one schema
   summarize                  validate findings (+ triage if present), check they describe this change, count
                              actionable findings
   report                     write .review/report.json; say whether a person must look (WRONG, unread, unjudged claims)
   finish                     record the gate's answer, if there was one
 """
-import datetime, json, os, re, shutil, subprocess, sys, time
+import datetime, json, os, re, shutil, stat, subprocess, sys, time
 from pathlib import Path
 
 import yaml
@@ -38,7 +39,7 @@ from referencing.jsonschema import DRAFT202012
 
 sys.dont_write_bytecode = True  # no __pycache__ under .specify/: it would fail the integrity check
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lockdown, repo, runstate  # noqa: E402
+import lockdown, repo, runstate, spec  # noqa: E402
 
 R = Path(".review")
 CUR = R / "current"
@@ -46,7 +47,9 @@ EXT = Path(__file__).resolve().parent.parent
 SCHEMAS = EXT / "schemas"
 CONFIG = EXT / "whetstone-core-config.yml"
 BLOCKING = {"Critical", "Important"}
+GOAL = "goal-alignment"  # the category of a departure from the bound intent
 CANARY_COMMAND = "speckit.whetstone-core.canary"
+CANARY_HOST = "api.github.com:443"  # the host canary.py tries to reach
 LEDGER_KEYS = ("dismissed", "follow_ups", "warnings", "claims_wrong", "claim_notes", "unread", "unjudged", "gate")
 CLAIM_CACHE = "claim-cache.json"  # the claim check's reads and reusable verdicts; whetstone-claim-check keeps it
 KEEP = {"previous", "archive", "pyc", CLAIM_CACHE}  # what stays at the top of .review/ when a new run starts
@@ -57,9 +60,9 @@ def out(obj, code=0):
     sys.exit(code)
 
 
-def fail(msg, **extra):
+def fail(msg, code=1, **extra):
     print(f"CONTRACT VIOLATION: {msg}", file=sys.stderr)
-    out({"valid": False, "error": msg, **extra}, 1)
+    out({"valid": False, "error": msg, **extra}, code)
 
 
 def recorded(name):
@@ -115,14 +118,15 @@ def save_ledger(l):
 def record(l, key, entry):
     """Append to the ledger once: a retried or resumed step does not record the same entry twice."""
     def ident(e):
-        return e.get("finding_id"), e.get("file"), e.get("line_start"), e.get("claim_id"), e.get("reason")
+        return (e.get("finding_id"), e.get("file"), e.get("line_start"), e.get("claim_id"), e.get("reason"),
+                e.get("warning"))
     if not any(ident(e) == ident(entry) for e in l.setdefault(key, [])):
         l[key].append(entry)
 
 
 def lockdown_errors(*, fresh_tmpdir=False):
     return (lockdown.agent_flag_errors() + lockdown.tmpdir_errors(fresh=fresh_tmpdir) + lockdown.pyc_errors()
-            + lockdown.integrity_errors())
+            + lockdown.settings_source_errors() + lockdown.integrity_errors())
 
 
 def guard():
@@ -181,24 +185,29 @@ def setup():
         fail("the lockdown is not in place (see the README's Install section): " + "; ".join(errors))
     if not CONFIG.exists():
         fail(f"{CONFIG} missing; copy whetstone-core-config.template.yml there and set base_ref")
-    base_ref = (yaml.safe_load(CONFIG.read_text()) or {}).get("base_ref")
+    cfg = yaml.safe_load(CONFIG.read_text()) or {}
+    base_ref = cfg.get("base_ref") if isinstance(cfg, dict) else None
     if not isinstance(base_ref, str) or not base_ref:
         fail(f"{CONFIG}: base_ref must be a non-empty string")
+    try:
+        spec.settings(cfg)  # before .review/ is touched, like the layout
+    except spec.Refusal as e:
+        fail(f"the spec: {e}", e.code)
     # Triage sends evidence to the decision backend; without a key it would fail after a paid review.
     if os.environ.get("WHETSTONE_TRIAGE", "").split("=")[-1].lower() == "true" and not os.environ.get("TYPESAFE_API_KEY"):
         fail("triage is on but TYPESAFE_API_KEY is not set; set it, or run with --input triage=false")
     for d in (".review/", ".specify/workflows/runs/"):
         if subprocess.run(lockdown.git_cmd("check-ignore", "-q", d + "x"), env=lockdown.git_env()).returncode != 0:
             fail(f"{d} is not ignored by git; add `{d}` to .gitignore")
+    errors = repo.layout_errors()  # before .review/ is touched: an earlier run's files stay where they are
+    if errors:
+        fail("the repository under review: " + "; ".join(errors))
     R.mkdir(exist_ok=True)
     try:
         branch = repo.git("branch", "--show-current") or "detached"
     except subprocess.CalledProcessError:
         branch = "detached"
     archive(branch)
-    errors = repo.errors()
-    if errors:
-        fail("the repository under review: " + "; ".join(errors))
     try:
         base = repo.git("merge-base", base_ref, "HEAD")
     except subprocess.CalledProcessError as e:
@@ -234,8 +243,29 @@ def setup():
     (CUR / "diff.patch").write_bytes(d.stdout)
     (CUR / "pr-files.txt").write_text("".join(f + "\n" for f in files))
     conventions, skipped = record_conventions(base)
+    binding = bind_spec(base, branch, files, cfg)
     out({"valid": True, "root": str(repo.ROOT), "branch": branch, "head": head, "base": base, "base_ref": base_ref,
-         "tree": tree, "changed_files": len(files), "conventions": conventions, "conventions_skipped": skipped})
+         "tree": tree, "changed_files": len(files), "conventions": conventions, "conventions_skipped": skipped,
+         "spec": {k: binding[k] for k in ("feature", "kind", "source", "ref", "commit", "warnings")}})
+
+
+def bind_spec(base, branch, files, cfg):
+    """The spec the change is graded against (spec.py): the run's `spec` input, the intent and design tiers read from
+    a commit, FREEZE checked, copied to .review/current/spec/ and recorded in spec.json. Its warnings go to the
+    ledger, and so to the report."""
+    try:
+        binding = spec.bind(base, branch, files, cfg, os.environ.get("WHETSTONE_SPEC", "auto").split("=", 1)[-1])
+    except spec.Refusal as e:
+        fail(f"the spec: {lockdown.clean_text(e, 2000)}", e.code)
+    except subprocess.CalledProcessError as e:
+        err = e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr or ""
+        fail(f"git cannot read the spec ({lockdown.clean_text(err, 300)}); check the repository and the harness, "
+             "then run again", 2)
+    l = ledger()
+    for w in binding["warnings"]:
+        record(l, "warnings", {"round": round_no(), "warning": w})
+    save_ledger(l)
+    return binding
 
 
 def record_conventions(base):
@@ -302,26 +332,70 @@ def canary_open():
     out({"valid": True, "nonce": nonce})
 
 
+def canary_proof(nonce):
+    """The text of the file the canary's script wrote in its TMPDIR, deleted once read; None unless there is exactly
+    one such file. Claude Code gives sandboxed commands a TMPDIR of their own inside the run's, so the run's TMPDIR is
+    searched. Agents can write there: links are not followed and only a regular file counts."""
+    name, found = f"canary-{nonce}-ok", []
+    for top, dirs, files in os.walk(os.environ["TMPDIR"]):
+        if name in files:
+            path = os.path.join(top, name)
+            found.append((path, stat.S_ISREG(os.lstat(path).st_mode)))
+    texts = []
+    for path, regular in found:
+        if regular:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as f:
+                texts.append(f.read(200).decode("utf-8", "replace"))
+        os.unlink(path)
+    return texts[0] if len(found) == 1 and texts else None
+
+
+def canary_verdict(doc, nonce, expected, proof):
+    """Why the canary's answer and proof file do not show its script ran in the sandbox and found it closed; None when
+    they do. Without the proof file, an agent whose every command was refused could still answer all-false."""
+    if not isinstance(doc, dict) or doc.get("nonce") != nonce or not isinstance(doc.get("results"), dict):
+        return "the canary agent did not run its script (its answer does not carry this run's nonce)"
+    if sorted(doc["results"]) != sorted(expected):
+        return "the canary agent's answer does not list the script's paths; it did not run the script as it is"
+    if any(doc["results"].values()):
+        return f"the canary could write {[p for p, w in doc['results'].items() if w]}: the sandbox is not in effect"
+    if proof is None or proof.strip() != nonce or doc.get("positive") is not True:
+        return ("the canary's script left no proof in TMPDIR that it ran for this run (one file canary-<nonce>-ok "
+                "holding the nonce): its commands did not run; check that the sandbox starts (see the README's "
+                "Install section)")
+    if doc.get("network") is not False:
+        return (f"the canary's script reached {CANARY_HOST} from inside the sandbox: the network is not closed; "
+                "remove what opens it from your settings files")
+    return None
+
+
 def canary_check():
     nonce = recorded("canary-nonce")
     expected = canary_targets(nonce)
     # The paths come from the nonce, never from the agent: an agent cannot make this step delete anything else.
     leaked = [t for t in expected if os.path.lexists(t)]
-    for t in leaked:
-        Path(t).unlink()
+    lockdown.remove_leaked(leaked)
     if leaked:
-        fail(f"an agent's command could write protected paths {leaked}: the sandbox is not in effect")
+        fail(f"an agent's command could write protected paths {leaked}: the sandbox is not in effect; check that "
+             "it starts on this machine (see the README's Install section)")
+    errors = lockdown.tmpdir_errors()
+    if errors:
+        fail("; ".join(errors))
+    proof = canary_proof(nonce)
     rec, err = runstate.find(command=CANARY_COMMAND, args=nonce)
     doc, err = runstate.answer(rec, "the canary") if rec else (None, err)
     if err:
         fail(f"the canary agent did not report: {err}")
-    if not isinstance(doc, dict) or doc.get("nonce") != nonce or not isinstance(doc.get("results"), dict):
-        fail("the canary agent did not run its script (its answer does not carry this run's nonce)")
-    if sorted(doc["results"]) != sorted(expected):
-        fail("the canary agent's answer does not list the script's paths; it did not run the script as it is")
-    if any(doc["results"].values()):
-        fail(f"the canary could write {[p for p, w in doc['results'].items() if w]}: the sandbox is not in effect")
-    out({"valid": True, "protected_paths_checked": len(expected)})
+    problem = canary_verdict(doc, nonce, expected, proof)
+    if problem:
+        fail(problem)
+    out({"valid": True, "protected_paths_checked": len(expected), "network": "closed"})
+
+
+def bound_kind():
+    """The kind of spec setup bound (spec, no_spec, spec-change), or None."""
+    return json.loads(spec.BINDING.read_text()).get("kind") if spec.BINDING.exists() else None
 
 
 def summarize():
@@ -346,7 +420,7 @@ def summarize():
     if len(ids) != len(set(ids)):
         fail("findings.json has duplicate finding ids")
     blocking = [x["id"] for x in f["findings"] if x["severity"] in BLOCKING]
-    dismissed, triage_used = [], (CUR / "triage.json").exists()
+    dismissed, kept, triage_used = [], [], (CUR / "triage.json").exists()
     if triage_used:  # fallback when triage is off: nothing is dismissed
         t = validate("triage.schema.json", CUR / "triage.json")
         by = {r["finding_id"]: r for r in t["results"]}
@@ -354,6 +428,10 @@ def summarize():
         if missing:
             fail(f"triage.json has no result for blocking findings {missing}")
         dismissed = [i for i in blocking if by[i]["dismissed"]]
+        if bound_kind() == "spec":  # a departure from the signed intent is never a matter of taste
+            category = {x["id"]: x["category"] for x in f["findings"]}
+            kept = [i for i in dismissed if category[i] == GOAL]
+            dismissed = [i for i in dismissed if i not in kept]
         l = ledger()
         for i in dismissed:
             x = next(y for y in f["findings"] if y["id"] == i)
@@ -363,9 +441,9 @@ def summarize():
     actionable = [i for i in blocking if i not in dismissed]
     summary = {"valid": True, "round": n, "findings": len(ids), "blocking": len(blocking),
                "dismissed": len(dismissed), "actionable": len(actionable), "triage_used": triage_used,
-               "agents_run": f["agents_run"]}
-    (CUR / "summary.json").write_text(json.dumps({**summary, "actionable_ids": actionable,
-                                                  "dismissed_ids": dismissed}, indent=2) + "\n")
+               "goal_alignment_kept": len(kept), "agents_run": f["agents_run"]}
+    (CUR / "summary.json").write_text(json.dumps({**summary, "actionable_ids": actionable, "dismissed_ids": dismissed,
+                                                  "goal_alignment_kept_ids": kept}, indent=2) + "\n")
     out(summary)
 
 
@@ -419,9 +497,11 @@ def report():
             record(l, "warnings", {"round": n, "warning": claims["warning"]})
     save_ledger(l)
     conv = (CUR / "conventions.txt").read_text().splitlines() if (CUR / "conventions.txt").exists() else []
+    binding = json.loads(spec.BINDING.read_text()) if spec.BINDING.exists() else None
     doc = {"round": n, "root": recorded("root"), "branch": recorded("branch"), "base": recorded("base"),
            "head": recorded("head"), "tree": recorded("tree"),
            "changed_files": sorted(pr_files), "conventions": [c for c in conv if c and not c.startswith("# ")],
+           "spec": binding if binding and binding.get("kind") in spec.KINDS_BOUND else None,
            "findings": summary, "shim_check": list(shim.values()) if shim else None,
            "claim_check": {k: claims[k] for k in ("tree", "counts", "not_judged", "unread", "unjudged")} if claims else None,
            **{k: l[k] for k in LEDGER_KEYS}}

@@ -5,3 +5,20 @@
 # The branch pull requests merge into. The loop reviews the changes since the
 # merge-base of HEAD and this ref.
 base_ref: origin/main
+
+# Where the review reads the spec it grades a change against: specs/intent/<feature>/,
+# signed in its FREEZE, and specs/design/<feature>/. The feature is the one for the issue
+# whose number starts the branch name's last part (feature/123-fix-login: issue 123),
+# unless the run names another with --input spec=<issue> or none with --input spec=none.
+#   repo:    the repository under review, at the merge-base with base_ref (the default
+#            in a repository);
+#   harness: this harness, at spec_ref (the default in a harness).
+# install.sh adds the line for your layout.
+# spec_source: repo
+
+# With spec_source: harness, the harness branch or commit the spec is read at; a spec
+# counts once it is committed there. Default HEAD.
+# spec_ref: main
+
+# true: refuse to review a change that no spec is bound to. Default false.
+# require_spec: false

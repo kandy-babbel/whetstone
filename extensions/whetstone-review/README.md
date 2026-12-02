@@ -12,13 +12,19 @@ recorded in `.review/current/diff.patch`, not on one the agent computes, and
 against the repository's conventions `setup` copied to
 `.review/current/conventions/` (its `CLAUDE.md` files and `.claude/rules/` at the
 base commit; the agents run with `CLAUDE.md` excluded, so the branch's own version
-is never their instructions). The repository is read-only for the agent. In the
-harness layout it is the clone under `repo/`; the agent reports paths relative to it.
+is never their instructions). When `setup` bound a spec, the review also grades
+the change against it: the intent and the ADRs it was signed with, and the design,
+copied to `.review/current/spec/` from a commit already approved. A departure from
+the intent or an ADR is a `goal-alignment` finding, Important; work no task of the
+design covers is a `scope` finding, Minor. The repository is read-only for the agent.
+In the harness layout it is the clone under `repo/`; the agent reports paths
+relative to it.
 
 ## Contract
 
 - **Reads:** `.review/base`, `.review/round`, `.review/current/diff.patch`,
-  `pr-files.txt`, `conventions.txt` and the files under `conventions/`, earlier
+  `pr-files.txt`, `conventions.txt` and the files under `conventions/`,
+  `spec.json` and the files under `spec/`, earlier
   runs' ledgers under `.review/previous/` (runs of this branch, so it does not
   report dismissed findings again).
 - **Writes:** `.review/current/findings.json`

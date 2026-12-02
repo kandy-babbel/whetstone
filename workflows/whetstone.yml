@@ -26,6 +26,9 @@ inputs:
   allow_protected:
     type: boolean
     default: false
+  spec:
+    type: string
+    default: auto
 steps:
 - id: setup
   type: shell
@@ -34,6 +37,7 @@ steps:
   env:
     WHETSTONE_TRIAGE: t={{ inputs.triage }}
     WHETSTONE_ALLOW_PROTECTED: t={{ inputs.allow_protected }}
+    WHETSTONE_SPEC: s={{ inputs.spec }}
     WHETSTONE_RUN_ID: '{{ context.run_id }}'
 - id: canary
   type: workflow

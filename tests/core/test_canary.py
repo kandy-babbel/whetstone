@@ -1,0 +1,161 @@
+"""The canary proves its script ran (a file in TMPDIR holding the nonce), that no protected path could be written,
+and that the network is closed. Needs jsonschema: run under the uv test command."""
+import json
+import os
+import socket
+import threading
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest import mock
+
+import paths  # noqa: F401
+import canary
+import whetstone
+from gitfixture import tempdir
+
+NONCE = "0123456789abcdef"
+EXPECTED = whetstone.canary_targets(NONCE)
+
+
+def answer(**changes):
+    doc = {"nonce": NONCE, "results": {t: False for t in EXPECTED}, "positive": True, "network": False}
+    doc.update(changes)
+    return doc
+
+
+class Verdict(unittest.TestCase):
+    def verdict(self, doc, proof=NONCE + "\n"):
+        return whetstone.canary_verdict(doc, NONCE, EXPECTED, proof)
+
+    def test_the_right_answer_passes(self):
+        self.assertIsNone(self.verdict(answer()))
+
+    def test_refusals(self):
+        cases = {
+            "no proof file": (answer(), None, "left no proof"),
+            "a proof for another nonce": (answer(), "fedcba9876543210\n", "left no proof"),
+            "the script could not write its proof": (answer(positive=False), NONCE, "left no proof"),
+            "the network was reached": (answer(network=True), NONCE, "the network is not closed"),
+            "no network probe": ({k: v for k, v in answer().items() if k != "network"}, NONCE,
+                                 "the network is not closed"),
+            "a write succeeded": (answer(results={**answer()["results"], EXPECTED[1]: True}), NONCE,
+                                  "the sandbox is not in effect"),
+            "another path list": (answer(results={t: False for t in EXPECTED[:-1]}), NONCE,
+                                  "does not list the script's paths"),
+            "another nonce": (answer(nonce="fedcba9876543210"), NONCE, "did not run its script"),
+            "not an object": ([], NONCE, "did not run its script"),
+        }
+        for name, (doc, proof, why) in cases.items():
+            with self.subTest(name):
+                self.assertIn(why, self.verdict(doc, proof) or "")
+
+
+class Proof(unittest.TestCase):
+    """canary-check finds the proof file anywhere in the run's TMPDIR (sandboxed commands get a TMPDIR of their own
+    inside it), takes it, and follows no link."""
+
+    def setUp(self):
+        self.tmp = tempdir(self)
+        patcher = mock.patch.dict(os.environ, {"TMPDIR": str(self.tmp)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.name = f"canary-{NONCE}-ok"
+
+    def test_found_inside_the_sandbox_tmpdir_and_deleted(self):
+        inner = self.tmp / "claude-1001"
+        inner.mkdir()
+        (inner / self.name).write_text(NONCE + "\n")
+        self.assertEqual(whetstone.canary_proof(NONCE), NONCE + "\n")
+        self.assertFalse((inner / self.name).exists())
+
+    def test_none_a_link_or_two_count_as_no_proof(self):
+        self.assertIsNone(whetstone.canary_proof(NONCE))
+        outside = tempdir(self) / "elsewhere"
+        outside.write_text(NONCE + "\n")
+        (self.tmp / self.name).symlink_to(outside)
+        self.assertIsNone(whetstone.canary_proof(NONCE))
+        self.assertFalse(os.path.lexists(self.tmp / self.name))
+        self.assertEqual(outside.read_text(), NONCE + "\n")
+        for d in ("a", "b"):
+            (self.tmp / d).mkdir()
+            (self.tmp / d / self.name).write_text(NONCE + "\n")
+        self.assertIsNone(whetstone.canary_proof(NONCE))
+
+
+class Script(unittest.TestCase):
+    """canary.py, run here without a sandbox: every write succeeds, and the proof lands in TMPDIR."""
+
+    def test_the_answer_and_the_proof(self):
+        cwd, home, tmp = tempdir(self), tempdir(self), tempdir(self)
+        for d in (".git", ".review", ".specify", ".claude"):
+            (cwd / d).mkdir()
+        (home / ".claude").mkdir()
+        old = os.getcwd()
+        os.chdir(cwd)
+        self.addCleanup(os.chdir, old)
+        out = StringIO()
+        with mock.patch.dict(os.environ, {"HOME": str(home), "TMPDIR": str(tmp)}), \
+                mock.patch.object(canary, "reachable", return_value=False), redirect_stdout(out):
+            self.assertEqual(canary.main(["canary.py", NONCE]), 0)
+            doc = json.loads(out.getvalue())
+            self.assertEqual(sorted(doc["results"]), sorted(whetstone.canary_targets(NONCE)))
+        self.assertTrue(all(doc["results"].values()))
+        self.assertEqual((doc["positive"], doc["network"]), (True, False))
+        self.assertEqual((tmp / f"canary-{NONCE}-ok").read_text(), NONCE + "\n")
+
+    def test_a_bad_nonce(self):
+        with redirect_stdout(StringIO()), mock.patch("sys.stderr", StringIO()):
+            self.assertEqual(canary.main(["canary.py", "../x"]), 2)
+
+
+class Network(unittest.TestCase):
+    """Only a completed connection counts as open; any failure to connect counts as closed. Tested on local
+    sockets only."""
+
+    def listener(self, reply: bytes | None = None):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+
+        def serve():
+            try:
+                conn, _ = server.accept()
+                with conn:
+                    if reply is not None:
+                        conn.recv(1024)
+                        conn.sendall(reply)
+            except OSError:
+                pass
+        threading.Thread(target=serve, daemon=True).start()
+        return server.getsockname()[1]
+
+    def closed_port(self):
+        s = socket.create_server(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def test_direct(self):
+        self.assertTrue(canary.connects("127.0.0.1", self.listener(), timeout=2))
+        self.assertFalse(canary.connects("127.0.0.1", self.closed_port(), timeout=2))
+
+    def test_through_a_proxy(self):
+        ok = self.listener(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        self.assertTrue(canary.tunnels(f"http://127.0.0.1:{ok}", "api.github.com", 443, timeout=2))
+        refused = self.listener(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+        self.assertFalse(canary.tunnels(f"http://127.0.0.1:{refused}", "api.github.com", 443, timeout=2))
+        silent = self.listener(b"")
+        self.assertFalse(canary.tunnels(f"127.0.0.1:{silent}", "api.github.com", 443, timeout=2))
+        self.assertFalse(canary.tunnels(f"http://127.0.0.1:{self.closed_port()}", "api.github.com", 443, timeout=2))
+        self.assertFalse(canary.tunnels("socks5h://127.0.0.1:1", "api.github.com", 443, timeout=2))
+
+    def test_reachable_tries_every_proxy_the_sandbox_offers(self):
+        ok = self.listener(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        env = {k: v for k, v in os.environ.items() if k not in canary.PROXY_ENV}
+        with mock.patch.dict(os.environ, {**env, "HTTPS_PROXY": f"http://127.0.0.1:{ok}"}, clear=True), \
+                mock.patch.object(canary, "connects", return_value=False):
+            self.assertTrue(canary.reachable())
+
+
+if __name__ == "__main__":
+    unittest.main()
