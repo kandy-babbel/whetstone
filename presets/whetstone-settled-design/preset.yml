@@ -22,7 +22,7 @@ provides:
     - type: "template"
       name: "spec-template"
       file: "templates/spec-template.md"
-      description: "Append the premise answers and the root cause section"
+      description: "Wrap Spec Kit's spec template, adding the premise answers and the root cause section after it"
       strategy: "wrap"
     - type: "command"
       name: "speckit.specify"

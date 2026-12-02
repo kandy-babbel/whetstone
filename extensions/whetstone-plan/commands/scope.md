@@ -7,8 +7,8 @@ description: "Scope or re-scope a GitHub issue in a spec folder before it is bui
 The request: $ARGUMENTS
 
 Drive the `whetstone-plan` Spec Kit workflow. The workflow owns the step order and the checks; you pick the inputs,
-run the three interactive steps in this session, and pass the person's verdicts on resume. Never do a workflow
-step's work yourself in its place.
+run the three interactive steps in this session, and pass the person's verdicts with the verdict command. Never do a
+workflow step's work yourself in its place.
 
 Whetstone writes the spec folder and nothing else: it commits nothing, pushes nothing, and posts nothing on GitHub.
 
@@ -54,8 +54,9 @@ into a command line.
 
 `DRIVE` passes the inputs to `specify workflow`, and prints one JSON report: `run_id`, `status`, `step`; on a
 failed step also `stderr` and `open_markers`; paused at `review-critique` also `critique`; completed after
-`not worth doing` also `close`, the close to make and its reason. Run every `DRIVE` call in the background if your
-tools allow, or with the longest timeout they allow: headless steps take up to about ten minutes each.
+`not worth doing` also `close`, the close to make and its reason. Run every `DRIVE` call, the verdict command
+included, in the background if your tools allow, or with the longest timeout they allow: headless steps take up to
+about ten minutes each.
 
 1. **Start.** `python3 -I -B DRIVE start <SPEC_FILE> <ISSUE> <SPEC_DIR>` on a new scope,
    `python3 -I -B DRIVE rescope <SPEC_FILE> <ISSUE> <SPEC_DIR>` on a rescope. Note the `run_id`.
@@ -68,19 +69,24 @@ tools allow, or with the longest timeout they allow: headless steps take up to a
    outcomes: `write the spec`, `no spec needed`, `not worth doing`. Ask the person to pick one of the three by
    name. Never ask for approve or reject at this step. Write the person's pick in `Pick:`, and for either of the
    two stop picks the question it rests on and the reason, as the form says.
-3. **Resume past premise.** `python3 -I -B DRIVE resume <run_id> "premise_verdict=<pick>"`. After `write the spec`,
-   expect `paused` at `grill`. After either stop pick, expect `completed`. After `not worth doing`, the run names
-   the close: tell the person to close the issue as not planned with that reason, and stop. After
-   `no spec needed`, the workflow has written `SPEC_DIR` with a spec.md that says no spec is needed: tell the
-   person to commit it, so that a later scope of the issue sees it was judged, and stop.
+3. **Premise verdict.**
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> premise "<pick>"`.
+   After `write the spec`, expect `paused` at `grill`. After either stop pick, expect `completed`. After
+   `not worth doing`, the run names the close: tell the person to close the issue as not planned with that reason,
+   and stop. After `no spec needed`, the workflow has written `SPEC_DIR` with a spec.md that says no spec is
+   needed: tell the person to commit it, so that a later scope of the issue sees it was judged, and stop.
 4. **Grill.** Invoke `/speckit-grill-me` in this session. On a rescope, give grill the open decision first: it is
    the first question. The person answers every question. Do not answer for the person.
-5. **Resume past grill.** Only after grill finished: `python3 -I -B DRIVE resume <run_id> grill_verdict=approve`.
-   If the person wants to stop, pass `grill_verdict=reject`. Expect `paused` at `review-critique`.
+5. **Grill verdict.** Only after grill finished:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> grill "approve"`.
+   Expect `paused` at `review-critique`. If the person wants to stop:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> grill "reject"`.
 6. **Critique review.** Read the report's `critique` file and show the person its findings. Apply to
    spec.md/plan.md only the findings the person accepts.
-7. **Resume past critique.** Only when the person approves:
-   `python3 -I -B DRIVE resume <run_id> critique_verdict=approve` (or `reject`). Expect `completed`.
+7. **Critique verdict.** Only when the person approves:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> critique "approve"`.
+   Expect `completed`. If the person rejects:
+   `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> critique "reject"`.
 8. **Done.** When the report says `completed`, the spec folder is in the working tree and nothing is committed.
    End with `Spec folder: <SPEC_DIR>` and tell the person:
    - to review it and commit it themselves;
@@ -89,12 +95,16 @@ tools allow, or with the longest timeout they allow: headless steps take up to a
      more `/speckit-*` work, before the next review.
 
 A verdict is the person's decision. Never pass `approve`, or a premise pick, without the person saying so in this
-session.
+session. The verdict command takes only the gate the run is paused at and one of that gate's options. Claude Code
+asks the person before it runs, in every permission mode: if they decline, ask them what they want. Never reword the
+verdict command, never run `specify workflow` yourself, and never pass a verdict any other way: `resume` takes no
+input.
 
 ## Stops
 
-`DRIVE` exiting non-zero, or a report other than the one the step expects: show the person the message or the
-report (`stderr` included) and stop. The exceptions, each resumed with `python3 -I -B DRIVE resume <run_id>`:
+`DRIVE` or the verdict command exiting non-zero, or a report other than the one the step expects: show the person
+the message or the report (`stderr` included) and stop. The exceptions, each resumed with
+`python3 -I -B DRIVE resume <run_id>`:
 - `step: preflight`, with `stderr` lines that each name a Next step: show them to the person. The person takes
   each step, not you; resume only once they say it is done.
 - `step: premise-report`, with `stderr` lines that each name a Next step: complete the report as they say. An
@@ -109,5 +119,9 @@ report (`stderr` included) and stop. The exceptions, each resumed with `python3 
 - `open_markers: true` goes back to step 4 first.
 - `step: settled-design`: settle each `stderr` line with the person as its Next step says; do not fill in a
   decision for them.
+
+`DRIVE resume` exiting with `stopped:` means the run's last resumes keep failing (3 in a row at one step, or 20 in
+the run). That guards against a loop, not against tampering. Show the person the message and the last report, and
+stop. Only when the person says to go on: `python3 -I -B DRIVE resume <run_id> --after-person`.
 
 A run that is rejected or fails leaves whatever its steps wrote in the working tree; `git status` shows it.

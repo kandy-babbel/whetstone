@@ -4,7 +4,7 @@
 `check` grades the folder a run is given before anything is written. A new scope needs an issue with no folder yet; a
 rescope needs the issue's one folder, holding a spec.md. `recorded` grades the folder `specify` named in
 `.specify/feature.json` against the one the run gave it: Spec Kit names a folder itself when it does not take the
-one it is given.
+one it is given. A leading `./`, or the project root's absolute path, is not a difference: Spec Kit writes either.
 
 Usage: spec_folder.py check <folder> <issue> new|rescope | recorded <folder>. Run in the project, in a git checkout.
 Prints one problem per line and exits 1 when there are any, 2 when the check cannot run. A folder that passes `check`
@@ -13,6 +13,7 @@ prints `{"starts_at": "premise" | "grill"}`, where the run starts, for the workf
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from pathlib import Path
 
 # Under `python3 -I` the script's own folder is not on the path; its sibling modules are.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import isolated_git  # noqa: E402
 import no_spec  # noqa: E402
 
 FORM = "specs/<issue>-<short-name>"
@@ -73,9 +75,23 @@ def starts_at(kind: str, spec: str | None) -> str:
     return "grill" if kind == "rescope" and not no_spec.is_no_spec(spec) else "premise"
 
 
-def recorded_problems(folder: str, recorded: str | None) -> list[str]:
-    """`recorded` is the folder `.specify/feature.json` names, None when it names none."""
-    if recorded == folder:
+def _relative(path: str, roots: tuple[str, ...]) -> str:
+    """`path` as relative to the project root: the root's absolute path, given as any of `roots`, and any leading
+    `./` dropped."""
+    for root in roots:
+        prefix = root.rstrip("/") + "/"
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+            break
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def recorded_problems(folder: str, recorded: str | None, roots: tuple[str, ...] = ()) -> list[str]:
+    """`recorded` is the folder `.specify/feature.json` names, None when it names none. `roots` are the absolute paths
+    the project root goes by."""
+    if recorded is not None and _relative(recorded, roots) == folder:
         return []
     named = f"`{recorded}`" if recorded is not None else "no folder"
     return [f"`specify` recorded {named} in {FEATURE_JSON}, not the run's folder `{folder}`. Next step: discard "
@@ -90,9 +106,19 @@ def _existing() -> dict[str, bool]:
 
 
 def _project() -> str:
-    # Only stdout is taken: git's stderr goes to the step's, so its reason is shown when it cannot answer.
-    return subprocess.run(["git", "rev-parse", "--show-prefix"], stdout=subprocess.PIPE, text=True,
-                          check=True).stdout.strip()
+    found = isolated_git.run("rev-parse", "--show-prefix")
+    if found.returncode:
+        raise subprocess.CalledProcessError(found.returncode, found.args, found.stdout, found.stderr)
+    return found.stdout.strip()
+
+
+def _roots() -> tuple[str, ...]:
+    """The absolute paths of the project root: as the system resolves it, and as the shell named it."""
+    here = os.getcwd()
+    named = os.environ.get("PWD", "")
+    if named and named != here and os.path.isdir(named) and os.path.samefile(named, here):
+        return here, named
+    return (here,)
 
 
 def _recorded() -> str | None:
@@ -113,11 +139,12 @@ def main() -> None:
                 spec = Path(args[1], "spec.md").read_text() if args[3] == "rescope" else None
                 print(json.dumps({"starts_at": starts_at(args[3], spec)}))
         elif len(args) == 2 and args[0] == "recorded":
-            found = recorded_problems(args[1], _recorded())
+            found = recorded_problems(args[1], _recorded(), _roots())
         else:
             raise ValueError(__doc__)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        print(f"The spec folder check could not run: {type(exc).__name__}: {exc}", file=sys.stderr)
+        reason = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else ""
+        print(f"The spec folder check could not run: {type(exc).__name__}: {exc} {reason}".rstrip(), file=sys.stderr)
         sys.exit(2)
     for problem in found:
         print(problem, file=sys.stderr)

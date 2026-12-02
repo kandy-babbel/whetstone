@@ -10,6 +10,8 @@ import premise_report
 import yaml  # Spec Kit's own dependency
 
 SCRIPT_DIR = ".specify/extensions/whetstone-plan/scripts/"
+# The verdict command as an ask rule matches it: spelled out, never through DRIVE.
+VERDICT = "python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict"
 
 
 def squashed(path: Path) -> str:
@@ -166,8 +168,8 @@ class ScopeSkill(unittest.TestCase):
     def test_names_the_premise_form_the_report_its_recommendation_and_pick_and_the_resume_in_that_order(self):
         text = squashed(COMMAND)
         order = ["PREMISE form", ".specify/workflows/runs/<run_id>/premise-report.md",
-                 f"`{premise_report.RECOMMENDATION}:`", f"`{premise_report.PICK}:`", 'premise_verdict=<pick>"',
-                 "/speckit-grill-me"]
+                 f"`{premise_report.RECOMMENDATION}:`", f"`{premise_report.PICK}:`",
+                 f'`{VERDICT} <run_id> premise "<pick>"`', "/speckit-grill-me"]
         positions = [text.find(step) for step in order]
         self.assertNotIn(-1, positions, list(zip(order, positions)))
         self.assertEqual(positions, sorted(positions))
@@ -187,6 +189,48 @@ class ScopeSkill(unittest.TestCase):
     def test_verdicts_are_the_persons(self):
         self.assertIn("Never pass `approve`, or a premise pick, without the person saying so in this session.",
                       squashed(COMMAND))
+
+    def test_every_verdict_goes_through_the_verdict_command_spelled_out(self):
+        """An ask rule matches the command as the skill spells it; resume passes no verdict."""
+        text = squashed(COMMAND)
+        for gate, value in (("premise", "<pick>"), ("grill", "approve"), ("grill", "reject"),
+                            ("critique", "approve"), ("critique", "reject")):
+            with self.subTest(gate=gate, value=value):
+                self.assertIn(f'`{VERDICT} <run_id> {gate} "{value}"`', text)
+        self.assertEqual(len(re.findall(r"drive\.py verdict", text)), len(re.findall(re.escape(VERDICT), text)))
+        self.assertNotRegex(text, r"DRIVE verdict|_verdict=")
+        self.assertIn("never run `specify workflow` yourself", text)
+        self.assertIn("if they decline, ask them what they want", text)
+
+    def test_resume_is_given_no_input_but_the_persons_release(self):
+        resumes = re.findall(r"`python3 -I -B DRIVE resume ([^`]*)`", squashed(COMMAND))
+        self.assertTrue(resumes)
+        self.assertEqual(set(resumes), {"<run_id>", "<run_id> --after-person"})
+
+    def test_a_stopped_resume_goes_to_the_person(self):
+        said = squashed(COMMAND).split("## Stops", 1)[1]
+        self.assertIn("guards against a loop, not against tampering", said)
+        self.assertIn("Only when the person says to go on: `python3 -I -B DRIVE resume <run_id> --after-person`", said)
+
+
+class Drift(unittest.TestCase):
+    """What the workflow, the preset and the scripts say matches what they do."""
+
+    def test_the_spec_input_asks_for_the_issue(self):
+        spec = yaml.safe_load(WORKFLOW.read_text())["inputs"]["spec"]
+        self.assertEqual(spec["prompt"], "The issue: its URL, title and body")
+
+    def test_a_wrapping_template_says_it_wraps(self):
+        preset = yaml.safe_load((REPO / "presets" / "whetstone-settled-design" / "preset.yml").read_text())
+        for template in (t for t in preset["provides"]["templates"] if t["type"] == "template"):
+            with self.subTest(name=template["name"]):
+                verb = template["description"].split()[0]
+                self.assertEqual(verb.lower(), template["strategy"], template)
+
+    def test_no_script_cites_the_project_it_was_ported_from(self):
+        for script in (REPO / "extensions" / "whetstone-plan" / "scripts").glob("*.py"):
+            with self.subTest(script=script.name):
+                self.assertNotRegex(script.read_text(), r"spec 0\d\d|FR-\d{3}")
 
 
 if __name__ == "__main__":

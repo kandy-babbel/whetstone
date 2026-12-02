@@ -139,10 +139,36 @@ class StartsAt(unittest.TestCase):
 
 
 class Recorded(unittest.TestCase):
-    """recorded_problems(folder, recorded): `recorded` is the folder `.specify/feature.json` names, None for none."""
+    """recorded_problems(folder, recorded, roots): `recorded` is the folder `.specify/feature.json` names, None for
+    none; `roots` are the absolute paths the project root goes by."""
+    ROOTS = ("/work/demo", "/home/me/demo")
 
     def test_the_folder_the_run_was_given_passes(self):
         self.assertEqual(spec_folder.recorded_problems("specs/7-new", "specs/7-new"), [])
+
+    def test_the_folder_written_from_the_project_root_or_with_a_leading_dot_passes(self):
+        """Spec Kit asks for the resolved path, and its own scripts drop the root's absolute path."""
+        for recorded in ("./specs/7-new", "././specs/7-new", "/work/demo/specs/7-new", "/home/me/demo/specs/7-new",
+                         "/work/demo/./specs/7-new"):
+            with self.subTest(recorded=recorded):
+                self.assertEqual(spec_folder.recorded_problems("specs/7-new", recorded, self.ROOTS), [])
+
+    def test_another_folder_written_either_way_is_refused(self):
+        for recorded in ("./specs/7-other", "/work/demo/specs/7-other", "/elsewhere/specs/7-new",
+                         "/work/demo2/specs/7-new", "/work/demospecs/7-new"):
+            with self.subTest(recorded=recorded):
+                self.assertEqual(len(spec_folder.recorded_problems("specs/7-new", recorded, self.ROOTS)), 1)
+
+    def test_the_script_takes_the_folder_named_by_the_projects_absolute_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / ".specify").mkdir()
+            for recorded, code in ((f"{root}/specs/7-new", 0), ("./specs/7-new", 0), (f"{root}/specs/7-x", 1)):
+                with self.subTest(recorded=recorded):
+                    (root / ".specify" / "feature.json").write_text(f'{{"feature_directory": "{recorded}"}}')
+                    proc = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "recorded", "specs/7-new"], cwd=root,
+                                          capture_output=True, text=True)
+                    self.assertEqual(proc.returncode, code, proc.stderr)
 
     def test_another_folder_or_none_is_refused_naming_both_and_the_next_step(self):
         for recorded, said in (("specs/001-new", "`specs/001-new`"), ("specs/7-new/", "`specs/7-new/`"),

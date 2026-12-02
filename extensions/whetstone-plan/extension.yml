@@ -13,12 +13,14 @@ provides:
   scripts:
   - name: drive
     file: scripts/drive.py
-    description: start or resume the whetstone-plan workflow and report where the run stands
+    description: start the whetstone-plan workflow, pass the person's verdict at the gate the run is paused at, or
+      resume it with no input, and report where the run stands
     runtimes: &id001
     - python
   - name: preflight
     file: scripts/preflight.py
-    description: the run's first step; refuses a harness and missing grill or critique extensions
+    description: the run's first step; checks the project is a checkout's top level and a harness's repo/ a clone of
+      its own, the grill and critique extensions are there, and no Spec Kit hook would switch a branch or commit
     runtimes: *id001
   - name: spec-folder
     file: scripts/spec_folder.py
@@ -43,6 +45,14 @@ provides:
   - name: critique-report
     file: scripts/critique_report.py
     description: finds the one critique report a run wrote
+    runtimes: *id001
+  - name: isolated-git
+    file: scripts/isolated_git.py
+    description: git as the planner's steps call it, without user or system config, hooks, replace refs or grafts
+    runtimes: *id001
+  - name: plan-config
+    file: scripts/plan_config.py
+    description: reads the planner config's ADR folders with the standard library
     runtimes: *id001
   commands:
   - name: speckit.whetstone-plan.scope

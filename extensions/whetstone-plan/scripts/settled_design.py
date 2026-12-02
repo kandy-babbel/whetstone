@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The settled-design check (spec 004 FR-005/017/018) over one spec folder.
+"""The settled-design check over one spec folder: every mechanism plan.md builds or changes cites a recorded decision.
 
 plan.md lists its mechanisms under `## Mechanisms`, one `- <mechanism>: R<n>` bullet each. Each cited
 decision is a `## R<n>: <title>` section of research.md carrying non-empty Decision, Rationale and
