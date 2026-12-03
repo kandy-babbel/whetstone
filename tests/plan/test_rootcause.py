@@ -1,21 +1,22 @@
-"""rootcause.py: spec.md carries a labelled `## Root cause` section."""
+"""rootcause.py: a design folder's research.md opens with a labelled `## Root cause` section."""
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 from paths import PY, SCRIPTS
-from test_premise_report import report, spec_section
+from test_premise_report import report
 
 import rootcause
 
-SPEC = "# Demo\n\n" + spec_section() + "## Root cause\n\n{section}\n\n## Requirements\n\n- x\n"
+RESEARCH = ("# Research: Demo\n\n## Root cause\n\n{section}\n\n## R1: Refund hook\n\n- **Decision**: a hook.\n"
+            "- **Rationale**: it sees every refund.\n- **Existing tools**: None fit. Looked at: the library.\n")
 DEFECT, NOT_A_DEFECT = report(wrong="yes"), report(wrong="no")
 
 
 class Section(unittest.TestCase):
     def problems(self, section, premise_report=None):
-        return rootcause.problems(SPEC.format(section=section), premise_report)
+        return rootcause.problems(RESEARCH.format(section=section), premise_report)
 
     def assert_one_problem(self, found, *said):
         self.assertEqual(len(found), 1, found)
@@ -28,8 +29,9 @@ class Section(unittest.TestCase):
             with self.subTest(opening):
                 self.assertEqual(self.problems(f"{opening}\n\nThe ledger drops the verdict.", DEFECT), [])
 
-    def test_a_spec_with_no_root_cause_heading_is_a_problem(self):
-        self.assert_one_problem(rootcause.problems("# Demo\n\n## Requirements\n\n- x\n", DEFECT), "## Root cause")
+    def test_research_with_no_root_cause_heading_is_a_problem(self):
+        self.assert_one_problem(rootcause.problems("# Research\n\n## R1: Refund hook\n\n- x\n", DEFECT), "## Root cause",
+                                "open research.md with it")
 
     def test_a_section_that_opens_with_anything_else_is_a_problem(self):
         for section in ("The ledger drops the verdict.\n\nObserved: a KeyError.", "", "observed: a KeyError",
@@ -47,7 +49,7 @@ class Section(unittest.TestCase):
         self.assertEqual(self.problems("Observed: [ERROR] pipeline 12 failed at load, in the run log", DEFECT), [])
 
     def test_a_second_root_cause_heading_is_a_problem(self):
-        twice = SPEC.format(section="Observed: a KeyError.") + f"\n{rootcause.HEADING}\n\n{rootcause.NOT_A_DEFECT}\n"
+        twice = RESEARCH.format(section="Observed: a KeyError.") + f"\n{rootcause.HEADING}\n\n{rootcause.NOT_A_DEFECT}\n"
         self.assert_one_problem(rootcause.problems(twice, DEFECT), f"`{rootcause.HEADING}` heading")
 
     def test_a_premise_report_that_does_not_say_yes_or_no_cannot_grade_the_section(self):
@@ -76,7 +78,7 @@ class Cli(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name) / "specs" / "7-demo"
+        self.folder = Path(tmp.name) / "specs" / "design" / "7-demo"
         self.folder.mkdir(parents=True)
         self.report = Path(tmp.name) / "premise-report.md"
         self.report.write_text(DEFECT)
@@ -86,24 +88,24 @@ class Cli(unittest.TestCase):
                               capture_output=True, text=True, check=False)
 
     def test_a_labelled_section_passes_with_and_without_a_report(self):
-        (self.folder / "spec.md").write_text(SPEC.format(section="Observed: a KeyError."))
+        (self.folder / "research.md").write_text(RESEARCH.format(section="Observed: a KeyError."))
         for args in ((), (str(self.report),)):
             done = self.run_cli(*args)
             self.assertEqual((done.returncode, done.stderr), (0, ""))
 
-    def test_a_problem_is_printed_naming_spec_md(self):
-        (self.folder / "spec.md").write_text(SPEC.format(section=rootcause.NOT_A_DEFECT))
+    def test_a_problem_is_printed_naming_research_md(self):
+        (self.folder / "research.md").write_text(RESEARCH.format(section=rootcause.NOT_A_DEFECT))
         done = self.run_cli(str(self.report))
         self.assertEqual(done.returncode, 1)
-        self.assertTrue(done.stderr.startswith(f"{self.folder / 'spec.md'}: "), done.stderr)
+        self.assertTrue(done.stderr.startswith(f"{self.folder / 'research.md'}: "), done.stderr)
 
-    def test_a_folder_with_no_spec_md_or_a_named_report_that_is_missing_cannot_be_checked(self):
+    def test_a_folder_with_no_research_md_or_a_named_report_that_is_missing_cannot_be_checked(self):
         self.assertEqual(self.run_cli().returncode, 2)
-        (self.folder / "spec.md").write_text(SPEC.format(section="Observed: a KeyError."))
+        (self.folder / "research.md").write_text(RESEARCH.format(section="Observed: a KeyError."))
         self.assertEqual(self.run_cli(str(self.report) + ".gone").returncode, 2)
 
     def test_a_report_that_cannot_be_read_is_a_check_that_could_not_run(self):
-        (self.folder / "spec.md").write_text(SPEC.format(section=rootcause.NOT_A_DEFECT))
+        (self.folder / "research.md").write_text(RESEARCH.format(section=rootcause.NOT_A_DEFECT))
         self.report.write_text("garbage")
         done = self.run_cli(str(self.report))
         self.assertEqual(done.returncode, 2)

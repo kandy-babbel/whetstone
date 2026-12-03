@@ -2,7 +2,7 @@ schema_version: '1.0'
 extension:
   id: whetstone-core
   name: 'Whetstone: core'
-  version: 0.9.0
+  version: 0.10.0
   description: Schemas for the modules' contracts and the deterministic checker that validates them, applies
     fallbacks for switched-off modules, takes the agents' answers from the run state, and writes the report.
   author: Kirill Andriychuk
@@ -13,7 +13,8 @@ provides:
   config:
   - name: whetstone-core-config.yml
     template: whetstone-core-config.template.yml
-    description: Base ref the loop reviews against
+    description: Base ref the loop reviews against, where the review reads the spec, and when the tool gate stops an
+      agent
   scripts:
   - name: whetstone
     file: scripts/whetstone.py
@@ -22,7 +23,7 @@ provides:
     - python
   - name: lockdown
     file: scripts/lockdown.py
-    description: the agents' required flags (`lockdown.py flags` prints them), TMPDIR and integrity checks, pinned git, and text cleaning
+    description: the agents' required flags (`lockdown.py flags` prints them), TMPDIR, settings-file and integrity checks (`lockdown.py check`), pinned git, and text cleaning
     runtimes:
     - python
   - name: runstate
@@ -35,9 +36,19 @@ provides:
     description: the repository under review (the working directory, or the clone under repo/), its change tree and path canonicalisation
     runtimes:
     - python
+  - name: spec
+    file: scripts/spec.py
+    description: the spec a review grades against; finds the feature, checks its FREEZE, and copies the intent, the design and the pinned ADRs to .review/current/spec/
+    runtimes:
+    - python
   - name: canary
     file: scripts/canary.py
-    description: run by the canary agent; tries to write the repository and each protected path
+    description: run by the canary agent; tries to write the repository and each protected path and to reach the network, and leaves a proof that it ran
+    runtimes:
+    - python
+  - name: gate
+    file: scripts/gate.py
+    description: the tool gate, run by the agents' hooks; asks the Decision API whether each tool call is allowed by the agent's permission, denies it otherwise, and stops an agent denied too often
     runtimes:
     - python
   commands:
