@@ -21,9 +21,10 @@
 # It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 # it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 # the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-# rules to .claude/settings.json and, with --plan, sets up .claude/settings.local.json for
-# your own sessions: the tool gate's one PreToolUse hook, disableAllHooks false,
-# plansDirectory .whetstone/plans and Edit deny rules. It commits nothing in a repository of
+# rules to your own .claude/settings.local.json, never to the shared settings.json, and
+# with --plan sets up the tool gate there for your own sessions: its one PreToolUse hook,
+# running a copy of the gate kept outside the project, disableAllHooks false and
+# plansDirectory .whetstone/plans. It commits nothing in a repository of
 # yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
@@ -63,9 +64,10 @@ Options:
 It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-rules to .claude/settings.json and, with --plan, sets up .claude/settings.local.json for
-your own sessions: the tool gate's one PreToolUse hook, disableAllHooks false,
-plansDirectory .whetstone/plans and Edit deny rules. It commits nothing in a repository of
+rules to your own .claude/settings.local.json, never to the shared settings.json, and
+with --plan sets up the tool gate there for your own sessions: its one PreToolUse hook,
+running a copy of the gate kept outside the project, disableAllHooks false and
+plansDirectory .whetstone/plans. It commits nothing in a repository of
 yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 USAGE
 }
@@ -179,21 +181,24 @@ check_harness() {
         || die "repo/ shares its git directory with $ch_common: $ch_next"
 }
 
-# merge_rules [check] [gate] [ask RULE...] [deny RULE...] [localdeny RULE...]: adds the rules
-# missing from permissions.ask and permissions.deny in .claude/settings.json, keeping every
-# other key and entry. With gate, it also sets up .claude/settings.local.json for your own
-# sessions: the tool gate's one hook, by the absolute paths of this python3 and of the gate
-# (an older gate hook is replaced), disableAllHooks false, plansDirectory .whetstone/plans,
-# and the localdeny rules in its permissions.deny. It says what it changed. With check it
-# changes nothing and only checks the files. It writes nothing when a file is not a JSON
-# object or those keys have the wrong type.
+# merge_rules [check] [gate] [ask RULE...] [deny RULE...]: adds the rules missing from
+# permissions.ask and permissions.deny in .claude/settings.local.json, your own file, keeping
+# every other key and entry, and takes the same rules out of the shared .claude/settings.json,
+# where earlier installs put them. With gate, it also copies the tool gate out of the project,
+# to $XDG_STATE_HOME/whetstone/gate/bin/ (~/.local/state by default) under a name its content
+# gives, so that no checkout or edit in the project changes it, and sets up its one hook in
+# the local file, by the absolute paths of this python3, of that copy and of this folder (an
+# older gate hook is replaced); and disableAllHooks false, plansDirectory .whetstone/plans.
+# It says what it changed. With check it changes nothing and only checks the files. It
+# writes nothing when a file is not a JSON object or those keys have the wrong type.
 merge_rules() {
     python3 -I - "$@" <<'EOF'
-import json, os, shlex, shutil, sys
+import hashlib, json, os, shlex, shutil, sys
 SHARED, LOCAL = os.path.join(".claude", "settings.json"), os.path.join(".claude", "settings.local.json")
 GATE_FILE = ".specify/extensions/whetstone-plan/scripts/gate.py"
-GATE = shlex.join([sys.executable, "-I", "-B", os.path.join(os.getcwd(), GATE_FILE), "you", "PreToolUse"])
-ENTRY = {"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60, "onFailure": "block"}]}
+BIN = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                   "whetstone", "gate", "bin")
+GATES = (GATE_FILE, os.path.join("whetstone", "gate", "bin", "gate-"))  # what an older gate hook runs
 LOCAL_SET = {"disableAllHooks": False, "plansDirectory": ".whetstone/plans"}
 def die(path, why):
     sys.exit(f"install.sh: {path} {why}; fix it and run this again")
@@ -221,24 +226,16 @@ def save(path, settings):
         os.replace(tmp, path)
     except OSError as e:
         die(path, f"cannot be written ({e})")
-def add_rules(path, settings, rules):
-    perms = settings.setdefault("permissions", {})
+def permissions(path, settings):
+    perms = settings.get("permissions", {})
     if not isinstance(perms, dict):
         die(path, 'has a "permissions" that is not an object')
-    changed = []
-    for kind, wanted in rules:
+    for kind in want:
         have = perms.get(kind, [])
         if not isinstance(have, list) or not all(isinstance(r, str) for r in have):
             die(path, f'has a "permissions.{kind}" that is not a list of strings')
-        new = [r for r in dict.fromkeys(wanted) if r not in have]
-        if new:
-            perms[kind] = have + new
-        changed += [f"added to permissions.{kind} in {path}: {r}" for r in new]
-    return changed
-def is_gate(entry):
-    return isinstance(entry.get("hooks"), list) and any(
-        isinstance(h, dict) and GATE_FILE in str(h.get("command", "")) for h in entry["hooks"])
-want, kind, check, gate = {"ask": [], "deny": [], "localdeny": []}, "ask", False, False
+    return perms
+want, kind, check, gate = {"ask": [], "deny": []}, "ask", False, False
 for a in sys.argv[1:]:
     if a in want:
         kind = a
@@ -249,43 +246,69 @@ for a in sys.argv[1:]:
     else:
         want[kind].append(a)
 
-settings = load(SHARED)
-changed = add_rules(SHARED, settings, (("ask", want["ask"]), ("deny", want["deny"])))
-
-local = load(LOCAL) if gate else {}
-added = add_rules(LOCAL, local, (("deny", want["localdeny"]),)) if gate else []
-hooks = local.setdefault("hooks", {})
+shared, local = load(SHARED), load(LOCAL)
+moved, added = [], []
+perms = permissions(SHARED, shared)
+for kind, wanted in want.items():
+    gone = [r for r in perms.get(kind, []) if r in wanted]
+    if gone:
+        perms[kind] = [r for r in perms[kind] if r not in wanted]
+        moved += [f"took out of permissions.{kind} in {SHARED}, into {LOCAL}: {r}" for r in gone]
+perms = permissions(LOCAL, local)
+for kind, wanted in want.items():
+    new = [r for r in dict.fromkeys(wanted) if r not in perms.get(kind, [])]
+    if new:
+        perms[kind] = perms.get(kind, []) + new
+        local["permissions"] = perms
+        added += [f"added to permissions.{kind} in {LOCAL}: {r}" for r in new]
+hooks = local.get("hooks", {})
 if not isinstance(hooks, dict):
     die(LOCAL, 'has a "hooks" that is not an object')
 for event, have in hooks.items():
     if not isinstance(have, list) or not all(isinstance(e, dict) for e in have):
         die(LOCAL, f'has a "hooks.{event}" that is not a list of objects')
+if check:
+    sys.exit(0)
 if gate:
+    with open(GATE_FILE, "rb") as f:
+        code = f.read()
+    copy = os.path.join(BIN, f"gate-{hashlib.sha256(code).hexdigest()[:16]}.py")
+    try:
+        os.makedirs(BIN, mode=0o700, exist_ok=True)
+        with open(copy + ".new", "wb") as f:
+            f.write(code)
+        os.replace(copy + ".new", copy)
+    except OSError as e:
+        sys.exit(f"install.sh: the tool gate could not be copied to {copy} ({e}); fix it and run this again")
+    command = shlex.join([sys.executable, "-I", "-B", copy, "you", "PreToolUse", os.getcwd()])
+    entry = {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 60, "onFailure": "block"}]}
     # One gate hook, as it is written here: any other entry that runs a gate (an older
     # install's, one for another event, one edited by hand) is taken out.
+    def is_gate(e):
+        return isinstance(e.get("hooks"), list) and any(
+            isinstance(h, dict) and any(g in str(h.get("command", "")) for g in GATES) for h in e["hooks"])
     for event in list(hooks):
-        kept = [e for e in hooks[event] if not is_gate(e) or (event == "PreToolUse" and e == ENTRY)]
+        kept = [e for e in hooks[event] if not is_gate(e) or (event == "PreToolUse" and e == entry)]
         if len(kept) != len(hooks[event]):
             added.append(f"took an older tool gate hook out of hooks.{event} in {LOCAL}")
             if kept:
                 hooks[event] = kept
             else:
                 del hooks[event]
-    if ENTRY not in hooks.get("PreToolUse", []):
-        hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [ENTRY]
-        added.append(f"added the tool gate's hook to {LOCAL}: {GATE}")
+    if entry not in hooks.get("PreToolUse", []):
+        hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [entry]
+        added.append(f"added the tool gate's hook to {LOCAL}: {command}")
+    if hooks:
+        local["hooks"] = hooks
     for key, value in LOCAL_SET.items():
         if key not in local or local[key] != value or type(local[key]) is not type(value):
             local[key] = value
             added.append(f"set {key} to {json.dumps(value)} in {LOCAL}")
-
-if check:
-    sys.exit(0)
-if changed:
-    save(SHARED, settings)
+if moved:
+    save(SHARED, shared)
 if added:
     save(LOCAL, local)
-for line in changed + added:
+for line in moved + added:
     print(line)
 EOF
 }
@@ -312,7 +335,7 @@ else
 fi
 ROOT=$(pwd)
 # A settings file the rules or the hooks cannot go into stops the install before it changes anything.
-if [ "$PLAN" = 1 ]; then merge_rules check gate; else merge_rules check; fi
+merge_rules check
 
 # 2b. uv from proto needs a pinned version here, or every core step fails. Planning runs no uv.
 [ "$PLAN" = 1 ] || case $(command -v uv) in
@@ -462,7 +485,7 @@ touch .gitignore
 for line in '.review/' '.specify/workflows/runs/' '.specify/**/.cache/' '.specify/.*.lock' '__pycache__/' \
         '.claude/settings.local.json' '.whetstone/'; do
     [ "$PLAN" = 1 ] && [ "$line" = .review/ ] && continue
-    case $line in .claude/settings.local.json|.whetstone/) [ "$PLAN" = 1 ] || continue ;; esac
+    [ "$line" = .whetstone/ ] && [ "$PLAN" = 0 ] && continue
     grep -qxF -- "$line" .gitignore || append_line .gitignore "$line"
 done
 for d in .specify .claude; do
@@ -580,29 +603,29 @@ else
     fi
 fi
 
-# 7b. Claude Code rules, in the install root's .claude/settings.json, so they hold in your
-# own sessions too. Ask rules make Claude Code ask you before every planning verdict, every
-# direct specify workflow resume (drive.py resume is not asked, but refuses a run paused at
-# a gate) and freeze sign; no permission mode approves them on its own. Deny rules
-# keep sessions out of the intent tier and the ADR folders. The path rules are relative to
-# where Claude Code starts: the install root. The tool gate for your own sessions goes in
-# .claude/settings.local.json, which is yours and stays out of git: every tool call that may
-# change something goes to the Decision API with your sessions' rules, and a freeze sign runs
-# only when the message you typed to start the turn asks for it. Its deny rules keep the Edit
-# and Write tools off Spec Kit's and Whetstone's own files and Claude Code's settings. The
-# planning agents keep their own deny rules and gate hooks.
+# 7b. Claude Code rules, in your own .claude/settings.local.json at the install root, which
+# stays out of git: no checkout changes them, and the project's shared settings are left as
+# they are. Ask rules make Claude Code ask you before every direct specify workflow resume
+# (drive.py resume is not asked, but refuses a run paused at a gate) and, with --plan, every
+# planning verdict, every direct specify workflow run of a planning workflow and freeze sign;
+# no permission mode approves them on its own. With --plan, deny rules keep the Edit and
+# Write tools off the intent tier, the ADR folders, Spec Kit's and Whetstone's own files and
+# Claude Code's settings, and the tool gate's hook sends every tool call that may change
+# something to the Decision API, with your sessions' rules and these ask and deny rules; a
+# freeze sign runs only when the message you typed to start the turn asks for it. The path
+# rules are relative to where Claude Code starts: the install root. The planning agents keep
+# their own deny rules and gate hooks.
 if [ "$PLAN" = 1 ]; then
     if [ "$IN_HARNESS" = 1 ]; then ADR_ROOT=./repo; else ADR_ROOT=.; fi
     set --
     for f in $ADR_FOLDERS; do set -- "$@" "Edit($ADR_ROOT/$f/**)"; done
-    merge_rules ask \
+    merge_rules gate ask \
         "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)" \
         "Bash(specify workflow run whetstone-plan*)" \
         "Bash(specify workflow run whetstone-design*)" \
         "Bash(specify workflow resume *)" \
         "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
-        deny "Edit(./specs/intent/**)" "$@" \
-        gate localdeny "Edit(./.specify/scripts/**)" "Edit(./.specify/extensions/**)" \
+        deny "Edit(./specs/intent/**)" "$@" "Edit(./.specify/scripts/**)" "Edit(./.specify/extensions/**)" \
         "Edit(./.specify/workflows/**)" "Edit(./.specify/presets/**)" "Edit(./.specify/templates/**)" \
         "Edit(./.specify/integrations/**)" "Edit(./.specify/extensions.yml)" \
         "Edit(./.specify/init-options.json)" "Edit(./.specify/integration.json)" \
@@ -653,10 +676,11 @@ fi
 # anything else in the harness, a spec you are writing among it, is left as it is.
 if [ "$IN_HARNESS" = 1 ]; then
     if [ "$PLAN" = 1 ]; then MESSAGE="Whetstone $VERSION planning harness"; else MESSAGE="Whetstone $VERSION harness"; fi
-    # Named only when git does not ignore them: git refuses an ignored path it is given by name.
+    # Named only when they hold a file git tracks or does not ignore: git refuses a path it is
+    # given by name that holds none, as .claude/ with only your own settings.local.json.
     INSTALLED=
     for p in .specify .claude .gitignore .prototools AGENTS.md CLAUDE.md; do
-        [ -e "$p" ] && ! git check-ignore -q -- "$p" && INSTALLED="$INSTALLED $p"
+        [ -n "$(git ls-files -co --exclude-standard -- "$p")" ] && INSTALLED="$INSTALLED $p"
     done
     [ -n "$INSTALLED" ] && git add -A -- $INSTALLED
     if [ -n "$INSTALLED" ] && ! git diff --cached --quiet -- $INSTALLED; then
@@ -679,11 +703,11 @@ if [ "$PLAN" = 1 ]; then
     if [ "$IN_HARNESS" = 1 ]; then
         say "  2. Commit what they add, in the harness."
     else
-        say "  2. Commit .specify/, .claude/ (with its settings.json) and .gitignore."
+        say "  2. Commit .specify/, .claude/ (its skills) and .gitignore."
     fi
     say "  3. Set TYPESAFE_API_KEY where you start Claude Code: without it, the tool gate in .claude/settings.local.json"
-    say "     denies every call your sessions make here but reads. Its hook names this folder by its full path: if you"
-    say "     move the folder, run this again."
+    say "     denies every call your sessions make here but reads. Its hook names this folder and the gate's copy outside"
+    say "     it by their full paths: if you move the folder, or upgrade Whetstone, run this again."
     say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
     say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
     exit 0
@@ -702,7 +726,7 @@ if [ "$IN_HARNESS" = 1 ]; then
 else
     say ""
     say "Next:"
-    say "  1. Commit .specify/, .claude/ (with its settings.json), .gitignore (and .prototools if written) to the branch other branches start from."
+    say "  1. Commit .specify/, .claude/ (its skills), .gitignore (and .prototools if written) to the branch other branches start from."
     say "  2. Lock down Claude Code: README, section 'Lock down Claude Code'."
     say "  3. Run, on a branch with a change:  specify workflow run whetstone"
 fi

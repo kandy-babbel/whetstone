@@ -68,8 +68,8 @@ consent with a model.
 `<feature>` is `<issue>-<short-name>`, as the planner names spec folders today.
 
 **The write barrier.** Every agent, the planner's included, may read the intent tier and never write it. Deny
-rules for `specs/intent/**` and every ADR folder are in the planning agents' flags and in the install root's
-`.claude/settings.json`, so they hold in your own sessions too; the planning agents' flags also deny `freeze
+rules for `specs/intent/**` and every ADR folder are in the planning agents' flags and in your own
+`.claude/settings.local.json` at the install root, so they hold in your own sessions too; the planning agents' flags also deny `freeze
 sign`, and the review's agents cannot write the working directory at all. When an agent finds something only the
 intent can settle, it raises it: in the conversation when you are there, or as a RESCOPE in the ledger when you
 are not. You fold it into `criticise.md`, `spec.md` or a new ADR. A new ADR goes into the repository through its

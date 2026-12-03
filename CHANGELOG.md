@@ -19,9 +19,12 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   planner's step report lists those the gate denied, read from the gate's log, whose
   records carry a run tag. The gate must show it ran: the canary passes only when the
   gate recorded the canary agent and decided its call, and the planner stops when a
-  step in which Spec Kit started an agent, completed or not, left the gate no record;
-  a step whose call ended before its check is checked by the next call. The gate's log
-  is yours alone (0600) and is rotated at 10 MB.
+  step in which Spec Kit started an agent, completed or not, left the gate no session
+  under the tag of the call that started it, one for each run of it, and then refuses
+  the run on every later call. So does an agent started outside `drive.py`, by a direct
+  `specify workflow` run or resume. A step a verdict or resume ran, whose call ended
+  before its check, is checked by the next call. The gate's log is yours alone (0600)
+  and is rotated at 10 MB.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
@@ -33,15 +36,19 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   pr-review-toolkit themselves (`enabledPlugins`), by the id your own settings give it,
   so export what `lockdown.py flags` prints. The project file's own hooks now run in
   the review, beside the gate; until now the review switched every hook off.
-- **With the planner, your own sessions are gated too.** `install.sh --plan` writes
-  the gate's hook to `.claude/settings.local.json`, by the full paths of `python3` and
-  the gate, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"` and
-  deny rules that keep the Edit and Write tools off `.specify/`'s own files, `.claude/`
-  and `~/.claude/`; it adds that file and `.whetstone/` to `.gitignore`. Tools that
-  only read pass. Every other call, whichever tool makes it, goes to the Decision API
-  with your sessions' rules, which name what is protected by what it is, not by its
-  name, and with the project's ask rules: a command that gets around one, by another
-  spelling, path or script, is not allowed. `freeze.py sign` runs only with the Bash
+- **With the planner, your own sessions are gated too.** `install.sh --plan` copies the
+  gate out of the project, to `whetstone/gate/bin/` under `~/.local/state` or
+  `$XDG_STATE_HOME`, so that no checkout or edit in the project changes it, and writes
+  its hook to `.claude/settings.local.json`, by the full paths of `python3`, the copy
+  and the project, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"`
+  and deny rules that keep the Edit and Write tools off `.specify/`'s own files,
+  `.claude/` and `~/.claude/`; it adds `.whetstone/` to `.gitignore`. Run the install
+  again after an upgrade. Tools that only read pass. Every other call, whichever tool
+  makes it, goes to the Decision API with your sessions' rules, which name what is
+  protected by what it is, not by its name, and with the ask and deny rules in that
+  file: a call that gets around one, by another spelling, path, tool or script, is not
+  allowed, and a verdict or sign-off is given only through the command an ask rule
+  puts before you. Without those rules there, the calls are denied. `freeze.py sign` runs only with the Bash
   tool, in its one form, from the install root, when the message you typed to start
   the turn asks for it: Claude Code's transcript marks a typed message, and the gate
   sends that message and the command to the Decision API. Before, ask rules matched
@@ -198,15 +205,16 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   rules its own findings were judged by. They are now read from the base commit, as the
   conventions already were. The code around a finding is still the change, from
   tracked files only.
-- **`install.sh` adds ask and deny rules to `.claude/settings.json`** at the install
-  root, so they hold in your own Claude Code sessions too. Both installs add an ask rule
-  for `specify workflow resume`. The planner's install adds ask rules for `drive.py
-  verdict`, `freeze.py sign` and direct runs of `whetstone-plan` and
-  `whetstone-design`, and deny rules for `specs/intent/**` and each ADR folder. It creates the file
-  if needed, adds only what is missing, says what it added, and keeps everything else;
-  a file that is not a JSON object stops the install before anything changes. In a
-  repository, commit it with `.claude/`: a review refuses to start while `.claude/`
-  differs from `HEAD`.
+- **`install.sh` adds ask and deny rules to your own `.claude/settings.local.json`** at
+  the install root, which it adds to `.gitignore`, so they hold in your own Claude
+  Code sessions; the project's shared `.claude/settings.json` is left as it is, and a
+  checkout cannot change the rules. Both installs add an ask rule for `specify workflow
+  resume`. The planner's install adds ask rules for `drive.py verdict`, `freeze.py
+  sign` and direct runs of `whetstone-plan` and `whetstone-design`, and deny rules for
+  `specs/intent/**` and each ADR folder. It creates the file if needed, adds only what
+  is missing, says what it added, and keeps everything else; a file that is not a JSON
+  object stops the install before anything changes. Rules an earlier install put in
+  `.claude/settings.json` are taken out of it: commit that file once.
 - **Planning runs in a harness too.** `install.sh --plan --harness <repository> [dir]`
   makes or reuses a harness, and `install.sh --plan` inside a valid harness installs
   there; the planner and the review can share one. The specs live in the harness's

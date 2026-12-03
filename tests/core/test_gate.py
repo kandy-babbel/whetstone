@@ -22,11 +22,14 @@ from gitfixture import tempdir
 PLAN_GATE = REPO / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
 ASKED = ["Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)",
          "Bash(specify workflow resume *)"]
+DENIED = ["Edit(./specs/intent/**)", "Edit(./docs/adr/**)"]
 
 
-def project_settings(root, asked=ASKED):
+def project_settings(root, permissions=None):
+    """Your own settings file in the project, with the rules the install writes there."""
     (root / ".claude").mkdir(exist_ok=True)
-    (root / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"ask": asked, "deny": ["x"]}}))
+    (root / ".claude" / "settings.local.json").write_text(json.dumps(
+        {"permissions": {"ask": ASKED, "deny": DENIED} if permissions is None else permissions}))
 
 
 class StandIn(BaseHTTPRequestHandler):
@@ -266,6 +269,7 @@ class Gate(unittest.TestCase):
     # Your own session.
 
     def test_your_tools_that_change_nothing_pass_without_asking(self):
+        self.assertEqual(gate.READ_ONLY, {"Read", "Grep", "Glob", "TodoWrite", "AskUserQuestion", "ToolSearch"})
         for tool in sorted(gate.READ_ONLY):
             with self.subTest(tool):
                 self.assertIsNone(self.call(mode="you", tool=tool, data={"file_path": "/home/x/.claude/settings.json"}))
@@ -275,8 +279,8 @@ class Gate(unittest.TestCase):
         self.row("SECRET MESSAGE")
         self.assertIsNone(self.call("git status", mode="you"))
         state = StandIn.sent[-1][1]["state"]
-        self.assertEqual((state["agent"], state["permission"], state["asked"], state["tool"], state["cwd"]),
-                         ("you", gate.YOU, ASKED, "Bash", str(self.root)))
+        self.assertEqual((state["agent"], state["permission"], state["asked"], state["denied"], state["tool"],
+                          state["cwd"]), ("you", gate.YOU, ASKED, DENIED, "Bash", str(self.root)))
         self.assertNotIn("SECRET MESSAGE", json.dumps(StandIn.sent))
         StandIn.answer = allowed("not_allowed")
         for _ in range(5):
@@ -297,19 +301,30 @@ class Gate(unittest.TestCase):
                 out = self.call(mode="you", tool=tool, data=data)
                 self.assertIn("permission does not allow", out["hookSpecificOutput"]["permissionDecisionReason"])
                 [(_, body)] = StandIn.sent
-                self.assertEqual((body["state"]["tool"], body["state"]["input"], body["state"]["permission"]),
-                                 (tool, data, gate.YOU))
+                state = body["state"]
+                self.assertEqual((state["tool"], state["input"], state["permission"], state["asked"], state["denied"]),
+                                 (tool, data, gate.YOU, ASKED, DENIED))
 
-    def test_without_the_projects_ask_rules_your_calls_are_not_judged(self):
-        for text in (None, "not json", json.dumps({"permissions": {"ask": "x"}})):
+    def test_without_the_ask_and_deny_rules_in_your_local_file_your_calls_are_not_judged(self):
+        """The install always writes both, so a file without them is one changed since: the gate does not judge."""
+        path = self.root / ".claude" / "settings.local.json"
+        for text in (None, "not json", "[]", json.dumps({}), json.dumps({"permissions": None}),
+                     json.dumps({"permissions": {"ask": ASKED}}), json.dumps({"permissions": {"deny": DENIED}}),
+                     json.dumps({"permissions": {"ask": [], "deny": DENIED}}),
+                     json.dumps({"permissions": {"ask": "x", "deny": DENIED}}),
+                     json.dumps({"permissions": {"ask": ASKED, "deny": [1]}})):
             with self.subTest(text):
-                path = self.root / ".claude" / "settings.json"
                 path.unlink(missing_ok=True)
                 if text is not None:
                     path.write_text(text)
                 with self.assertRaises((OSError, ValueError)):
                     self.call("git status", mode="you")
         self.assertEqual(StandIn.sent, [])
+        path.unlink()
+        shared = {"permissions": {"ask": ASKED, "deny": DENIED}}
+        (self.root / ".claude" / "settings.json").write_text(json.dumps(shared))
+        with self.assertRaises(OSError):  # the shared file, which a checkout can change, is not read
+            self.call("git status", mode="you")
 
     def sign(self, command=f"{gate.SIGN} 7-new", **fields):
         return self.call(command, mode="you", **fields)
@@ -351,6 +366,7 @@ class Gate(unittest.TestCase):
                 ("Bash", "python3 .specify/extensions/whetstone-plan/scripts/freeze.py sign 7-new", self.root),
                 ("Bash", f"{gate.SIGN} ../7-new", self.root), ("Bash", f"cd /x && {gate.SIGN} 7-new", self.root),
                 ("Bash", f"{gate.SIGN} 7-new", self.root / "specs"), ("Bash", f"{gate.SIGN} 7-new", ""),
+                ("Bash", f"\x1c{gate.SIGN} 7-new", self.root), ("Bash", f" {gate.SIGN} 7-new\n", self.root),
                 ("Monitor", f"{gate.SIGN} 7-new", self.root), ("PowerShell", f"{gate.SIGN} 7-new", self.root)):
             with self.subTest(tool=tool, command=command, cwd=cwd):
                 out = self.call(command, mode="you", tool=tool, cwd=str(cwd))
@@ -412,7 +428,8 @@ class Gate(unittest.TestCase):
         self.assertIn("could not log", out["hookSpecificOutput"]["permissionDecisionReason"])
 
     def run_gate(self, mode, kind, event, **env):
-        return subprocess.run([*PY, str(SCRIPTS / "gate.py"), mode, kind], input=event, capture_output=True,
+        root = [str(self.root)] if mode == "you" else []
+        return subprocess.run([*PY, str(SCRIPTS / "gate.py"), mode, kind, *root], input=event, capture_output=True,
                               text=isinstance(event, str),
                               env={**os.environ, "XDG_STATE_HOME": str(self.state), "HOME": str(self.state), **env})
 
@@ -437,37 +454,35 @@ class Gate(unittest.TestCase):
         self.assertEqual(done.returncode, 2, done.stderr)
         done = self.run_gate("agent", "UserPromptSubmit", "not json")
         self.assertEqual(done.returncode, 2, done.stderr)
-        for args in (("other", "PreToolUse"), ("agent", "Stop"), ("agent",)):
+        for args in (("other", "PreToolUse"), ("agent", "Stop"), ("agent",), ("you", "PreToolUse"),
+                     ("you", "PreToolUse", "relative/root"), ("agent", "PreToolUse", str(self.root))):
             with self.subTest(args):
                 done = subprocess.run([*PY, str(SCRIPTS / "gate.py"), *args], input=b"{}", capture_output=True)
                 self.assertEqual(done.returncode, 2)
 
-    def test_the_installed_gate_takes_a_sign_from_the_projects_root_only(self):
-        """Where the install puts it, the gate finds the project's root, and its ask rules, from its own path."""
-        project = tempdir(self)
-        script = project / ".specify" / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
-        script.parent.mkdir(parents=True)
+    def test_a_copy_outside_the_project_takes_the_project_from_its_hook(self):
+        """As the install puts it: a sign only from the root the hook names, with the rules in its local file."""
+        project, script = tempdir(self), tempdir(self) / "gate-0123.py"
         shutil.copy(SCRIPTS / "gate.py", script)
         (project / "specs").mkdir()
         transcript = project / "t.jsonl"
         transcript.write_text("")
-        for command, cwd, why in ((f"{gate.SIGN} 7-new", project, "one the person typed"),
-                                  (f"{gate.SIGN} 7-new", project / "specs", "signed only with the Bash tool"),
-                                  ("git status", project, "FileNotFoundError")):
+
+        def why(command, cwd):
+            event = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash",
+                     "tool_input": {"command": command}, "cwd": str(cwd), "transcript_path": str(transcript),
+                     "prompt_id": "p1"}
+            done = subprocess.run([*PY, str(script), "you", "PreToolUse", str(project)], input=json.dumps(event),
+                                  capture_output=True, text=True,
+                                  env={**os.environ, "XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": ""})
+            return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        for command, cwd, said in ((f"{gate.SIGN} 7-new", project, "one the person typed"),
+                                   (f"{gate.SIGN} 7-new", project / "specs", "signed only with the Bash tool"),
+                                   ("git status", project, "FileNotFoundError")):
             with self.subTest(command=command, cwd=cwd.name):
-                event = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash",
-                         "tool_input": {"command": command}, "cwd": str(cwd), "transcript_path": str(transcript),
-                         "prompt_id": "p1"}
-                done = subprocess.run([*PY, str(script), "you", "PreToolUse"], input=json.dumps(event),
-                                      capture_output=True, text=True,
-                                      env={**os.environ, "XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": ""})
-                self.assertIn(why, json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
+                self.assertIn(said, why(command, cwd))
         project_settings(project)
-        self.assertIn("TYPESAFE_API_KEY is not set", json.loads(subprocess.run(
-            [*PY, str(script), "you", "PreToolUse"], input=json.dumps({**event, "cwd": str(project)}),
-            capture_output=True, text=True, env={**os.environ, "XDG_STATE_HOME": str(self.state),
-                                                 "TYPESAFE_API_KEY": ""}).stdout)["hookSpecificOutput"][
-            "permissionDecisionReason"])
+        self.assertIn("TYPESAFE_API_KEY is not set", why("git status", project))
 
     def test_whetstone_core_and_whetstone_plan_ship_the_same_gate(self):
         self.assertEqual((SCRIPTS / "gate.py").read_bytes(), PLAN_GATE.read_bytes())

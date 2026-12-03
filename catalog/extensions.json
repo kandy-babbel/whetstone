@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-03T14:07:05Z",
+ "updated_at": "2026-12-03T16:29:05Z",
  "catalog_url": "https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog/extensions.json",
  "extensions": {
   "whetstone-claim-check": {
@@ -91,7 +91,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-core-0.10.0.zip",
-   "sha256": "4207c929a61fd8487292400527db8eaac2410e781917c0c6fd00e7e2dd1ea083",
+   "sha256": "f5e8781b33a71530018825ebc6e77b28ab136c8a8d37512abbfb731f725acff7",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -179,7 +179,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-plan-0.10.0.zip",
-   "sha256": "54e1f190f2467d4d85861afac28fb0cb023dcbebbfa54f7a6e29d842a6626ee8",
+   "sha256": "5ec75f836dc5e76a3a43385c313db59ee3ce2777175e19dfdc6d06f5d00d64a1",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"

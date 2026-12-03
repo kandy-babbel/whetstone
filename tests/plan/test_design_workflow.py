@@ -289,7 +289,7 @@ class Gated(Driven):
         self.project.env["CLAUDE_NO_GATE"] = "1"
         proc, _ = self.project.drive("design", FEATURE)
         self.assertNotEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("started the agent `requirements`, and the tool gate left no record", proc.stderr)
+        self.assertIn("started the agent `requirements`, and the tool gate has no record", proc.stderr)
 
     def test_a_call_the_gate_denied_an_agent_is_in_the_report(self):
         self.project.env["CLAUDE_BASH"] = "curl https://example.com"

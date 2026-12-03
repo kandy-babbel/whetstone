@@ -922,8 +922,9 @@ def flags(tokens):
 
 class Gated(unittest.TestCase):
     """Every time Spec Kit's log says it started an agent step, and the step's record says the agent ran, completed or
-    not, the tool gate must have recorded that agent, or the driver stops. The call that made the start checks it, or
-    the next call when that one ended first. The report lists the calls the gate denied the agents of this call."""
+    not, the tool gate must have recorded a session of that agent under the tag of the call whose part of the log holds
+    the start, one for each run of it, or the driver stops and every later call refuses the run. The report lists the
+    calls the gate denied the agents of this call."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -941,6 +942,11 @@ class Gated(unittest.TestCase):
         drive.gate._log(drive.gate.state_dir(os.environ), {"run": run, "event": event, "agent": agent, **entry})
 
     @staticmethod
+    def call(tag):
+        """A call begins: its tag, and where Spec Kit's log stands."""
+        drive._log("r1", drive.CALL, {}, gate_run=tag, mark=len(drive._jsonl(drive.RUNS / "r1" / drive.SPEC_LOG)))
+
+    @staticmethod
     def started(*steps):
         """Spec Kit's log of the run gets a start of each step: (step id, kind)."""
         with (drive.RUNS / "r1" / drive.SPEC_LOG).open("a") as log:
@@ -953,20 +959,35 @@ class Gated(unittest.TestCase):
         return {"status": status, "output": {"prompt": "Whetstone agent: draft\n\nDraft", "dispatched": dispatched,
                                              **output}}
 
-    def stops(self, *args):
+    def checked(self, tag, state):
+        """The call's check passes, and is logged as the driver logs it."""
+        checked_to, refused = drive.gated("r1", tag, state)
+        drive._log("r1", "resume", state, checked_to=checked_to)
+        return checked_to, refused
+
+    def stops(self, tag, state):
         with self.assertRaises(SystemExit) as stopped:
-            drive.gated(*args)
+            drive.gated("r1", tag, state)
+        self.assertEqual(drive._records("r1")[-1]["action"], drive.UNCHECKED)
+        (drive.RUNS / "r1" / "state.json").write_text("{}")
+        with self.assertRaises(SystemExit) as refused:
+            drive._run("r1")
+        self.assertIn("started an agent the tool gate did not check", str(refused.exception.code))
         return str(stopped.exception.code)
 
+    DRAFT = {"run_id": "r1", "step_results": {"draft-spec": {"status": "completed", "output": {
+        "prompt": "Whetstone agent: draft\n\nDraft", "dispatched": True}}}}
+
     def test_the_report_lists_the_calls_the_gate_denied_in_this_call(self):
+        self.call("t1")
         self.log("t1", "UserPromptSubmit", "draft")
         self.log("t1", "PreToolUse", "draft", tool="Read", input="{}", allowed=True, why="")
         self.log("t1", "PreToolUse", "draft", tool="Write", input='{"file_path": "x"}', allowed=False, why="no")
-        self.log("t0", "PreToolUse", "draft", tool="Bash", input="{}", allowed=False, why="an earlier call")
+        self.log("t0", "PreToolUse", "draft", tool="Bash", input="{}", allowed=False, why="another call")
         self.started(("draft-spec", "prompt"), ("write-spec", "gate"))
         state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
             "draft-spec": self.step(), "write-spec": {"status": "paused", "output": {}}}}
-        checked_to, refused = drive.gated("r1", "t1", 0, state)
+        checked_to, refused = drive.gated("r1", "t1", state)
         self.assertEqual(checked_to, 4)
         self.assertEqual(refused, [{"agent": "draft", "tool": "Write", "input": '{"file_path": "x"}', "why": "no"}])
         self.assertEqual(drive.report(state, refused)["denied_calls"], refused)
@@ -976,39 +997,82 @@ class Gated(unittest.TestCase):
         critique = {"status": "completed", "output": {"command": "speckit.critique.run", "dispatched": True}}
         timed_out = {"status": "failed", "error": "timed out after 600 s",
                      "output": {"prompt": "Whetstone agent: adr-check\n", "dispatched": True}}
+        self.call("t1")
         self.log("t1", "UserPromptSubmit", "draft")
         self.log("t0", "UserPromptSubmit", "critique")  # another call's
         self.started(("draft-spec", "prompt"), ("lane-draft", "shell"), ("critique", "command"))
-        state = {"run_id": "r1", "step_results": {"draft-spec": self.step(), "critique": critique,
-                                                  "lane-draft": {"status": "completed", "output": {"stdout": ""}}}}
-        self.assertIn("step `critique` of run r1 started the agent `critique`", self.stops("r1", "t1", 0, state))
+        self.assertIn("step `critique` of run r1 started the agent `critique`", self.stops("t1", {
+            "run_id": "r1", "step_results": {"draft-spec": self.step(), "critique": critique,
+                                             "lane-draft": {"status": "completed", "output": {"stdout": ""}}}}))
+        for name in (drive.LOG, drive.SPEC_LOG):  # another run
+            (drive.RUNS / "r1" / name).unlink()
+        self.call("t2")
         self.started(("adr-check", "prompt"))
-        said = self.stops("r1", "t1", 6, {"run_id": "r1", "step_results": {"adr-check": timed_out}})
+        said = self.stops("t2", {"run_id": "r1", "step_results": {"adr-check": timed_out}})
         self.assertIn("started the agent `adr-check`", said)
         self.assertIn("The step's error: timed out after 600 s", said)
-        not_run = {"draft-spec": self.step("failed", dispatched=False)}
-        self.assertEqual(drive.gated("r1", "t1", 6, {"step_results": not_run})[1], [])
-
-    def test_a_start_a_call_made_and_never_checked_is_checked_by_the_next_call(self):
-        """That call ended before its check (specify failed, or it was killed): the next call checks its starts."""
-        state = {"run_id": "r1", "step_results": {"draft-spec": self.step()}}
-        drive._log("r1", drive.CALL, {}, gate_run="t0")
+        for name in (drive.LOG, drive.SPEC_LOG):
+            (drive.RUNS / "r1" / name).unlink()
+        self.call("t3")
         self.started(("draft-spec", "prompt"))
-        self.assertIn("started the agent `draft`", self.stops("r1", "t1", 2, state))
+        self.assertEqual(drive.gated("r1", "t3", {"step_results": {"draft-spec": self.step(dispatched=False)}})[1],
+                         [])
+
+    def test_an_earlier_calls_record_does_not_vouch_for_a_later_start(self):
+        self.call("t0")
+        self.started(("draft-spec", "prompt"))
         self.log("t0", "UserPromptSubmit", "draft")
-        self.assertEqual(drive.gated("r1", "t1", 2, state), (2, []))
-        drive._log("r1", "resume", state, checked_to=2)
-        (drive.gate.state_dir(os.environ) / "log.jsonl").unlink()  # its record rotated out: checked, so not needed
-        self.assertEqual(drive.gated("r1", "t2", 2, state), (2, []))
-        self.started(("draft-spec", "prompt"))  # this call ran it again, ungated, with the very same output
-        self.assertIn("started the agent `draft`", self.stops("r1", "t2", 2, state))
+        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
+        self.call("t1")
+        self.started(("draft-spec", "prompt"))  # run again, ungated
+        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
+
+    def test_a_start_a_call_made_and_never_checked_is_checked_by_the_next_call_against_its_own_tag(self):
+        """That call ended before its check (specify failed, or it was killed): the next call checks its starts."""
+        self.call("t0")
+        self.started(("draft-spec", "prompt"))
+        self.log("t0", "UserPromptSubmit", "draft")
+        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
+        self.call("t1")
+        self.started(("draft-spec", "prompt"))  # ended before its check
+        self.call("t2")
+        self.log("t2", "UserPromptSubmit", "draft")  # the next call's own agent vouches for nothing earlier
+        self.assertIn("started the agent `draft`", self.stops("t2", self.DRAFT))
+        self.log("t1", "UserPromptSubmit", "draft")
+        drive._log("r1", "call", {}, gate_run="t3", mark=4)
+        self.assertEqual(drive.gated("r1", "t3", self.DRAFT), (4, []))
+
+    def test_each_run_of_an_agent_needs_a_session_of_its_own(self):
+        self.call("t1")
+        self.started(("draft-spec", "prompt"), ("draft-spec", "prompt"))
+        self.log("t1", "UserPromptSubmit", "draft")
+        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
+        (drive.RUNS / "r1" / drive.LOG).unlink()
+        drive._log("r1", drive.CALL, {}, gate_run="t1", mark=0)
+        self.log("t1", "UserPromptSubmit", "draft")
+        self.assertEqual(drive.gated("r1", "t1", self.DRAFT), (4, []))
+
+    def test_an_agent_started_outside_drive_stops_the_run(self):
+        """A direct `specify workflow resume` between two calls, or a start that ended before it logged its tag."""
+        self.call("t0")
+        self.started(("draft-spec", "prompt"))
+        self.log("t0", "UserPromptSubmit", "draft")
+        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
+        self.started(("draft-spec", "prompt"))  # a direct resume ran it again
+        self.call("t1")
+        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
+        (drive.RUNS / "r1" / drive.LOG).unlink()
+        self.call("t2")  # the start before it logged no tag
+        said = self.stops("t2", self.DRAFT)
+        self.assertIn("outside every drive.py call", said)
 
     def test_a_start_whose_step_has_no_record_yet_is_checked_once_it_has_one(self):
+        self.call("t1")
         self.started(("draft-spec", "prompt"))
-        self.assertEqual(drive.gated("r1", "t1", 0, {"step_results": {}}), (0, []))
+        self.assertEqual(self.checked("t1", {"step_results": {}}), (0, []))
+        self.call("t2")
         self.log("t2", "UserPromptSubmit", "draft")  # the next call's own agent does not vouch for the earlier start
-        self.assertIn("started the agent `draft`",
-                      self.stops("r1", "t2", 2, {"run_id": "r1", "step_results": {"draft-spec": self.step()}}))
+        self.assertIn("started the agent `draft`", self.stops("t2", self.DRAFT))
 
 
 class Flags(unittest.TestCase):
@@ -1112,7 +1176,7 @@ class Flags(unittest.TestCase):
         project.env["CLAUDE_NO_GATE"] = "1"
         proc, _ = project.verdict(run_id, "premise", WRITE)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(f"step `draft-spec` of run {run_id} started the agent `draft`, and the tool gate left no record",
+        self.assertIn(f"step `draft-spec` of run {run_id} started the agent `draft`, and the tool gate has no record",
                       proc.stderr)
 
     def test_a_run_started_with_another_workflow_version_is_not_resumed(self):
@@ -1284,6 +1348,9 @@ class LoopGuard(unittest.TestCase):
         self.assertEqual(actions, [logged for action in ["rescope", "verdict"] + ["resume"] * 5
                                    for logged in (drive.CALL, action)])
         self.assertEqual(len({r["gate_run"] for r in project.log(run_id) if r["action"] == drive.CALL}), 7)
+        # Each call logged where Spec Kit's log stood as it began, and each action how far its check reached.
+        self.assertTrue(all(isinstance(r.get("mark" if r["action"] == drive.CALL else "checked_to"), int)
+                            for r in project.log(run_id)), project.log(run_id))
 
 
 class Premise(Driven):

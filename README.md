@@ -103,7 +103,7 @@ requests, in both modes; Whetstone writes none.
 
 No planning or review agent writes the intent tier, the ADR folders or a `FREEZE`.
 The planner's install puts deny rules for the intent tier and the ADR folders in
-`.claude/settings.json`, so they hold in your own Claude Code sessions too
+your own `.claude/settings.local.json`, so they hold in your own Claude Code sessions
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
 planning agents get the same rules in their flags, plus one that denies `freeze.py
 sign`, and a review's agents write nothing at all. Your own session signs a `FREEZE`
@@ -178,7 +178,8 @@ refusal and warning.
   and its full input, so the contents of a file it writes and every command it runs.
   Never the agent's prompt or a tool's result. Where the planner is installed, the
   tool calls your own sessions make in the install root go there too, all but those
-  that only read, with your sessions' rules; a message of yours goes only with a
+  that only read, with your sessions' rules and the ask and deny rules the install
+  wrote to your `.claude/settings.local.json`; a message of yours goes only with a
   `freeze.py sign`, the one you typed to start that turn. Every run needs
   `TYPESAFE_API_KEY`
   ([The tool gate](#the-tool-gate)).
@@ -255,8 +256,8 @@ files, deletes compiled Python under the install, pins `uv` in `.prototools` whe
 `uv` comes from proto, and sets `base_ref` to the branch `origin/HEAD` names
 (`--base-ref` overrides it). It sets `spec_source: repo` in the core config, or in a
 harness `spec_source: harness` and `spec_ref` (the harness's current branch); a value
-already there is kept. It adds an ask rule for `specify workflow resume` to
-`.claude/settings.json` at the install root
+already there is kept. It adds an ask rule for `specify workflow resume` to your own
+`.claude/settings.local.json` at the install root, which it adds to `.gitignore`
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
 a settings file that is not a JSON object stops the install before anything changes.
 In a harness it also points `AGENTS.md` at the review skill
@@ -283,7 +284,7 @@ and may edit; the two config files explain their settings in comments:
 |---|---|
 | `.specify/extensions/whetstone-core/whetstone-core-config.yml` | `base_ref`, the branch PRs merge into; `spec_source` and `spec_ref`, where a review reads the spec, and `require_spec` ([What the review grades against](#what-the-review-grades-against)) |
 | `.specify/extensions/whetstone-triage/whetstone-triage-config.yml` | what the triage evidence contains |
-| `.claude/settings.json` | the ask and deny rules Whetstone adds; yours to extend |
+| `.claude/settings.local.json` | yours, and not committed: the ask and deny rules Whetstone adds and, with the planner, the tool gate's hook |
 
 **Why it is committed.** A run refuses to start unless `.claude/` and `.specify/`
 are exactly what `HEAD` records: they hold the skills, workflows and scripts the
@@ -322,12 +323,14 @@ Then add to `.gitignore` (and `repo/` in a harness):
 .specify/**/.cache/
 .specify/.*.lock
 __pycache__/
+.claude/settings.local.json
 ```
 
 Delete any `__pycache__` directory under `.specify/` (installing the `decision` step
 compiles its Python), set `base_ref` and `spec_source` (and in a harness `spec_ref`)
 in the core config, add `Bash(specify workflow resume *)` to `permissions.ask` in
-`.claude/settings.json`, pin `uv` in `.prototools` if it comes from proto, and commit.
+your own `.claude/settings.local.json`, pin `uv` in `.prototools` if it comes from
+proto, and commit.
 The community catalogs are discovery-only by default; `catalog add` would make them
 install-allowed, so add them to `.specify/*-catalogs.yml` by hand with
 `install_allowed: false` if you want them.
@@ -442,8 +445,8 @@ repository.
 
 `--adr-folder <path>` names a folder of ADRs, relative to the repository's root (never
 with `repo/`); repeat it for several. Without it a new install lists `docs/adr`, and an
-upgrade keeps the folders already set. The install also adds ask and deny rules to
-`.claude/settings.json`
+upgrade keeps the folders already set. The install also adds ask and deny rules to your
+own `.claude/settings.local.json`
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
 
 ### Intent mode
@@ -749,10 +752,13 @@ check them.
 login helper (`apiKeyHelper`) set in `~/.claude/settings.json` do not apply to them.
 A login through Claude Code's own credentials works.
 
-**What `install.sh` adds** to `.claude/settings.json` at the install root, so the rules
-hold in your own Claude Code sessions too. It creates the file if needed, adds only the
-rules missing, says what it added, and keeps everything else. In a repository, commit
-it with `.claude/`: a review refuses to start while `.claude/` differs from `HEAD`.
+**What `install.sh` adds** to `.claude/settings.local.json` at the install root, your
+own file, which it adds to `.gitignore`: the rules hold in your own Claude Code
+sessions, a teammate's sessions are not gated by your install, Whetstone's agents do
+not read it, and the project's shared `.claude/settings.json` is left as it is. It
+creates the file if needed, adds only what is missing, says what it added, and keeps
+everything else. An install before this one put its rules in `.claude/settings.json`;
+it takes them out of there, so commit that file once.
 
 | Rule | Added by | So that |
 |---|---|---|
@@ -762,18 +768,18 @@ it with `.claude/`: a review refuses to start while `.claude/` differs from `HEA
 | ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)` | `--plan` | Claude Code asks you before your session signs `FREEZE`; the planning agents' own flags deny it |
 | deny `Edit(./specs/intent/**)` | `--plan` | no session writes the intent tier |
 | deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no session writes the ADRs |
+| deny `Edit(…)` for Spec Kit's and Whetstone's own files under `.specify/`, `.claude/` and `~/.claude/` | `--plan` | the Edit and Write tools stay off them |
 
-With `--plan` it also sets up `.claude/settings.local.json`, your own file, for your
-own sessions, and adds it and `.whetstone/` to `.gitignore`: a teammate's sessions are
-not gated by your install, and Whetstone's agents do not read that file. It writes:
+With `--plan` it also adds `.whetstone/` to `.gitignore`, copies the tool gate out of
+the project, to `~/.local/state/whetstone/gate/bin/` (or under `$XDG_STATE_HOME`), so
+that no checkout or edit in the project changes the gate your sessions run, and writes
+to the same file:
 
 - the tool gate's hook, `PreToolUse` for every tool, naming the `python3` the install
-  ran and the gate by their full paths (run the install again if you move the folder);
-  an older gate hook there is replaced;
+  ran, the gate's copy and the project by their full paths (run the install again if
+  you move the folder or upgrade Whetstone); an older gate hook there is replaced;
 - `disableAllHooks: false`, and `plansDirectory: ".whetstone/plans"`, so plan mode
-  writes in the project;
-- deny rules that keep the Edit and Write tools off Spec Kit's and Whetstone's own
-  files under `.specify/`, off `.claude/` and off `~/.claude/`.
+  writes in the project.
 
 The gate judges every tool call your sessions make in the install root. Tools that
 only read (Read, Grep, Glob and the like) pass without asking. `freeze.py sign` runs
@@ -781,28 +787,34 @@ only with the Bash tool, in its one form, from the install root, and only when t
 message you typed to start the turn (not one a tool or a hook added, nor an answer
 picked in a dialog) asks for it: that message and the command go to api.typesafe.ai,
 which answers whether it does. Every other call goes there, whichever tool makes it,
-with your sessions' rules and the ask rules above, and no message. The rules name
-what is protected by what it is, not by its name, so another spelling, path or tool
-is judged as the plain one is: never write the intent tier, `.specify/`'s own files,
-`.claude/`, git's hooks or config, Claude Code's settings or the gate's state,
+with your sessions' rules and the ask and deny rules above, and no message. The rules
+name what is protected by what it is, not by its name, so another spelling, path or
+tool is judged as the plain one is: never write the intent tier, `.specify/`'s own
+files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state,
 directly or through code; never send keystrokes to another program; never start
-Claude Code itself; run a command an ask rule matches only in the form it matches;
-never hide what a command does. Without `TYPESAFE_API_KEY`, or an answer, every call
-your sessions make there but reads is denied. Your session is never stopped after
+Claude Code itself; never give a verdict or a sign-off but through the command an ask
+rule puts before you; run a command an ask rule matches only in the form it matches;
+never do what a deny rule forbids by another tool or means; never hide what a command
+does. Whetstone's own scripts, run as its skills spell them, may start and resume its
+runs and start its agents. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
+or deny rules gone from your local file, every call your sessions make there but
+reads is denied. Your session is never stopped after
 repeated denials: you see each one.
 
 What the gate does not see: what a script, `make`, `pytest` or a workflow file does
-once your session runs it. That code runs with your rights and could change the gate
-or its hook, which Claude Code reads again mid-session. The Decision API sees a file's
-content when your session writes it, not when it runs.
+once your session runs it, nor which files a git command changes. That code runs with
+your rights and could change the gate's hook, which Claude Code reads again
+mid-session; so could checking out a branch that commits a
+`.claude/settings.local.json`, since git replaces a file it ignores without asking.
+The Decision API sees a file's content when your session writes it, not when it runs.
 
 `dontAsk` mode denies an asked call, so plan in default, acceptEdits or auto mode.
 These rules are a guardrail, not a security boundary: a Bash rule matches one
 spelling of a command, not every spelling (`drive.py verdict` without `-I -B` is not
 asked); a `PermissionRequest` hook in your own settings could answer an ask rule; and
 the `Edit(./…)` rules are relative to the directory Claude Code starts in, so start it
-at the install root. The tool gate sends these ask rules with every call and denies
-a command that gets around one, but it is a model, not a boundary either; the boundary is the reviewed commit that
+at the install root. The tool gate sends these rules with every call it judges and
+denies a call that gets around one, but it is a model, not a boundary either; the boundary is the reviewed commit that
 lands a spec. Never allow-list `drive.py verdict`. `install.sh` only adds rules: if
 you drop an ADR folder, remove its rule by hand.
 

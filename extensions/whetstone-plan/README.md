@@ -198,10 +198,13 @@ folder from the run's environment.
   the Decision API at api.typesafe.ai about every tool call the agents make, and
   every one your own sessions make in the install root but those that only read, and
   denies them all without the key. Every tool input goes there, file contents and
-  commands included; a message of yours goes only with a `freeze.py sign`, the one
-  you typed to start that turn. The preflight refuses to start without the key. The
-  install writes your sessions' gate hook to `.claude/settings.local.json`, which git
-  ignores ([README](../../README.md#what-whetstone-requires-of-your-own-settings)).
+  commands included, and with your sessions' calls the ask and deny rules the install
+  wrote; a message of yours goes only with a `freeze.py sign`, the one you typed to
+  start that turn. The preflight refuses to start without the key. The install writes
+  your sessions' gate hook and Whetstone's ask and deny rules to
+  `.claude/settings.local.json`, which git ignores, and the hook runs a copy of the
+  gate kept outside the project
+  ([README](../../README.md#what-whetstone-requires-of-your-own-settings)).
 - For Intent mode, two Spec Kit community extensions. They are part of neither
   Spec Kit nor Whetstone, and Spec Kit's catalog lists them as discovery-only, not
   vetted. Read each, then install it from an archive you have checked, or from a
@@ -332,11 +335,16 @@ it; commit it. The same file sets when the tool gate stops a planning agent:
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
-that call ran, read from the gate's log. When a step in which Spec Kit started an
-agent, completed or not, left the gate no record, `drive.py` stops instead, since
-that agent's calls went unchecked. Each call logs its run tag in `drive.jsonl`
-before it runs specify, so a step a call ran but never checked, because that call
-ended first, is checked by the next one.
+that call ran, read from the gate's log. Each time Spec Kit started an agent,
+completed or not, the gate must have a session of it under the tag of the call that
+started it, one for each run of it; else `drive.py` stops and every later call
+refuses the run, since that agent's calls went unchecked. That stops an agent
+started outside `drive.py`, by a direct `specify workflow` run or resume, too. Each
+call logs its run tag in `drive.jsonl`, with where Spec Kit's log of the run stood
+when it began: a verdict or resume before it runs specify, a start once specify
+returns, since the run's folder does not exist before. A step a verdict or resume
+ran but never checked, because that call ended first, is checked by the next call;
+a start that ended before it logged its tag stops the next call.
 
 **FREEZE** is your sign-off. From the project root:
 

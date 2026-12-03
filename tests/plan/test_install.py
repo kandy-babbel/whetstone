@@ -5,6 +5,7 @@ real one would that install.sh then reads or edits: each config file of the bund
 template, unless it is there already, and the bundle's record. `uv`, `claude` and `gh` keep any call made to them;
 install.sh makes none. Git runs without your user and system config, so the harness commit is Whetstone's.
 """
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,7 @@ REVIEW_ASK = ["Bash(specify workflow resume *)"]
 INTENT = "Edit(./specs/intent/**)"
 FREEZE_SIGN = PLAN_ASK[-1]
 LOCAL = ".claude/settings.local.json"
+GATE = REPO / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
 # The tool gate's hook as an install before this one wrote it.
 OLD_GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py you'
 OLD_HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": OLD_GATE, "timeout": 30}]}],
@@ -66,6 +68,10 @@ elif args[:2] in (["bundle", "install"], ["bundle", "update"]):
         if not config.exists():  # Spec Kit never overwrites a config file
             config.parent.mkdir(parents=True, exist_ok=True)
             config.write_text(text)
+    if bundle == "whetstone-planner":  # the one script the install itself reads: the tool gate, which it copies
+        gate = spec / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
+        gate.parent.mkdir(parents=True, exist_ok=True)
+        gate.write_bytes(Path(GATE).read_bytes())
     records = spec / "bundle-records.json"
     kept = json.loads(records.read_text())["bundles"] if records.exists() else []
     kept = [b for b in kept if b["bundle_id"] != bundle] + [{"bundle_id": bundle, "version": version}]
@@ -122,11 +128,13 @@ class Sandbox:
         self.others.write_text("")
         (self.dir / "configs.json").write_text(json.dumps(CONFIGS))
         self.stand_in("specify", SPECIFY.replace("PYTHON", sys.executable).replace("CALLS", repr(str(self.calls)))
-                      .replace("CONFIGS", repr(str(self.dir / "configs.json"))).replace("VERSION", repr(VERSION)))
+                      .replace("CONFIGS", repr(str(self.dir / "configs.json"))).replace("VERSION", repr(VERSION))
+                      .replace("GATE", repr(str(GATE))))
         for name in ("uv", "claude", "gh"):
             self.stand_in(name, f'#!/bin/sh\nprintf "%s\\n" "{name} $*" >> "{self.others}"\nexit 1\n')
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.dir / "home"),
-                    "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+                    "XDG_STATE_HOME": str(self.dir / "state"), "GIT_CONFIG_GLOBAL": os.devnull,
+                    "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "PROTO_HOME"):
             self.env.pop(name, None)
         work = self.dir / "work"
@@ -171,21 +179,28 @@ class Sandbox:
 
 
 def settings(root):
-    return json.loads((root / SETTINGS).read_text())
+    """Your own settings file in the project, which the install writes its rules to."""
+    return json.loads((root / LOCAL).read_text())
+
+
+def gate_copy(box):
+    """Where the install copies the tool gate: outside every project, under a name its content gives."""
+    name = f"gate-{hashlib.sha256(GATE.read_bytes()).hexdigest()[:16]}.py"
+    return box.dir / "state" / "whetstone" / "gate" / "bin" / name
 
 
 def gate_entry(box, root):
-    """The tool gate's hook in your sessions: the python3 install.sh ran and the gate, by their absolute paths."""
-    command = shlex.join([shutil.which("python3", path=box.env["PATH"]), "-I", "-B",
-                          os.path.join(os.path.realpath(root), ".specify/extensions/whetstone-plan/scripts/gate.py"),
-                          "you", "PreToolUse"])
+    """The tool gate's hook in your sessions: the python3 install.sh ran, the gate's copy and the project, by their
+    absolute paths."""
+    command = shlex.join([shutil.which("python3", path=box.env["PATH"]), "-I", "-B", str(gate_copy(box)), "you",
+                          "PreToolUse", os.path.realpath(root)])
     return {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 60, "onFailure": "block"}]}
 
 
-def local_file(box, root, **hooks):
-    return {"permissions": {"deny": LOCAL_DENY}, "hooks": {**hooks, "PreToolUse": [
-        *hooks.get("PreToolUse", []), gate_entry(box, root)]}, "disableAllHooks": False,
-        "plansDirectory": ".whetstone/plans"}
+def local_file(box, root, adr="Edit(./docs/adr/**)", **hooks):
+    return {"permissions": {"ask": PLAN_ASK, "deny": [INTENT, *([adr] if adr else []), *LOCAL_DENY]},
+            "hooks": {**hooks, "PreToolUse": [*hooks.get("PreToolUse", []), gate_entry(box, root)]},
+            "disableAllHooks": False, "plansDirectory": ".whetstone/plans"}
 
 
 class Case(unittest.TestCase):
@@ -223,12 +238,11 @@ class PlanInAHarness(Case):
         self.assertIn("@AGENTS.md", (h / "CLAUDE.md").read_text().splitlines())
         self.assertEqual(self.box.commits(h), [f"Whetstone {VERSION} planning harness"])
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
-        self.assertIn(SETTINGS, self.box.git("-C", str(h), "ls-files").splitlines())
+        self.assertFalse((h / SETTINGS).exists())
         self.assertFalse((h / CORE_CONFIG).exists())
         self.assertNotIn("base_ref", result.stdout)
         self.assertEqual(adr_folders((h / PLAN_CONFIG).read_text()), ["docs/adr"])
-        self.assertEqual(settings(h)["permissions"], {"ask": PLAN_ASK, "deny": [INTENT, "Edit(./repo/docs/adr/**)"]})
-        self.assertEqual(json.loads((h / LOCAL).read_text()), local_file(self.box, h))
+        self.assertEqual(settings(h), local_file(self.box, h, "Edit(./repo/docs/adr/**)"))
         self.assertIn(".whetstone/", (h / ".gitignore").read_text().splitlines())
         self.assertNotIn(LOCAL, self.box.git("-C", str(h), "ls-files").splitlines())
         calls = self.box.specify_calls()
@@ -238,12 +252,12 @@ class PlanInAHarness(Case):
     def test_a_second_run_changes_nothing(self):
         self.assertInstalled(self.box.install(self.box.dir, "--plan", "--harness", str(self.box.origin), "h"))
         h = self.box.dir / "h"
-        before = (h / SETTINGS).read_bytes()
+        before = (h / LOCAL).read_bytes()
         again = self.box.install(self.box.dir, "--plan", "--harness", str(self.box.origin), "h")
         self.assertInstalled(again)
         self.assertIn(f"whetstone-planner {VERSION} is already installed here.", again.stdout)
         self.assertNotIn("added to", again.stdout)
-        self.assertEqual((h / SETTINGS).read_bytes(), before)
+        self.assertEqual((h / LOCAL).read_bytes(), before)
         self.assertEqual((h / "AGENTS.md").read_text().count("## Planning with Whetstone"), 1)
         self.assertEqual(len(self.box.commits(h)), 1)
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
@@ -383,57 +397,54 @@ class NoValidHarness(Case):
 
 
 class Settings(Case):
-    """Ask and deny rules go into the install root's .claude/settings.json, and nothing else changes there."""
+    """Ask and deny rules go into your own .claude/settings.local.json at the install root, which git ignores. The
+    shared .claude/settings.json is written only to take out the rules an earlier install put there."""
 
-    def test_merges_into_a_settings_file_keeping_its_keys_and_entries(self):
+    def test_moves_the_rules_out_of_the_shared_file_keeping_its_other_keys_and_entries(self):
         app = self.box.repository()
         (app / ".claude").mkdir()
         (app / SETTINGS).write_text(json.dumps({
             "model": "opus", "env": {"A": "1"},
-            "permissions": {"allow": ["Bash(ls *)"], "ask": ["Bash(specify workflow resume *)"],
-                            "defaultMode": "default"}}))
+            "permissions": {"allow": ["Bash(ls *)"], "ask": ["Bash(mine *)", "Bash(specify workflow resume *)"],
+                            "deny": [INTENT], "defaultMode": "default"}}))
         result = self.box.install(app, "--plan")
         self.assertInstalled(result)
-        merged = settings(app)
-        self.assertEqual(merged["model"], "opus")
-        self.assertEqual(merged["env"], {"A": "1"})
-        self.assertEqual(merged["permissions"]["allow"], ["Bash(ls *)"])
-        self.assertEqual(merged["permissions"]["defaultMode"], "default")
-        self.assertEqual(merged["permissions"]["ask"], ["Bash(specify workflow resume *)", *PLAN_ASK[:3], FREEZE_SIGN])
-        self.assertEqual(merged["permissions"]["deny"], [INTENT, "Edit(./docs/adr/**)"])
-        added = [line for line in result.stdout.splitlines() if line.startswith("added to") and SETTINGS + ":" in line]
-        self.assertEqual(len(added), 6, result.stdout)
-        self.assertFalse([line for line in added if "Bash(specify workflow resume *)" in line])
-        self.assertIn(f"added to permissions.deny in {SETTINGS}: {INTENT}", added)
+        self.assertEqual(json.loads((app / SETTINGS).read_text()), {
+            "model": "opus", "env": {"A": "1"},
+            "permissions": {"allow": ["Bash(ls *)"], "ask": ["Bash(mine *)"], "deny": [], "defaultMode": "default"}})
+        self.assertEqual(settings(app), local_file(self.box, app))
+        for kind, rule in (("ask", "Bash(specify workflow resume *)"), ("deny", INTENT)):
+            self.assertIn(f"took out of permissions.{kind} in {SETTINGS}, into {LOCAL}: {rule}", result.stdout)
+        self.assertIn(".claude/ (its skills)", result.stdout)
 
-    def test_creates_the_file_when_it_is_absent(self):
+    def test_writes_no_shared_file(self):
         app = self.box.repository()
-        self.assertInstalled(self.box.install(app, "--plan"))
-        self.assertEqual(settings(app), {"permissions": {
-            "ask": PLAN_ASK, "deny": [INTENT, "Edit(./docs/adr/**)"]}})
-        self.assertIn(".claude/ (with its settings.json)", self.box.install(app, "--plan").stdout)
+        for args in (("--plan",), ()):
+            with self.subTest(args=args):
+                self.assertInstalled(self.box.install(app, *args))
+                self.assertFalse((app / SETTINGS).exists())
 
     def test_a_second_install_adds_nothing(self):
         app = self.box.repository()
         for args in (("--plan",), ()):
             with self.subTest(args=args):
                 self.assertInstalled(self.box.install(app, *args))
-                before = (app / SETTINGS).read_bytes(), (app / LOCAL).read_bytes()
+                before = (app / LOCAL).read_bytes()
                 again = self.box.install(app, *args)
                 self.assertInstalled(again)
                 self.assertFalse([line for line in again.stdout.splitlines()
                                   if line.startswith(("added ", "took ", "set "))], again.stdout)
-                self.assertEqual(((app / SETTINGS).read_bytes(), (app / LOCAL).read_bytes()), before)
+                self.assertEqual((app / LOCAL).read_bytes(), before)
 
     def test_a_review_install_adds_only_the_resume_rule(self):
         app = self.box.repository()
         result = self.box.install(app)
         self.assertInstalled(result)
         self.assertEqual(settings(app), {"permissions": {"ask": REVIEW_ASK}})
-        self.assertIn(f"added to permissions.ask in {SETTINGS}: {REVIEW_ASK[0]}", result.stdout)
-        self.assertFalse((app / LOCAL).exists())
-        self.assertNotIn(LOCAL, (app / ".gitignore").read_text().splitlines())
+        self.assertIn(f"added to permissions.ask in {LOCAL}: {REVIEW_ASK[0]}", result.stdout)
+        self.assertIn(LOCAL, (app / ".gitignore").read_text().splitlines())
         self.assertNotIn(".whetstone/", (app / ".gitignore").read_text().splitlines())
+        self.assertFalse(gate_copy(self.box).exists())
 
     def test_your_sessions_get_the_gate_in_your_local_file_which_git_ignores(self):
         """One gate hook, by absolute paths; an older one is replaced, hooks are switched on, plans are kept in the
@@ -454,7 +465,25 @@ class Settings(Case):
             self.assertIn(line, result.stdout)
         for line in (LOCAL, ".whetstone/"):
             self.assertIn(line, (app / ".gitignore").read_text().splitlines())
-        self.assertTrue((REPO / "extensions" / "whetstone-plan" / "scripts" / "gate.py").is_file())
+        self.assertEqual(gate_copy(self.box).read_bytes(), GATE.read_bytes())
+
+    def test_the_hook_runs_the_gates_copy_on_the_rules_in_your_local_file(self):
+        """The copy outside the project judges a call made in it, with the rules the install wrote beside the hook."""
+        app = self.box.repository()
+        self.assertInstalled(self.box.install(app, "--plan"))
+        [hook] = settings(app)["hooks"]["PreToolUse"][-1]["hooks"]
+        event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash",
+                            "tool_input": {"command": "git status"}, "cwd": str(app)})
+
+        def why():
+            done = subprocess.run(hook["command"], shell=True, input=event, capture_output=True, text=True,
+                                  cwd=self.box.dir, env={**self.box.env, "TYPESAFE_API_KEY": ""})
+            return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("TYPESAFE_API_KEY is not set", why())  # the rules were read: the gate went on to ask
+        local = settings(app)
+        del local["permissions"]["ask"]
+        (app / LOCAL).write_text(json.dumps(local))
+        self.assertIn("holds no ask rules", why())
 
     def test_a_gate_hook_edited_by_hand_is_replaced(self):
         app = self.box.repository()
@@ -472,10 +501,10 @@ class Settings(Case):
                      '{"permissions": {"deny": "x"}}'):
             with self.subTest(text=text):
                 (app / LOCAL).write_text(text)
-                self.assertRefused(self.box.install(app, "--plan"), LOCAL, "fix it and run this again")
-                self.assertEqual((app / LOCAL).read_text(), text)
-                self.assertFalse((app / ".specify").exists())
-        self.assertInstalled(self.box.install(app))  # the review leaves the file alone
+                for args in (("--plan",), ()):
+                    self.assertRefused(self.box.install(app, *args), LOCAL, "fix it and run this again")
+                    self.assertEqual((app / LOCAL).read_text(), text)
+                    self.assertFalse((app / ".specify").exists())
 
     def test_refuses_a_file_it_cannot_merge_into_and_leaves_it_as_it_is(self):
         app = self.box.repository()
@@ -522,7 +551,7 @@ class AdrFolders(Case):
         template = CONFIGS["whetstone-planner"]["whetstone-plan/whetstone-plan-config.yml"]
         self.assertEqual(without_adr_folders(text), without_adr_folders(template))
         self.assertEqual(settings(app)["permissions"]["deny"],
-                         [INTENT, "Edit(./docs/decisions/**)", "Edit(./arch/adr/**)"])
+                         [INTENT, "Edit(./docs/decisions/**)", "Edit(./arch/adr/**)", *LOCAL_DENY])
         self.assertIn("note: there is no docs/decisions in the repository yet", result.stdout)
 
     def test_an_upgrade_keeps_the_configured_folders_and_the_option_still_sets_them(self):
@@ -538,7 +567,8 @@ class AdrFolders(Case):
         self.assertInstalled(self.box.install(app, "--plan", "--adr-folder", "docs/adr"))
         self.assertEqual(adr_folders((app / PLAN_CONFIG).read_text()), ["docs/adr"])
         # Folder rules are only ever added: the one for a folder no longer listed stays until you remove it.
-        self.assertEqual(settings(app)["permissions"]["deny"], [INTENT, "Edit(./arch/adr/**)", "Edit(./docs/adr/**)"])
+        self.assertEqual(settings(app)["permissions"]["deny"],
+                         [INTENT, "Edit(./arch/adr/**)", *LOCAL_DENY, "Edit(./docs/adr/**)"])
 
     def test_an_empty_list_gives_no_adr_rules(self):
         app = self.box.repository()
@@ -546,11 +576,11 @@ class AdrFolders(Case):
         config = app / PLAN_CONFIG
         config.write_text(re.sub(r"^adr_folders:.*\n(?:[ \t]*-.*\n)*", "adr_folders: []\n", config.read_text(),
                                  flags=re.M))
-        (app / SETTINGS).unlink()
+        (app / LOCAL).unlink()
         result = self.box.install(app, "--plan")
         self.assertInstalled(result)
         self.assertIn("ADR folders: none", result.stdout)
-        self.assertEqual(settings(app)["permissions"]["deny"], [INTENT])
+        self.assertEqual(settings(app)["permissions"]["deny"], [INTENT, *LOCAL_DENY])
 
     def test_a_config_without_the_list_gets_it_from_the_option_and_stops_without_it(self):
         app = self.box.repository()

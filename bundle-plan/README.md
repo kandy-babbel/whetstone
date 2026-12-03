@@ -23,9 +23,10 @@ or a harness.
 | `whetstone-settled-design` | preset | the intent and requirements templates, the spec and plan sections the checks read, and the tasks section for a design folder; applies to every `/speckit-specify`, `/speckit-plan` and `/speckit-tasks` in the project |
 
 `install.sh --plan` also takes `--adr-folder <path>`, repeatable, for the folders
-that hold the repository's ADRs (default `docs/adr`), adds ask and deny rules to
-`.claude/settings.json`, and writes the tool gate's hook for your own sessions to
-`.claude/settings.local.json`, which git ignores (the repository README's
+that hold the repository's ADRs (default `docs/adr`), and writes ask and deny rules
+and the tool gate's hook for your own sessions to `.claude/settings.local.json`,
+which git ignores; the hook runs a copy of the gate kept outside the project (the
+repository README's
 [settings section](../README.md#what-whetstone-requires-of-your-own-settings)).
 Every run, and every session there, needs `TYPESAFE_API_KEY`: the gate asks the
 Decision API at api.typesafe.ai about each tool call an agent makes, and each one
