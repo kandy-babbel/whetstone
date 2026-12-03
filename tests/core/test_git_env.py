@@ -85,6 +85,14 @@ def wgit_body() -> str:
     return re.search(r"^wgit\(\) \(\n(.*?)\n\)", (REPO / "install.sh").read_text(), re.S | re.M).group(1)
 
 
+def install_git() -> str:
+    """install.sh's git as the install sets it up: `die`, the read of your ignore rules, then wgit."""
+    text = (REPO / "install.sh").read_text()
+    die = re.search(r"^die\(\) .*$", text, re.M).group(0)
+    read = re.search(r"^read_excludes\(\) \{\n.*?\n\}\n", text, re.S | re.M).group(0)
+    return f"{die}\n{read}read_excludes\nwgit() (\n{wgit_body()}\n)\n"
+
+
 class ThreeGits(unittest.TestCase):
     """The review's git, the planner's and install.sh's are written apart, since they install apart; they must not
     drift."""
@@ -113,7 +121,7 @@ class ThreeGits(unittest.TestCase):
                 return isolated_git.run(*args).stdout
 
         def install(*args):
-            script = f"wgit() (\n{wgit_body()}\n)\nwgit \"$@\""
+            script = f"set -eu\n{install_git()}wgit \"$@\""
             return subprocess.run(["sh", "-c", script, "wgit", *args], capture_output=True, text=True,
                                   env=env).stdout
         return {"review": review, "planner": planner, "install.sh": install}
@@ -158,7 +166,7 @@ class ThreeGits(unittest.TestCase):
                 status = git_("-C", str(repo), "status", "--porcelain", "--untracked-files=all")
                 self.assertEqual({line[3:] for line in status.splitlines()}, {"seen.log"}, status)
 
-    def test_a_config_git_cannot_read_stops_the_review_and_the_planner(self):
+    def test_a_config_git_cannot_read_stops_the_review_the_planner_and_the_install(self):
         home = tempdir(self)
         (home / ".gitconfig").write_text("[core\n")
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg")}
@@ -167,6 +175,12 @@ class ThreeGits(unittest.TestCase):
                 with self.assertRaises(SystemExit) as stopped:
                     module.person_excludes()
                 self.assertIn("git could not read your core.excludesFile", str(stopped.exception.code))
+        with self.subTest("install.sh"):
+            done = subprocess.run(["sh", "-c", f"set -eu\n{install_git()}wgit status 2>/dev/null || die wrong"],
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("install.sh: git could not read your core.excludesFile", done.stderr)
+            self.assertNotIn("wrong", done.stderr)
 
     def test_a_command_that_reads_a_commit_prints_no_grafts_hint(self):
         # Plain git with GIT_GRAFT_FILE set prints a five-line hint here, which error messages would quote.

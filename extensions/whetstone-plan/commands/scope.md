@@ -68,9 +68,10 @@ into a command line.
 ## 2. Run it
 
 `DRIVE` passes the inputs to `specify workflow`, and prints one JSON report: `run_id`, `status`, `step`; on a
-failed step also `stderr` and `open_markers`; paused at a gate that shows a file also `show`, that file's path;
-completed after `not worth doing` also `close`, the close to make and its reason; completed with an intent also
-`sign`, the command the person signs it with. Run every `DRIVE` call, the verdict command included, in the
+failed step also `error`, `stderr` and `open_markers`; paused at a gate that shows a file also `show`, that file's
+path; completed after `not worth doing` also `close`, the close to make and its reason; completed with an intent also
+`sign`, the command the person signs it with; when the tool gate denied an agent's calls, also `denied_calls`: show
+them to the person. Run every `DRIVE` call, the verdict command included, in the
 background if your tools allow, or with the longest timeout they allow: headless steps take up to about ten minutes
 each.
 

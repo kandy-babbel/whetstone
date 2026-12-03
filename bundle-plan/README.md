@@ -28,6 +28,7 @@ that hold the repository's ADRs (default `docs/adr`), adds ask and deny rules to
 `.claude/settings.local.json`, which git ignores (the repository README's
 [settings section](../README.md#what-whetstone-requires-of-your-own-settings)).
 Every run, and every session there, needs `TYPESAFE_API_KEY`: the gate asks the
-Decision API at api.typesafe.ai about each tool call. The
+Decision API at api.typesafe.ai about each tool call an agent makes, and each one
+your sessions make there but those that only read. The
 planner's Intent mode needs the community `grill` and `critique` extensions, which
 you vet and install yourself. Details: [`extensions/whetstone-plan/README.md`](../extensions/whetstone-plan/README.md).

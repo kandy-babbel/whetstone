@@ -23,14 +23,18 @@ the person reads and commits (`design`).
 A run's inputs are fixed when it starts. After that, `verdict` passes one gate's verdict, only at the gate the run is
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
 
-Each call of specify tags the tool gate's records with a run tag of its own. When it returns, every agent step it
-completed must have left the gate a record, or drive.py stops: that agent's calls went unchecked. The calls the gate
-denied are listed in the report (`denied_calls`).
+Each call of specify tags the tool gate's records with a run tag of its own, which drive.py logs before it runs
+specify (a start, once the run exists). Every time Spec Kit's own log of the run says it started an agent step, and
+the step's record says the agent ran, completed or not, the gate must have recorded that agent under the call's tag,
+or drive.py stops: its calls went unchecked. Each start is checked once, by the call that made it or, when that call
+ended before its check, by the next one, against the tags of the run's earlier calls. The calls the gate denied are listed in
+the report (`denied_calls`).
 
 Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
-it once anyway and starts both counts again. This guards against a loop, not against tampering: the session that
-drives the run can write the log.
+it once anyway and starts both counts again. This guards against a loop, not against tampering: the log is a plain
+file in the run's folder, which your session's file tools are denied and the gate's rules forbid, but which a command
+the gate lets through, or you, can still write.
 """
 import argparse
 import json
@@ -117,6 +121,9 @@ KIND = {"start": "new", "rescope": "rescope"}
 # The agents' prompts fence the issue's text as data; text that would close the fence is refused.
 FENCE_END = re.compile(r"</\s*issue\b", re.IGNORECASE)
 LOG = "drive.jsonl"
+CALL = "call"  # the entry that logs a call's run tag before it runs specify
+SPEC_LOG = "log.jsonl"  # Spec Kit's own log of a run, with an entry for every step it starts
+AGENT_STEPS = ("command", "prompt")  # the kinds of step that start an agent
 IN_A_ROW, IN_ALL = 3, 20
 
 
@@ -141,32 +148,53 @@ def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
                        "--allowedTools", " ".join(tools), "--settings", json.dumps(settings, separators=(",", ":"))])
 
 
-def gated(run_tag, before, state) -> list[dict]:
-    """The calls the tool gate denied the agents of one call of specify, from its records under `run_tag`: {agent,
-    tool, input, why}. Exits when an agent step that call completed left the gate no record: its calls went
-    unchecked. `before` is the run's step records before the call."""
+def _started(record):
+    """The agent a step record says Spec Kit started, whether or not the step completed; None when it started none."""
+    output = record.get("output") if isinstance(record.get("output"), dict) else {}
+    if output.get("dispatched") is not True:
+        return None
+    if isinstance(output.get("command"), str):
+        return gate.identify("/" + output["command"].replace(".", "-"))  # as Spec Kit invokes the skill
+    return gate.identify(output["prompt"] if isinstance(output.get("prompt"), str) else "")
+
+
+def gated(run_id, run_tag, mark, state):
+    """Checks every agent step Spec Kit started in the run that no call has checked yet; returns how far its log is
+    checked, to log, and the calls the gate denied this call's agents: {agent, tool, input, why}. A start at or after
+    `mark`, the log's length when this call began, is this call's, and checked against its tag; an earlier one, which a
+    call that ended first made, against the tags of the run's earlier calls. A start whose step has no record yet is
+    checked once it has one. Exits on an agent the gate left no record of: its calls went unchecked."""
+    log = _records(run_id)
+    since = max((r["checked_to"] for r in log if isinstance(r.get("checked_to"), int)), default=0)
+    tags = {r["gate_run"] for r in log if isinstance(r.get("gate_run"), str)} | {run_tag}
     try:
-        found = gate.records(os.environ, run_tag)
+        found = gate.records(os.environ, tags)
     except OSError as exc:
         sys.exit(f"the tool gate's log could not be read: {exc}. Next step: show the person; the run stays where it "
                  "is.")
-    started = {r.get("agent") for r in found if r.get("event") == "UserPromptSubmit"}
-    for step, record in (state.get("step_results") or {}).items():
-        if record == before.get(step) or not isinstance(record, dict) or record.get("status") != "completed":
+    prompts = [r for r in found if r.get("event") == "UserPromptSubmit"]
+    now = {r.get("agent") for r in prompts if r.get("run") == run_tag}
+    earlier = {r.get("agent") for r in prompts if r.get("run") != run_tag}
+    events, results = _jsonl(RUNS / run_id / SPEC_LOG), state.get("step_results") or {}
+    checked_to = len(events)
+    for at, event in enumerate(events[since:], since):
+        if event.get("event") != "step_started" or event.get("type") not in AGENT_STEPS:
             continue
-        output = record.get("output") if isinstance(record.get("output"), dict) else {}
-        if isinstance(output.get("command"), str):
-            agent = gate.identify("/" + output["command"].replace(".", "-"))  # as Spec Kit invokes the skill
-        elif isinstance(output.get("prompt"), str):
-            agent = gate.identify(output["prompt"])
-        else:
+        step, record = event.get("step_id"), results.get(event.get("step_id"))
+        if not isinstance(record, dict):
+            checked_to = min(checked_to, at)
             continue
-        if agent not in started:
-            sys.exit(f"step `{step}` of run {state.get('run_id')} ran the agent `{agent}`, and the tool gate left no "
-                     f"record of it in {gate.state_dir(os.environ)}: its tool calls went unchecked. Next step: show "
-                     "the person, and resume only once Claude Code runs the gate's hooks and can write that folder.")
-    return [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
-            for r in found if r.get("event") == "PreToolUse" and r.get("allowed") is False]
+        agent = _started(record)
+        if agent is not None and agent not in (now if at >= mark else earlier):
+            error = f" The step's error: {record.get('error')}" if record.get("status") == "failed" else ""
+            sys.exit(f"step `{step}` of run {state.get('run_id')} started the agent `{agent}`, and the tool gate left "
+                     f"no record of it in {gate.state_dir(os.environ)}: its tool calls went unchecked.{error} Next "
+                     "step: show the person. An unchecked step stops every later call of this run; start again once "
+                     "Claude Code runs the gate's hooks and can write that folder.")
+    refused = [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
+               for r in found if r.get("run") == run_tag and r.get("event") == "PreToolUse"
+               and r.get("allowed") is False]
+    return checked_to, refused
 
 
 def report(state, refused=()):
@@ -197,8 +225,8 @@ def report(state, refused=()):
     return out
 
 
-def _specify(args, env):
-    """specify, with the agents' flags built afresh on every call, and the run tag it gives the tool gate. stdin is
+def _specify(args, env, run_tag):
+    """specify, with the agents' flags built afresh on every call, and `run_tag` for the tool gate's records. stdin is
     closed, so a gate with no verdict pauses instead of prompting on a terminal. Spec Kit's scripts record no feature
     folder: only the run's own step points `.specify/feature.json` at the intent folder, for grill."""
     feature = Path(env.get("SPECIFY_FEATURE_DIRECTORY", "")).name
@@ -207,14 +235,13 @@ def _specify(args, env):
     except (OSError, ValueError) as exc:
         sys.exit(f"the planner config could not be read: {exc}. Next step: fix `adr_folders` in "
                  f"{plan_config.CONFIG}, then run this again.")
-    run_tag = uuid.uuid4().hex
     proc = subprocess.run(["specify", "workflow", *args, "--json"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
                           env={**{k: v for k, v in os.environ.items() if k != SAFE_MODE},
                                PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
                                "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", gate.RUN_ENV: run_tag,
                                **env})
-    return proc, run_tag
+    return proc
 
 
 def _state(run_id):
@@ -233,13 +260,15 @@ def _step_env(workflow, inputs):
 
 
 def _version(path):
-    """The `version` a workflow file gives under `workflow:`, or None."""
+    """The `version` a workflow file gives under `workflow:`, at the block's own indent, or None."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return None
     block = re.search(r"^workflow:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.MULTILINE)
-    found = re.search(r"^[ \t]+version:[ \t]*[\"']?([^\"'\s#]+)", block[1], re.MULTILINE) if block else None
+    indent = re.match(r"\s*?^([ \t]+)\S", block[1], re.MULTILINE) if block else None
+    found = (re.search(rf"^{indent[1]}version:[ \t]*[\"']?([^\"'\s#]+)", block[1], re.MULTILINE)
+             if indent else None)
     return found[1] if found else None
 
 
@@ -251,7 +280,7 @@ def _run(run_id):
     state = _state(run_id)
     workflow = state.get("workflow_id") or WORKFLOW
     saved, installed = _version(RUNS / run_id / "workflow.yml"), _version(RUNS.parent / workflow / "workflow.yml")
-    if saved != installed:
+    if saved is None or saved != installed:
         again = ("the design again with /speckit-whetstone-plan-design" if workflow == DESIGN else
                  "the scope again with /speckit-whetstone-plan-scope")
         sys.exit(f"run {run_id} was started with {workflow} {saved or 'of no version'}, and {installed or 'none'} is "
@@ -275,7 +304,11 @@ def _log(run_id, action, state, **extra):
 
 
 def _records(run_id):
-    path = RUNS / run_id / LOG
+    return _jsonl(RUNS / run_id / LOG)
+
+
+def _jsonl(path):
+    """The objects a log of one JSON object a line holds, in order; a line that is none is skipped."""
     if not path.is_file():
         return []
     found = []
@@ -291,7 +324,11 @@ def _records(run_id):
 
 def loop_stop(records):
     """Why resume hands the run to the person, or None. Counted since the last `--after-person` resume, that one
-    included: 3 failed resumes in a row at one step, or 20 failed resumes in all."""
+    included: 3 failed resumes in a row at one step, or 20 failed resumes in all. A call's run tag, logged before it
+    runs specify, counts for nothing here."""
+    records = [r for r in records if r.get("action") != CALL]
+    if not records:
+        return None
     since = next((records[i:] for i in range(len(records) - 1, -1, -1) if records[i].get("after_person")), records)
     failed = [r for r in since if r.get("action") == "resume" and r.get("status") == "failed"]
     if len(failed) >= IN_ALL:
@@ -319,14 +356,17 @@ def _verdict_form(run_id, gate):
 def _start(workflow, inputs, action):
     before = set(RUNS.iterdir()) if RUNS.is_dir() else set()
     flags = [arg for name, value in inputs.items() for arg in ("-i", f"{name}={value}")]
-    proc, run_tag = _specify(["run", workflow, *flags], _step_env(workflow, inputs))
+    run_tag = uuid.uuid4().hex
+    proc = _specify(["run", workflow, *flags], _step_env(workflow, inputs), run_tag)
     new = set(RUNS.iterdir()) - before if RUNS.is_dir() else set()
     if len(new) != 1:
         sys.exit(f"specify started no run:\n{proc.stdout}{proc.stderr}")
     run_id = new.pop().name
+    _log(run_id, CALL, {}, gate_run=run_tag)
     state = _state(run_id)
-    _log(run_id, action, state)
-    return state, gated(run_tag, {}, state)
+    checked_to, refused = gated(run_id, run_tag, 0, state)
+    _log(run_id, action, state, checked_to=checked_to)
+    return state, refused
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -354,13 +394,16 @@ def design(feature):
 
 
 def _resume(run_id, workflow, inputs, action, given=None, **extra):
-    before = _state(run_id).get("step_results") or {}
-    proc, run_tag = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs))
+    mark = len(_jsonl(RUNS / run_id / SPEC_LOG))
+    run_tag = uuid.uuid4().hex
+    _log(run_id, CALL, {}, gate_run=run_tag)
+    proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs), run_tag)
     state = _state(run_id)
-    _log(run_id, action, state, **extra)
+    checked_to, refused = gated(run_id, run_tag, mark, state)
+    _log(run_id, action, state, checked_to=checked_to, **extra)
     if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
         sys.exit(f"specify resume failed:\n{proc.stdout}{proc.stderr}")
-    return state, gated(run_tag, before, state)
+    return state, refused
 
 
 def verdict(run_id, gate, value):

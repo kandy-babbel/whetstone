@@ -21,9 +21,10 @@
 # It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 # it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 # the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-# rules to .claude/settings.json and, with --plan, the tool gate's hooks for your own
-# sessions to .claude/settings.local.json. It commits nothing in a repository of yours; in a
-# harness it makes the one commit that holds the install. Read it before you run it.
+# rules to .claude/settings.json and, with --plan, sets up .claude/settings.local.json for
+# your own sessions: the tool gate's one PreToolUse hook, disableAllHooks false,
+# plansDirectory .whetstone/plans and Edit deny rules. It commits nothing in a repository of
+# yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
 VERSION=0.10.0
@@ -62,9 +63,10 @@ Options:
 It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-rules to .claude/settings.json and, with --plan, the tool gate's hooks for your own
-sessions to .claude/settings.local.json. It commits nothing in a repository of yours; in a
-harness it makes the one commit that holds the install. Read it before you run it.
+rules to .claude/settings.json and, with --plan, sets up .claude/settings.local.json for
+your own sessions: the tool gate's one PreToolUse hook, disableAllHooks false,
+plansDirectory .whetstone/plans and Edit deny rules. It commits nothing in a repository of
+yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 USAGE
 }
 
@@ -129,19 +131,29 @@ fi
 # every git call below at another repository than the one here: they are cleared.
 unset $(git rev-parse --local-env-vars)
 
+# Your own ignore rules, core.excludesFile, as git reads it here from your config
+# (GIT_CONFIG_GLOBAL included), for wgit below; empty when it is not set. Read again after
+# the install moves to another folder. It stops the install, with git's own reason, when
+# git cannot read your config: without your ignore rules, files you ignore would count.
+read_excludes() {
+    rx_rc=0
+    EXCLUDES=$(
+        global=${GIT_CONFIG_GLOBAL-}; keep=${GIT_CONFIG_GLOBAL+1}
+        for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+        [ -z "$keep" ] || export GIT_CONFIG_GLOBAL="$global"
+        git config --path --get core.excludesFile
+    ) || rx_rc=$?
+    [ "$rx_rc" -le 1 ] || die "git could not read your core.excludesFile; fix your git config and run this again"
+}
+read_excludes
+
 # Git for reading, as Whetstone's own steps run it: no user or system config or attributes,
 # hooks, replace refs or grafts, and none of your GIT_* variables; your own ignore rules
 # stay (core.excludesFile, or git's default per-user ignore file). Cloning and the
 # harness commit keep your config (credentials, identity).
 wgit() (
-    global=${GIT_CONFIG_GLOBAL-}; keep=${GIT_CONFIG_GLOBAL+1}
     for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
-    # Your ignore rules, from your config (GIT_CONFIG_GLOBAL included); 1 is "not set".
-    [ -z "$keep" ] || export GIT_CONFIG_GLOBAL="$global"
-    rc=0; excl=$(git config --path --get core.excludesFile) || rc=$?
-    unset GIT_CONFIG_GLOBAL
-    [ "$rc" -le 1 ] || die "git could not read your core.excludesFile; fix your git config and run this again"
-    if [ -n "$excl" ]; then set -- -c "core.excludesFile=$excl" "$@"; fi
+    if [ -n "$EXCLUDES" ]; then set -- -c "core.excludesFile=$EXCLUDES" "$@"; fi
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
         GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null git -c core.hooksPath=/dev/null \
         -c core.fsmonitor=false -c core.attributesFile=/dev/null -c advice.graftFileDeprecated=false "$@"
@@ -286,6 +298,7 @@ if [ -n "$HARNESS" ]; then
     [ -e "$TARGET" ] && [ ! -d "$TARGET/.git" ] && die "$TARGET exists and is not a git repository"
     mkdir -p "$TARGET"
     cd "$TARGET"
+    read_excludes
     [ -d .git ] || git init -q
     if [ -e repo ] || [ -L repo ]; then check_harness; fi
     IN_HARNESS=1

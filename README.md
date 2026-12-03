@@ -288,7 +288,9 @@ and may edit; the two config files explain their settings in comments:
 **Why it is committed.** A run refuses to start unless `.claude/` and `.specify/`
 are exactly what `HEAD` records: they hold the skills, workflows and scripts the
 agents and Whetstone's own steps run from, so a stray file there, tracked or not,
-stops the run. It also refuses a change under review that touches those directories
+stops the run. The exceptions are Spec Kit's run state and caches, and
+`.claude/settings.local.json`, which the planner's install writes and the agents do
+not read. It also refuses a change under review that touches those directories
 (`--input allow_protected=true` overrides that, for when you change Whetstone's own
 files on purpose). Your own uncommitted changes elsewhere are fine; they are the
 change under review. Whetstone also refuses compiled Python under `.specify/` and
@@ -630,7 +632,8 @@ that is fooled lets through only what they allow anyway.
   result: the prompt holds the diff and the issue, which an attacker can write.
 - **Stopping.** An agent denied `gate_denials_in_a_row` calls in a row (3 by
   default) or `gate_denials_in_all` in all (20) is stopped; set either in
-  `whetstone-core-config.yml`. A stopped agent gives no answer, and Whetstone treats
+  `whetstone-core-config.yml` for the review, or `whetstone-plan-config.yml` for the
+  planner. A stopped agent gives no answer, and Whetstone treats
   it as any agent that fails. The review's report lists under `denied_calls` every
   call an agent was refused; the planner's report, the calls the gate denied the
   agents of that `drive.py` call.
@@ -639,8 +642,8 @@ that is fooled lets through only what they allow anyway.
   sandboxed agents' reach. The planning agents run without a sandbox; their
   permission forbids it.
 - **Proof that it ran.** The canary passes only when the gate recorded the canary
-  agent and decided its call; the planner stops when an agent step it ran left the
-  gate no record.
+  agent and decided its call; the planner stops when a step in which Spec Kit
+  started an agent, completed or not, left the gate no record.
 - **The canary still tests the sandbox alone.** The gate lets the canary run its
   one script, whose writes the sandbox must refuse; they are not tool calls the
   gate sees.
@@ -679,8 +682,9 @@ files, and needs no copy of them in the harness.
   project's settings file ([below](#what-whetstone-requires-of-your-own-settings));
   `SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE` unset; `TMPDIR` a directory `/tmp/whet.*`,
   not a link (empty at `setup`); `PYTHONPYCACHEPREFIX` set, outside the working
-  directory and `TMPDIR`; `.claude/` and `.specify/` equal to `HEAD`, with no compiled
-  Python; the repository under review where `setup` found it, with the same `HEAD`,
+  directory and `TMPDIR`; `.claude/` and `.specify/` equal to `HEAD`, but for Spec
+  Kit's run state and caches and your own `.claude/settings.local.json`, with no
+  compiled Python; the repository under review where `setup` found it, with the same `HEAD`,
   and its working tree still giving the tree `setup` recorded.
 - At the start of each run, the **canary** agent runs a script that does three
   things. It tries to create a file in the working directory, in `.git`, `.review`,
@@ -772,27 +776,33 @@ not gated by your install, and Whetstone's agents do not read that file. It writ
   files under `.specify/`, off `.claude/` and off `~/.claude/`.
 
 The gate judges every tool call your sessions make in the install root. Tools that
-only read (Read, Grep, Glob and the like) pass without asking. A shell command or a
-file path that names the gate, its settings, a `FREEZE`, git's hooks or config, or a
-tool that types into another program (`tmux send-keys`, `xdotool` and the like) is
-denied without asking. `freeze.py sign` runs only in its one form, from the install
-root, and only when the message you typed to start the turn (not one a tool or a hook
-added, nor an answer picked in a dialog) asks for it: that message and the command go to
-api.typesafe.ai, which answers whether it does. Every other call goes there with
-your sessions' rules and no message: never write the intent tier, `.specify/`'s own
-files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state,
-nor code that does; never send keystrokes; never start Claude Code itself other than
-through Whetstone's own commands, as its skills spell them. Without
-`TYPESAFE_API_KEY`, or an answer, every call your sessions make there but reads is
-denied. Your session is never stopped after repeated denials: you see each one.
+only read (Read, Grep, Glob and the like) pass without asking. `freeze.py sign` runs
+only with the Bash tool, in its one form, from the install root, and only when the
+message you typed to start the turn (not one a tool or a hook added, nor an answer
+picked in a dialog) asks for it: that message and the command go to api.typesafe.ai,
+which answers whether it does. Every other call goes there, whichever tool makes it,
+with your sessions' rules and the ask rules above, and no message. The rules name
+what is protected by what it is, not by its name, so another spelling, path or tool
+is judged as the plain one is: never write the intent tier, `.specify/`'s own files,
+`.claude/`, git's hooks or config, Claude Code's settings or the gate's state,
+directly or through code; never send keystrokes to another program; never start
+Claude Code itself; run a command an ask rule matches only in the form it matches;
+never hide what a command does. Without `TYPESAFE_API_KEY`, or an answer, every call
+your sessions make there but reads is denied. Your session is never stopped after
+repeated denials: you see each one.
+
+What the gate does not see: what a script, `make`, `pytest` or a workflow file does
+once your session runs it. That code runs with your rights and could change the gate
+or its hook, which Claude Code reads again mid-session. The Decision API sees a file's
+content when your session writes it, not when it runs.
 
 `dontAsk` mode denies an asked call, so plan in default, acceptEdits or auto mode.
 These rules are a guardrail, not a security boundary: a Bash rule matches one
 spelling of a command, not every spelling (`drive.py verdict` without `-I -B` is not
 asked); a `PermissionRequest` hook in your own settings could answer an ask rule; and
 the `Edit(./…)` rules are relative to the directory Claude Code starts in, so start it
-at the install root. The tool gate judges what a command does, whatever its spelling,
-but it is a model, not a boundary either; the boundary is the reviewed commit that
+at the install root. The tool gate sends these ask rules with every call and denies
+a command that gets around one, but it is a model, not a boundary either; the boundary is the reviewed commit that
 lands a spec. Never allow-list `drive.py verdict`. `install.sh` only adds rules: if
 you drop an ADR folder, remove its rule by hand.
 

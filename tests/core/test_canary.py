@@ -5,7 +5,7 @@ import os
 import socket
 import threading
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from unittest import mock
 
@@ -127,6 +127,33 @@ class Gated(unittest.TestCase):
         self.assertIn("log.jsonl", hint)
         with mock.patch.object(whetstone.runstate, "denied", return_value=refused[1:]):
             self.assertEqual(whetstone.canary_refused(), "")
+
+    def check(self, report=(answer(), None)):
+        """canary-check as a run calls it, with the agent's answer and the proof in place: its exit code and output."""
+        printed = StringIO()
+        with mock.patch.object(whetstone, "recorded", return_value=NONCE), \
+                mock.patch.object(whetstone.lockdown, "tmpdir_errors", return_value=[]), \
+                mock.patch.object(whetstone, "canary_proof", return_value=(NONCE + "\n", [])), \
+                mock.patch.object(whetstone.runstate, "find", return_value=(self.rec(), None)), \
+                mock.patch.object(whetstone.runstate, "answer", return_value=report), \
+                mock.patch.object(whetstone.runstate, "denied", return_value=[]), \
+                redirect_stdout(printed), redirect_stderr(StringIO()), self.assertRaises(SystemExit) as done:
+            whetstone.canary_check()
+        return done.exception.code, json.loads(printed.getvalue())
+
+    def test_the_canary_check_passes_only_on_the_gates_records(self):
+        code, doc = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("left no record", doc["error"])
+        self.log(session="s1", event="UserPromptSubmit", agent="canary")
+        self.log(session="s1", event="PreToolUse", agent="canary", allowed=True)
+        self.assertEqual(self.check(), (0, {"valid": True, "protected_paths_checked": len(EXPECTED),
+                                            "network": "closed"}))
+
+    def test_an_agent_that_did_not_report_is_named_before_the_gate(self):
+        code, doc = self.check((None, "it exited with code 1"))
+        self.assertEqual(code, 1)
+        self.assertIn("did not report: it exited with code 1", doc["error"])
 
 
 class Script(unittest.TestCase):

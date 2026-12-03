@@ -41,8 +41,9 @@ signed it, the interactive Design mode plans the design from it with you (see
 8. **sign**: the run ends by naming `freeze.py sign <feature>`. Stage the intent
    (`git add specs/intent/<feature>`) and sign: run it yourself, with `!` in Claude
    Code or in a terminal, or tell your session `sign <feature>`. No planning agent
-   may run it, and the tool gate lets your session run it only when your latest
-   message names the feature.
+   may run it, and the tool gate lets your session run it only with the Bash tool, in
+   its one form, from the project root, when the message you typed to start the turn
+   asks for it.
 
 After every headless step, `lane.py` checks what it changed: an agent may change
 only the run's own state, and the critique also its report folder. Anything else
@@ -99,8 +100,10 @@ the start can point the run at another folder.
 
 `resume` stops after 3 failed resumes in a row at one step, or 20 in the run, and
 says to hand the run to you. `resume <run id> --after-person` runs it once anyway
-and starts both counts again. The counts live in the run's `drive.jsonl`, which
-your session can write: this guards against a loop, not against tampering.
+and starts both counts again. The counts live in the run's `drive.jsonl`, a plain
+file: your session's file tools are denied it and the gate's rules forbid it, but a
+command the gate lets through, or you, can still write it. This guards against a
+loop, not against tampering.
 
 The report `drive.py` prints names the file a paused gate shows (`show`), whether
 a failed check found open clarification markers (`open_markers`), the close a
@@ -284,9 +287,11 @@ text and the code, as you would.
 - From a design run, the design folder, uncommitted: `requirements.md`,
   `research.md`, `plan.md` and `tasks.md`, with whatever else Spec Kit's plan
   writes there (`data-model.md`, `contracts/`, `quickstart.md`).
-- The run's state under `.specify/workflows/runs/<run id>/`: the premise report, the
-  draft (`spec-draft.md`), the ADR check's answer (`adr-check.md`), the critique and
-  lane baselines, and `drive.jsonl`. The install's `.gitignore` already excludes it.
+- The run's state under `.specify/workflows/runs/<run id>/`: the draft
+  (`spec-draft.md`), the ADR check's answer (`adr-check.md`), the critique and lane
+  baselines, and `drive.jsonl`; the premise report is at
+  `.whetstone/runs/<run id>/premise-report.md`. The install's `.gitignore` already
+  excludes both folders.
 
 An Intent mode run points `.specify/feature.json` at the intent folder for grill,
 and removes it at the end. Spec Kit's own scripts record no folder during a run
@@ -327,8 +332,11 @@ it; commit it. The same file sets when the tool gate stops a planning agent:
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
-that call ran, read from the gate's log; when an agent step left the gate no record,
-`drive.py` stops instead, since that agent's calls went unchecked.
+that call ran, read from the gate's log. When a step in which Spec Kit started an
+agent, completed or not, left the gate no record, `drive.py` stops instead, since
+that agent's calls went unchecked. Each call logs its run tag in `drive.jsonl`
+before it runs specify, so a step a call ran but never checked, because that call
+ended first, is checked by the next one.
 
 **FREEZE** is your sign-off. From the project root:
 
@@ -460,8 +468,8 @@ the scenarios, criteria or ADRs it serves, such as `Serves: AS-001, SC-002` or
 - **Writes:** `idea.md` in `spec_dir` on a new scope, and `spec.md` there on
   `no spec needed`; `.specify/feature.json` while the run lasts. In the run's folder
   under `.specify/workflows/runs/<run id>/`: the draft, the ADR check's answer, the
-  critique and lane baselines, and `drive.jsonl`, beside the premise report the
-  skill writes. The critique writes its report under
+  critique and lane baselines, and `drive.jsonl`; the skill writes the premise report
+  to `.whetstone/runs/<run id>/premise-report.md`. The critique writes its report under
   `specs/design/<feature>/critiques/`. You write `spec.md`, `criticise.md`, the
   ADRs and FREEZE.
 - **Design mode inputs** (`specify workflow run whetstone-design`, which `drive.py`

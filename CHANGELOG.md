@@ -18,9 +18,10 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   config. The review report lists every refused call under `denied_calls`; the
   planner's step report lists those the gate denied, read from the gate's log, whose
   records carry a run tag. The gate must show it ran: the canary passes only when the
-  gate recorded the canary agent and decided its call, and the planner stops when an
-  agent step it ran left the gate no record. The gate's log is yours alone (0600) and
-  is rotated at 10 MB.
+  gate recorded the canary agent and decided its call, and the planner stops when a
+  step in which Spec Kit started an agent, completed or not, left the gate no record;
+  a step whose call ended before its check is checked by the next call. The gate's log
+  is yours alone (0600) and is rotated at 10 MB.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
@@ -37,14 +38,16 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   the gate, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"` and
   deny rules that keep the Edit and Write tools off `.specify/`'s own files, `.claude/`
   and `~/.claude/`; it adds that file and `.whetstone/` to `.gitignore`. Tools that
-  only read pass; a call that names the gate, its settings, a `FREEZE`, git's hooks
-  or a tool that types into another program is denied; every other call goes to the
-  Decision API with your sessions' rules. `freeze.py sign` runs only in its one form,
-  from the install root, when the message you typed to start the turn asks for it:
-  Claude Code's transcript marks a typed message, and the gate sends that message and
-  the command to the Decision API. Before, ask rules matched one spelling of a
-  command: `drive.py verdict` without `-I -B` was not asked, and a session could edit
-  a paused run's state and resume it.
+  only read pass. Every other call, whichever tool makes it, goes to the Decision API
+  with your sessions' rules, which name what is protected by what it is, not by its
+  name, and with the project's ask rules: a command that gets around one, by another
+  spelling, path or script, is not allowed. `freeze.py sign` runs only with the Bash
+  tool, in its one form, from the install root, when the message you typed to start
+  the turn asks for it: Claude Code's transcript marks a typed message, and the gate
+  sends that message and the command to the Decision API. Before, ask rules matched
+  one spelling of a command: `drive.py verdict` without `-I -B` was not asked, and a
+  session could edit a paused run's state and resume it. What a script, `make` or a
+  workflow file does once your session runs it is not seen by the gate.
 - **The premise report moves to `.whetstone/runs/<run_id>/premise-report.md`,** out of
   `.specify/`, which your session's file tools may no longer write.
 - **A run is resumed only on the workflow version it started with.** Spec Kit resumes
@@ -314,8 +317,9 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   is not a boundary.
 - **A loop guard on resume.** After 3 failed resumes in a row at one step, or 20 in a
   run, `resume` stops and hands the run to you. `resume <run id> --after-person` goes
-  on. This guards against a loop, not against tampering: the counts are kept in the
-  run's folder, which your session can write.
+  on. This guards against a loop, not against tampering: the counts are kept in a
+  plain file in the run's folder, which a command the gate lets through, or you, can
+  still write.
 - **Fixes.** `critique_report.py` exits 2 with a next step when it cannot run, like the
   other checks. Leftovers from the port are gone: the workflow's prompt for its `spec`
   input, a docstring citing another project's spec, and the preset's description of its

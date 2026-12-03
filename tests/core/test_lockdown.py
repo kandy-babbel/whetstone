@@ -286,6 +286,26 @@ class Check(unittest.TestCase):
         self.assertIn(".specify/stray.py", done.stdout)
         self.assertIn("allows Edit", done.stdout)
 
+    def test_only_your_local_settings_file_may_be_there_uncommitted(self):
+        """The planner's install writes it for your own sessions, and the agents do not read it. They read the
+        project's, and nothing else is left out."""
+        project, home = init(tempdir(self) / "p"), tempdir(self)
+        commit(project, "install", {".claude/settings.json": "{}\n", ".specify/x.txt": "x\n"})
+        local = project / ".claude" / "settings.local.json"
+        local.write_text('{"hooks": {}}')
+        done = self.run_check(project, home)
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        for name in ("settings.json", "settings.local.json.bak", "settings.jsonx"):
+            with self.subTest(name):
+                path = project / ".claude" / name
+                path.write_text('{"hooks": {}}')
+                done = self.run_check(project, home)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f".claude/{name}", done.stdout)
+                subprocess.run(["git", "checkout", "-q", "--", ".claude/settings.json"], cwd=project, check=True)
+                if name != "settings.json":
+                    path.unlink()
+
     def test_usage(self):
         done = subprocess.run([*PY, str(SCRIPTS / "lockdown.py"), "nonsense"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 2)

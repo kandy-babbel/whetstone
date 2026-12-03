@@ -436,14 +436,10 @@ def canary_check():
         fail("; ".join(errors))
     proof, proofs = canary_proof(nonce)
     rec, err = runstate.find(command=CANARY_COMMAND, args=nonce)
-    if rec:
-        problem = canary_gated(rec)
-        if problem:
-            fail(problem)
     doc, err = runstate.answer(rec, "the canary") if rec else (None, err)
     if err:
         fail(f"the canary agent did not report: {err}{canary_refused()}")
-    problem = canary_verdict(doc, nonce, expected, proof)
+    problem = canary_gated(rec) or canary_verdict(doc, nonce, expected, proof)
     if problem:
         fail(problem + canary_refused())
     lockdown.remove_leaked(proofs)

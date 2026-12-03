@@ -4,8 +4,9 @@ Whetstone only reads a repository. Its agents run in Claude Code's sandbox with 
 read-only (the flags in SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag
 and no settings key but the ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run
 state. Before every tool call, the tool gate (gate.py, a hook in the flags) asks the Decision API whether the agent's
-permission allows it. Claude Code reads no settings file of yours (`--setting-sources project`), only the project's
-.claude/settings.json, whose hooks run beside the gate; list settings merge across it and the flags, so
+permission allows it. Of the settings files `--setting-sources` picks from, Claude Code reads only the project's
+.claude/settings.json, whose hooks run beside the gate (managed settings, which your organization may set, load too,
+unchecked); list settings merge across it and the flags, so
 `settings_source_errors` refuses the keys in it that would let agents write more. The deterministic steps execute
 nothing from the repository: they run with Python isolated (`python3 -I`, `uv run --isolated --no-config
 --no-project`), call git apart from your environment (`git_cmd`, `git_env`: see GIT_ENV), and show agent text to
@@ -35,8 +36,9 @@ REQUIRED_CLAUDE_MD_EXCLUDES = ("**/CLAUDE.md", "**/CLAUDE.local.md")
 # --allowedTools, --mcp-config, --plugin-dir and --permission-prompt-tool would each widen what an agent may do.
 FLAGS = {"--permission-mode": True, "--no-session-persistence": False, "--strict-mcp-config": False,
          "--output-format": True, "--settings": True, "--setting-sources": True}
-# Claude Code reads the project's settings file and no other: Whetstone's agents are the project's skills, which it
-# loads only with that source. Your own settings file and the project's local one are not read.
+# Of the sources this picks from, Claude Code reads the project's settings file only: Whetstone's agents are the
+# project's skills, which it loads only with that source. Your own settings file and the project's local one are not
+# read; managed settings load too, unchecked.
 SETTING_SOURCES = "project"
 REQUIRED_FLAGS = ("--no-session-persistence", "--strict-mcp-config")
 FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--dangerously-disable-sandbox")

@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-03T12:33:56Z",
+ "updated_at": "2026-12-03T14:07:05Z",
  "bundles": {
   "whetstone": {
    "id": "whetstone",
@@ -109,7 +109,7 @@
    "author": "Kirill Andriychuk",
    "license": "MIT",
    "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-planner-0.10.0.zip",
-   "sha256": "e02e1141a407cbcdcaedbe8e00e57f1f0f1cf6e6f1c30a4ae79098631c27a959",
+   "sha256": "d93e0fded02b8b60c4ef5f20a4b4ba7fba9d15916071bdffdf91bc59a4667f45",
    "requires": {
     "speckit_version": ">=1.3.3"
    },

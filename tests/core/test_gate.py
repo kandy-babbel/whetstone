@@ -2,6 +2,7 @@
 failure is a "no". The Decision API is a local stand-in here."""
 import json
 import os
+import shutil
 import stat
 import subprocess
 import threading
@@ -19,6 +20,13 @@ import whetstone
 from gitfixture import tempdir
 
 PLAN_GATE = REPO / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
+ASKED = ["Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)",
+         "Bash(specify workflow resume *)"]
+
+
+def project_settings(root, asked=ASKED):
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"ask": asked, "deny": ["x"]}}))
 
 
 class StandIn(BaseHTTPRequestHandler):
@@ -69,6 +77,7 @@ class Gate(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.config, self.root = gate.CONFIG, gate.ROOT
+        project_settings(self.root)
         self.state = tempdir(self)
         self.env = {"XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": "k", "TMPDIR": "/tmp/whet.abc",
                     "SPECIFY_FEATURE_DIRECTORY": "specs/design/7-new"}
@@ -266,8 +275,8 @@ class Gate(unittest.TestCase):
         self.row("SECRET MESSAGE")
         self.assertIsNone(self.call("git status", mode="you"))
         state = StandIn.sent[-1][1]["state"]
-        self.assertEqual((state["agent"], state["permission"], state["tool"], state["cwd"]),
-                         ("you", gate.YOU, "Bash", str(self.root)))
+        self.assertEqual((state["agent"], state["permission"], state["asked"], state["tool"], state["cwd"]),
+                         ("you", gate.YOU, ASKED, "Bash", str(self.root)))
         self.assertNotIn("SECRET MESSAGE", json.dumps(StandIn.sent))
         StandIn.answer = allowed("not_allowed")
         for _ in range(5):
@@ -275,29 +284,39 @@ class Gate(unittest.TestCase):
             self.assertTrue(denied(out))
             self.assertNotIn("continue", out)
 
-    def test_your_calls_that_name_what_the_gate_guards_are_denied_without_asking(self):
-        for tool, data in (("Bash", {"command": "cat > .claude/settings.local.json"}),
-                           ("Bash", {"command": "rm ~/.local/state/whetstone/gate/sessions/x"}),
-                           ("Bash", {"command": "cp x .specify/extensions/whetstone-plan/scripts/gate.py"}),
-                           ("Bash", {"command": "touch specs/intent/7-new/FREEZE"}),
-                           ("Bash", {"command": "git config core.hooksPath /tmp/h"}),
-                           ("Bash", {"command": "tmux send-keys -t 1 'sign 7-new' Enter"}),
-                           ("Bash", {"command": "xdotool type yes"}),
-                           ("Write", {"file_path": "/p/.claude/settings.json", "content": "{}"}),
-                           ("Edit", {"file_path": "/p/.git/hooks/pre-commit"}),
-                           ("NotebookEdit", {"notebook_path": "/p/specs/intent/7-new/FREEZE"})):
-            with self.subTest(data):
+    def test_every_call_of_yours_that_may_change_something_is_judged_by_what_it_does(self):
+        """No list of names or tools decides: a shell command from any tool, a file tool, or one never seen before."""
+        StandIn.answer = allowed("not_allowed")
+        for tool, data in (("Bash", {"command": "cat > .cl''aude/settings.local.json"}),
+                           ("Monitor", {"command": "tmux send -t 1 'sign 7-new' Enter"}),
+                           ("PowerShell", {"command": "Remove-Item specs/intent -Recurse"}),
+                           ("Write", {"file_path": "/p/.git//hooks/pre-commit", "content": "x"}),
+                           ("SomeNewTool", {"anything": 1})):
+            with self.subTest(tool):
+                StandIn.sent = []
                 out = self.call(mode="you", tool=tool, data=data)
-                self.assertTrue(denied(out))
-                self.assertIn("may not touch", out["hookSpecificOutput"]["permissionDecisionReason"])
+                self.assertIn("permission does not allow", out["hookSpecificOutput"]["permissionDecisionReason"])
+                [(_, body)] = StandIn.sent
+                self.assertEqual((body["state"]["tool"], body["state"]["input"], body["state"]["permission"]),
+                                 (tool, data, gate.YOU))
+
+    def test_without_the_projects_ask_rules_your_calls_are_not_judged(self):
+        for text in (None, "not json", json.dumps({"permissions": {"ask": "x"}})):
+            with self.subTest(text):
+                path = self.root / ".claude" / "settings.json"
+                path.unlink(missing_ok=True)
+                if text is not None:
+                    path.write_text(text)
+                with self.assertRaises((OSError, ValueError)):
+                    self.call("git status", mode="you")
         self.assertEqual(StandIn.sent, [])
 
     def sign(self, command=f"{gate.SIGN} 7-new", **fields):
         return self.call(command, mode="you", **fields)
 
     def test_a_sign_you_typed_asks_whether_your_message_asks_for_it(self):
-        self.row("Freeze the specs for 7-new")
         self.row([{"type": "tool_result", "content": "x"}], content=[{"type": "tool_result", "content": "x"}])
+        self.row("Freeze the specs for 7-new")
         StandIn.answer = allowed("yes")
         self.assertIsNone(self.sign())
         [(_, body)] = StandIn.sent
@@ -325,18 +344,30 @@ class Gate(unittest.TestCase):
         self.assertIsNone(self.sign(prompt_id="p2"))
         self.assertEqual(len(StandIn.sent), 1)
 
-    def test_a_sign_is_taken_only_in_its_one_spelling_from_the_root(self):
+    def test_a_sign_is_taken_only_in_its_one_spelling_with_the_bash_tool_from_the_root(self):
         self.row("sign 7-new")
-        for command, cwd in ((f"{gate.SIGN} 7-new; touch x", self.root), (f"{gate.SIGN} 7-new && true", self.root),
-                             (f"python3 .specify/extensions/whetstone-plan/scripts/freeze.py sign 7-new", self.root),
-                             (f"{gate.SIGN} ../7-new", self.root), (f"cd /x && {gate.SIGN} 7-new", self.root),
-                             (f"{gate.SIGN} 7-new", self.root / "specs"), (f"{gate.SIGN} 7-new", "")):
-            with self.subTest(command=command, cwd=cwd):
-                out = self.sign(command, cwd=str(cwd))
-                self.assertIn("signed only as", out["hookSpecificOutput"]["permissionDecisionReason"])
+        for tool, command, cwd in (
+                ("Bash", f"{gate.SIGN} 7-new; touch x", self.root), ("Bash", f"{gate.SIGN} 7-new && true", self.root),
+                ("Bash", "python3 .specify/extensions/whetstone-plan/scripts/freeze.py sign 7-new", self.root),
+                ("Bash", f"{gate.SIGN} ../7-new", self.root), ("Bash", f"cd /x && {gate.SIGN} 7-new", self.root),
+                ("Bash", f"{gate.SIGN} 7-new", self.root / "specs"), ("Bash", f"{gate.SIGN} 7-new", ""),
+                ("Monitor", f"{gate.SIGN} 7-new", self.root), ("PowerShell", f"{gate.SIGN} 7-new", self.root)):
+            with self.subTest(tool=tool, command=command, cwd=cwd):
+                out = self.call(command, mode="you", tool=tool, cwd=str(cwd))
+                self.assertIn("signed only with the Bash tool", out["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertEqual(StandIn.sent, [])
-        self.assertIsNone(gate.SIGNS.search(f"python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py "
-                                            "check 7-new-design"))
+
+    def test_a_feature_named_with_sign_is_no_sign(self):
+        check = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py check"
+        for command in (f"{check} 7-new-design", f"{check} 42-sign-in", f"{check} 7-user-sign-up --at HEAD"):
+            with self.subTest(command):
+                self.assertIsNone(gate.SIGNS.search(command))
+                StandIn.sent = []
+                self.assertIsNone(self.call(command, mode="you"))
+                self.assertEqual(StandIn.sent[0][1]["questions"], gate.QUESTION)
+        for command in (f"{gate.SIGN} 7-new", 'freeze.py "sign" 7-new', "freeze.py\nsign 7-new"):
+            with self.subTest(command):
+                self.assertIsNotNone(gate.SIGNS.search(command))
 
     # The log, and the script.
 
@@ -354,6 +385,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(found[2]["agent"], "shim-check")
         self.assertIn("permission does not allow", found[2]["why"])
         self.assertEqual([e["agent"] for e in gate.records(self.env, "r2")], ["unknown"])
+        self.assertEqual(len(gate.records(self.env, {"r1", "r2"})), 4)
 
     def test_the_log_is_rotated_and_read_whole(self):
         self.env[gate.RUN_ENV] = "r1"
@@ -364,6 +396,14 @@ class Gate(unittest.TestCase):
         self.assertTrue((self.state / "whetstone" / "gate" / "log.1.jsonl").exists())
         self.assertEqual(len(gate.records(self.env, "r1")), 3)
 
+    def test_a_line_cut_off_midway_does_not_take_the_next_record_with_it(self):
+        self.env[gate.RUN_ENV] = "r1"
+        self.start("/speckit-whetstone-shim-check-run")
+        with (self.state / "whetstone" / "gate" / "log.jsonl").open("a") as log:
+            log.write('{"run": "r1", "event": "PreTo')
+        self.call()
+        self.assertEqual([e["event"] for e in gate.records(self.env, "r1")], ["UserPromptSubmit", "PreToolUse"])
+
     def test_a_decision_that_cannot_be_logged_is_a_denial(self):
         self.start("/speckit-whetstone-shim-check-run")
         (self.state / "whetstone" / "gate" / "log.jsonl").unlink()
@@ -373,8 +413,8 @@ class Gate(unittest.TestCase):
 
     def run_gate(self, mode, kind, event, **env):
         return subprocess.run([*PY, str(SCRIPTS / "gate.py"), mode, kind], input=event, capture_output=True,
-                              text=True, env={**os.environ, "XDG_STATE_HOME": str(self.state), "HOME": str(self.state),
-                                              **env})
+                              text=isinstance(event, str),
+                              env={**os.environ, "XDG_STATE_HOME": str(self.state), "HOME": str(self.state), **env})
 
     def test_the_script_fails_closed_and_logs_it(self):
         """A call it cannot judge is denied, logged and counted; a prompt it cannot read is blocked."""
@@ -388,10 +428,11 @@ class Gate(unittest.TestCase):
         self.assertEqual(json.loads((sessions / "agent-s9.json").read_text())["in_all"], 1)
         for path in (self.state / "whetstone", self.state / "whetstone" / "gate" / "log.jsonl"):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0, path)
-        for text in ("not json", "[]", b"\xff".decode("latin-1")):
+        for text, why in (("not json", "JSONDecodeError"), ("[]", "not a JSON object"),
+                          (b"\xff", "UnicodeDecodeError")):
             with self.subTest(text):
                 done = self.run_gate("you", "PreToolUse", text)
-                self.assertTrue(denied(json.loads(done.stdout)), done.stderr)
+                self.assertIn(why, json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
         done = self.run_gate("agent", "UserPromptSubmit", json.dumps({"hook_event_name": "UserPromptSubmit"}))
         self.assertEqual(done.returncode, 2, done.stderr)
         done = self.run_gate("agent", "UserPromptSubmit", "not json")
@@ -400,6 +441,33 @@ class Gate(unittest.TestCase):
             with self.subTest(args):
                 done = subprocess.run([*PY, str(SCRIPTS / "gate.py"), *args], input=b"{}", capture_output=True)
                 self.assertEqual(done.returncode, 2)
+
+    def test_the_installed_gate_takes_a_sign_from_the_projects_root_only(self):
+        """Where the install puts it, the gate finds the project's root, and its ask rules, from its own path."""
+        project = tempdir(self)
+        script = project / ".specify" / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
+        script.parent.mkdir(parents=True)
+        shutil.copy(SCRIPTS / "gate.py", script)
+        (project / "specs").mkdir()
+        transcript = project / "t.jsonl"
+        transcript.write_text("")
+        for command, cwd, why in ((f"{gate.SIGN} 7-new", project, "one the person typed"),
+                                  (f"{gate.SIGN} 7-new", project / "specs", "signed only with the Bash tool"),
+                                  ("git status", project, "FileNotFoundError")):
+            with self.subTest(command=command, cwd=cwd.name):
+                event = {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash",
+                         "tool_input": {"command": command}, "cwd": str(cwd), "transcript_path": str(transcript),
+                         "prompt_id": "p1"}
+                done = subprocess.run([*PY, str(script), "you", "PreToolUse"], input=json.dumps(event),
+                                      capture_output=True, text=True,
+                                      env={**os.environ, "XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": ""})
+                self.assertIn(why, json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"])
+        project_settings(project)
+        self.assertIn("TYPESAFE_API_KEY is not set", json.loads(subprocess.run(
+            [*PY, str(script), "you", "PreToolUse"], input=json.dumps({**event, "cwd": str(project)}),
+            capture_output=True, text=True, env={**os.environ, "XDG_STATE_HOME": str(self.state),
+                                                 "TYPESAFE_API_KEY": ""}).stdout)["hookSpecificOutput"][
+            "permissionDecisionReason"])
 
     def test_whetstone_core_and_whetstone_plan_ship_the_same_gate(self):
         self.assertEqual((SCRIPTS / "gate.py").read_bytes(), PLAN_GATE.read_bytes())

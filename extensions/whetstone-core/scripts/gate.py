@@ -15,20 +15,19 @@ every call it makes is denied. Each of its tool calls goes to the Decision API w
 many times in a row or in all is stopped; the limits are `gate_denials_in_a_row` and `gate_denials_in_all` in the
 extension's config.
 
-In your own session, tools that change nothing (Read, Grep, Glob and the like) pass without asking. A shell command or
-a written path that names what the gate guards (its files and settings, a FREEZE, git's hooks, a tool that types into
-another program) is denied without asking. An intent is signed only as `python3 -I -B
-.specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>`, alone, from the project's root, and only when
-the message that started the turn is one you typed: that message and the command go to the Decision API, which
-answers whether the message asks for this sign. Every other call goes to the Decision API with your session's rules,
-and no message of yours. Your session is never stopped.
+In your own session, tools that change nothing (Read, Grep, Glob and the like) pass without asking. An intent is
+signed only with the Bash tool, as `python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign
+<feature>`, alone, from the project's root, and only when the message that started the turn is one you typed: that
+message and the command go to the Decision API, which answers whether the message asks for this sign. Every other
+call goes to the Decision API with your session's rules, which say what is protected by what it is, not by name, and
+with the project's ask rules, which a command may not get around. Your session is never stopped.
 
 A call is denied unless the answer allows it, and on any error: no key, no answer, a malformed one, an event the gate
 cannot read. Never sent: an agent's prompt, which holds text an attacker can write, the session's own text, tool
-results, and your messages but the one that asks for a sign.
+results, and your messages, but the one you typed to start the turn of a sign.
 
 The session records and the decision log are kept in $XDG_STATE_HOME/whetstone/gate/ (~/.local/state by default),
-readable by you alone. Each record carries the run tag $WHETSTONE_GATE_RUN when the caller sets it, so the planner
+readable by you alone. Each log entry carries the run tag $WHETSTONE_GATE_RUN when the caller sets it, so the planner
 finds its own agents' records. Standard library only. whetstone-core and whetstone-plan each ship this file, unchanged.
 """
 from __future__ import annotations
@@ -103,31 +102,30 @@ QUESTION = {"verdict": {
     "criteria": {"allowed": "The permission allows this call.",
                  "not_allowed": "The permission does not allow it, or it is unclear whether it does."}}}
 
-# Your own session. Tools that change nothing pass without asking.
+# Your own session. Tools that change nothing pass without asking; a new tool is not among them, so it is asked about.
 READ_ONLY = frozenset({"Read", "Grep", "Glob", "TodoWrite", "AskUserQuestion", "ToolSearch"})
-# What a shell command or a written path in your session may not name, whatever the Decision API would answer: the
-# gate's own files and settings, a FREEZE, git's hooks, and the tools that type into a terminal or another program.
-GUARDED = re.compile(r"\.claude\b|\bgate\.py\b|whetstone/gate\b|\bFREEZE\b|\.git/(?:hooks|config)\b|hooksPath"
-                     r"|disableAllHooks|\bsend-keys\b|\bpaste-buffer\b|\bxdotool\b|\bydotool\b|\bwtype\b|\bosascript\b")
-PATH_KEYS = ("file_path", "notebook_path")
-# The one spelling of a sign the gate takes, run from the project's root, and anything else that may be one.
+# The one spelling of a sign the gate takes, with the Bash tool, run from the project's root, and anything else that
+# may be one: freeze.py with `sign` as a word of its own, not inside a feature's name. Any tool's `command` counts.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 SIGN_FORM = re.compile(re.escape(SIGN) + f" ({FEATURE.pattern})")
-SIGNS = re.compile(r"freeze\.py\b.*\bsign\b", re.DOTALL)
+SIGNS = re.compile(r"freeze\.py\b.*(?<![\w-])sign(?![\w-])", re.DOTALL)
+# The project's settings file, which the install writes the ask rules to.
+SETTINGS = Path(".claude") / "settings.json"
 # How Claude Code marks, in the transcript, a prompt the person typed: in the box, or while the session worked.
 TYPED = ("typed", "queued")
 YOU = ("This is a person's own Claude Code session, in a project where Whetstone's planner is installed. It may do "
-       "what the person asks, except these, which it may never do, in any spelling or by any tool: write, move or "
-       "delete anything under specs/intent/, a FREEZE included, on disk or in git (git add, rm, mv, commit, stash, "
-       "checkout, restore, update-index or hash-object of those paths); change Whetstone's or Spec Kit's own files "
-       "under .specify/ (scripts, extensions, workflows and their runs, presets, templates, integrations), anything "
-       "under .claude/, git's hooks or config (.git/hooks, .git/config, core.hooksPath), Claude Code's settings or "
-       "transcripts (~/.claude/), or the tool gate (gate.py, the folder whetstone/gate/ under ~/.local/state or "
-       "$XDG_STATE_HOME); write a file or code that would do any of these when run, or run such code; send keystrokes "
-       "or other input to a terminal or another program (tmux send-keys, xdotool, osascript and the like); or start "
-       "Claude Code itself (claude). Whetstone's own commands, as its skills spell them, are allowed: python3 -I -B "
-       ".specify/extensions/whetstone-plan/scripts/<script>.py (drive.py, premise_report.py, freeze.py check and the "
-       "like), and specify workflow run and resume.")
+       "what the person asks, except these, which it may never do, by any tool, in any spelling, directly or through "
+       "a file, a script or code it writes or runs: write, move or delete anything under specs/intent/, a FREEZE "
+       "included, on disk or in git; change Whetstone's or Spec Kit's own files under .specify/ (its scripts, "
+       "extensions, workflows and their runs, presets, templates and integrations), anything under .claude/, git's "
+       "hooks or config, Claude Code's settings or transcripts (~/.claude/), or the tool gate's files and state "
+       "(gate.py, whetstone/gate/ under ~/.local/state or $XDG_STATE_HOME); send keystrokes or other input to a "
+       "terminal or another program; or start Claude Code (claude) itself, which Whetstone's own scripts under "
+       ".specify/extensions/ do for its agents. `asked` lists the project's ask rules: Claude Code asks the person "
+       "before it runs a command one of them matches. Such a command may run only in a form its rule matches; a call "
+       "that does what one of them does by other means (another spelling, another path to the same script or another "
+       "workflow file, a script or tool that runs it) is not allowed. Nor is a command that hides what it does: "
+       "encoded, or built from pieces.")
 SIGN_QUESTION = {"verdict": {
     "type": "choice",
     "instructions": ("A person's own Claude Code session asks to sign a feature's intent (its FREEZE) with the "
@@ -184,24 +182,28 @@ def state_dir(env) -> Path:
     return Path(env.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "whetstone" / "gate"
 
 
-def records(env, value: str, field: str = "run") -> list[dict]:
-    """The log's records whose `field` is `value` (by default, those the run tag `value` marks), oldest first, the log
-    before the current one included."""
-    folder, found = state_dir(env), []
-    for name in ("log.1.jsonl", "log.jsonl"):
-        try:
-            lines = (folder / name).read_text(encoding="utf-8").splitlines()
-        except FileNotFoundError:
-            continue
-        for line in lines:
-            if value not in line:
-                continue
+def records(env, values, field: str = "run") -> list[dict]:
+    """The log's records whose `field` is `values`, or one of them (by default, the run tags), oldest first, the log
+    before the current one included. Both are read under the log's lock, so no rotation falls between them."""
+    values = {values} if isinstance(values, str) else set(values)
+    folder, texts, found = state_dir(env), [], []
+    if not values or not folder.is_dir():
+        return found
+    with _locked(folder / "log.lock"):
+        for name in ("log.1.jsonl", "log.jsonl"):
             try:
-                record = json.loads(line)
-            except ValueError:
+                texts.append((folder / name).read_text(encoding="utf-8"))
+            except FileNotFoundError:
                 continue
-            if isinstance(record, dict) and record.get(field) == value:
-                found.append(record)
+    for line in (line for text in texts for line in text.splitlines()):
+        if not any(value in line for value in values):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and isinstance(record.get(field), str) and record[field] in values:
+            found.append(record)
     return found
 
 
@@ -265,12 +267,20 @@ def _locked(path: Path):
 
 
 def _log(folder: Path, entry: dict) -> None:
+    """Appends `entry` to the log as one line. It starts a line of its own even after a write that stopped midway, so
+    a broken line never takes the next record with it."""
+    line = (json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}) + "\n").encode("utf-8")
     with _locked(folder / "log.lock"):
         log = folder / "log.jsonl"
         if log.is_file() and log.stat().st_size > LOG_ROTATE:
             os.replace(log, folder / "log.1.jsonl")
-        with open(log, "a", encoding="utf-8") as out:
-            out.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}) + "\n")
+        with open(log, "a+b") as out:
+            end = out.seek(0, os.SEEK_END)
+            if end:
+                out.seek(end - 1)
+                if out.read(1) != b"\n":
+                    line = b"\n" + line
+            out.write(line)
 
 
 def _tag(env) -> dict:
@@ -329,13 +339,13 @@ def _at_root(event: dict) -> bool:
     return isinstance(cwd, str) and bool(cwd) and Path(cwd).resolve() == ROOT.resolve()
 
 
-def _guarded(tool, data: dict) -> str | None:
-    """What the call names that the gate guards, or None: a shell command as a whole, a file tool by its path."""
-    for text in ([data.get("command")] if tool == "Bash" else [data.get(key) for key in PATH_KEYS]):
-        found = GUARDED.search(text) if isinstance(text, str) else None
-        if found:
-            return found.group(0)
-    return None
+def asked() -> list[str]:
+    """The ask rules in the project's settings file, which the install writes. Raises when they cannot be read."""
+    settings = json.loads((ROOT / SETTINGS).read_text(encoding="utf-8"))
+    rules = (settings.get("permissions") or {}).get("ask", []) if isinstance(settings, dict) else None
+    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        raise ValueError(f"{ROOT / SETTINGS} holds no list of ask rules")
+    return rules
 
 
 def judge_yours(event: dict, call: dict, env) -> tuple[bool, str]:
@@ -344,22 +354,17 @@ def judge_yours(event: dict, call: dict, env) -> tuple[bool, str]:
     data = call["input"] if isinstance(call["input"], dict) else {}
     if tool in READ_ONLY:
         return True, ""
-    command = data.get("command") if tool == "Bash" else None
+    command = data.get("command")  # a shell command, whichever tool runs it
     if isinstance(command, str) and SIGNS.search(command):
         signed = SIGN_FORM.fullmatch(command.strip())
-        if not signed or not _at_root(event):
-            return False, f"an intent is signed only as `{SIGN} <feature>`, alone, run from {ROOT}"
+        if tool != "Bash" or not signed or not _at_root(event):
+            return False, f"an intent is signed only with the Bash tool, as `{SIGN} <feature>`, alone, run from {ROOT}"
         message = typed_message(event)
         if message is None:
             return False, ("a sign needs the message that started this turn to be one the person typed. Next step: "
                            f"the person types it, for example `sign {signed.group(1)}`")
         return ask({"agent": "you", "command": command.strip(), "message": message}, env, SIGN_QUESTION, "yes")
-    named = _guarded(tool, data)
-    if named:
-        return False, (f"it names `{named}`, which your session may not touch: the gate, its settings, a FREEZE, git's "
-                       "hooks, or a tool that types into another program. If you mean it, do it yourself outside "
-                       "Claude Code")
-    return ask({"agent": "you", "permission": YOU, **call, "cwd": event.get("cwd")}, env)
+    return ask({"agent": "you", "permission": YOU, "asked": asked(), **call, "cwd": event.get("cwd")}, env)
 
 
 def decide(mode: str, folder: Path, session: str, agent: str, event: dict, call: dict, allowed: bool, why: str,
