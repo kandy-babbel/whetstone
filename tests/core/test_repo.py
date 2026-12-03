@@ -92,7 +92,7 @@ class Setup(unittest.TestCase):
         env = {k: v for k, v in GIT_ENV.items() if k not in ("SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE", "CLAUDE_CONFIG_DIR")}
         return {**env, lockdown.ENV: lockdown.EXTRA_ARGS, "TMPDIR": str(tmpdir(self)),
                 "PYTHONPYCACHEPREFIX": str(tempdir(self)), "HOME": str(tempdir(self)), "WHETSTONE_RUN_ID": "test-run",
-                "WHETSTONE_TRIAGE": "t=false"}
+                "TYPESAFE_API_KEY": "test-key"}
 
     def whetstone(self, project, command, env):
         script = ".specify/extensions/whetstone-core/scripts/whetstone.py"
@@ -150,17 +150,47 @@ class Setup(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("the working tree changed during the run", done.stderr)
 
-    def test_setup_refuses_a_widening_settings_file(self):
+    def test_setup_refuses_files_a_branch_commits_under_whetstones_state(self):
+        """Ignored is not untracked: a compiled script, a claim cache or a ledger a branch commits there would be
+        trusted as Whetstone's own."""
+        for path in (".review/pyc/x.cpython-313.pyc", ".review/claim-cache.json",
+                     ".specify/workflows/runs/r1/state.json"):
+            with self.subTest(path):
+                project = init(tempdir(self) / "project")
+                commit(project, "base", {"a.py": "a = 1\n"})
+                self.install(project)
+                git(project, "checkout", "-q", "-b", "feature")
+                (project / path).parent.mkdir(parents=True, exist_ok=True)
+                (project / path).write_text("planted\n")
+                git(project, "add", "-f", path)
+                commit(project, "plant", {"a.py": "a = 2\n"})
+                done = self.whetstone(project, "setup", self.env())
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("git tracks files under .review/ or .specify/workflows/runs/", done.stderr)
+                self.assertIn(path, done.stderr)
+
+    def test_setup_refuses_a_widening_project_settings_file(self):
         project = init(tempdir(self) / "project")
         self.install(project)
-        env = self.env()
-        settings = Path(env["HOME"]) / ".claude" / "settings.json"
-        settings.parent.mkdir()
-        settings.write_text(json.dumps({"sandbox": {"filesystem": {"allowWrite": ["/"]}}}))
+        commit(project, "settings", {".claude/settings.json": json.dumps(
+            {"sandbox": {"filesystem": {"allowWrite": ["/"]}}})})
+        done = self.whetstone(project, "setup", self.env())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(".claude/settings.json sets sandbox.filesystem.allowWrite", done.stderr)
+        self.assertFalse((project / ".review").exists())
+
+    def test_setup_needs_the_gates_key_and_readable_stop_limits(self):
+        project = init(tempdir(self) / "project")
+        self.install(project)
+        env = {k: v for k, v in self.env().items() if k != "TYPESAFE_API_KEY"}
         done = self.whetstone(project, "setup", env)
         self.assertEqual(done.returncode, 1)
-        self.assertIn(f"{settings} sets sandbox.filesystem.allowWrite", done.stderr)
-        self.assertFalse((project / ".review").exists())
+        self.assertIn("TYPESAFE_API_KEY is not set", done.stderr)
+        commit(project, "limits", {".specify/extensions/whetstone-core/whetstone-core-config.yml":
+                                   "base_ref: main\ngate_denials_in_a_row: 0\n"})
+        done = self.whetstone(project, "setup", self.env())
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("gate_denials_in_a_row", done.stderr)
 
     def test_setup_refuses_the_0_9_0_flags_naming_the_export(self):
         project = init(tempdir(self) / "project")

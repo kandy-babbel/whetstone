@@ -72,9 +72,10 @@ run on its own needs a `.review/` that no full run owns.
 - `git`, `python3` and `uv` (the core scripts get PyYAML and jsonschema through
   `uv run`). If `uv` comes from proto, the repository must pin it (`uv = "..."` in
   `.prototools`). Otherwise proto cannot choose a version and every core step fails.
-- For triage, `TYPESAFE_API_KEY`. Each blocking finding's evidence, including
-  code excerpts and the configured rule files, goes to api.typesafe.ai. Turn
-  triage off with `--input triage=false` where that is not acceptable.
+- `TYPESAFE_API_KEY`, for every run. The tool gate sends every agent's tool calls,
+  inputs included, to api.typesafe.ai, and triage each blocking finding's evidence,
+  including code excerpts and the configured rule files. Triage can be turned off
+  with `--input triage=false`; the gate cannot.
 
 ## Configuration
 
@@ -89,7 +90,9 @@ overwrites them:
 `install.sh` also adds an ask rule for `specify workflow resume` to
 `.claude/settings.json`; commit it with `.claude/`. The repository README's
 [settings section](../README.md#what-whetstone-requires-of-your-own-settings) says
-which keys in your settings files a run refuses.
+which keys in the project's settings file a run refuses. Set `gate_denials_in_a_row`
+and `gate_denials_in_all` in the core config to change when the tool gate stops an
+agent (3 in a row, 20 in all by default).
 
 ## Run
 
@@ -101,7 +104,7 @@ the harness (the directory that holds `.specify/` and, in the harness layout, th
 clone under `repo/`):
 
 ```bash
-export TYPESAFE_API_KEY=...   # only when triage is on
+export TYPESAFE_API_KEY=...   # every run: the tool gate needs it
 export TMPDIR=$(mktemp -d /tmp/whet.XXXXXX)
 specify workflow run whetstone                      # everything on
 specify workflow run whetstone --input shim_check=false --input triage=false --input claim_check=false
@@ -109,11 +112,13 @@ specify workflow run whetstone --input spec=none     # grade against no spec
 rm -rf "$TMPDIR"
 ```
 
-The run refuses to start without the flags, without `TMPDIR`, with a settings file
-of yours or the project's that widens what agents may write or reach, with a
+The run refuses to start without the flags, without `TMPDIR`, without
+`TYPESAFE_API_KEY`, with a project settings file that widens what agents may write or
+reach, with a
 `TMPDIR` that is not empty, when `.claude/` or `.specify/` differ from `HEAD`, when
 `repo/` is not a plain local clone, when the spec's `FREEZE` is missing or does not
-match, when the spec is not yet approved, when the change edits its own intent, or
+match, when the spec is not yet approved, in a repository when the change edits
+any intent alongside other files, or
 (in a repository) when the change under review touches `.claude/` or `.specify/` and
 `--input allow_protected=true` was not given. It starts with the lockdown canary (a
 short agent run on `haiku`), which also checks that the network is closed. Nothing is

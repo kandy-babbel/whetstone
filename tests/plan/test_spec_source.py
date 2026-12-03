@@ -148,8 +148,8 @@ class ScopeSkill(unittest.TestCase):
         text = squashed(COMMAND)
         done = text.split("**Done.**", 1)[1].split("## Stops", 1)[0]
         self.assertIn("End with `Intent folder: <SPEC_DIR>`", done)
-        self.assertIn("the report's `sign` command, with `!` in front of it in Claude Code, or in a terminal. You never "
-                      "run it", done)
+        self.assertIn("the report's `sign` command, from the project root. They tell you `sign <FEATURE>` and you run "
+                      "it, or they run it themselves, with `!` in front of it in Claude Code, or in a terminal", done)
         self.assertIn("to commit the folder with its FREEZE themselves", done)
         self.assertIn("stage it (`git add <SPEC_DIR>`: `sign` signs what is staged)", done)
         self.assertIn("`/speckit-whetstone-plan-design`", done)
@@ -158,7 +158,10 @@ class ScopeSkill(unittest.TestCase):
 
     def test_the_skill_writes_nothing_in_the_intent_tier_and_never_signs(self):
         text = squashed(COMMAND)
-        self.assertIn("You never write under `specs/intent/` or in an ADR folder, and never run `freeze.py sign`", text)
+        self.assertIn("You never write under `specs/intent/` or in an ADR folder: deny rules keep every agent from them",
+                      text)
+        self.assertIn("You run `freeze.py sign` only when the person's latest message tells you to sign the feature, by "
+                      "name; the tool gate refuses it otherwise.", text)
         self.assertNotIn(f"`{SCRIPT_DIR}freeze.py sign", text)
 
     def test_a_completed_run_has_released_what_stands_in_the_way_of_the_next_review(self):

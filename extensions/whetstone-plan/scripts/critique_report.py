@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Find the critique report this run wrote.
 
-    critique_report.py mark <spec folder> <baseline>   # before the critique step: record the reports already on disk
-    critique_report.py find <spec folder> <baseline>   # after it: print {"path": ...} for the one report that is new
+    critique_report.py mark <design folder> <baseline>   # before the critique step: record the reports already on disk
+    critique_report.py find <design folder> <baseline>   # after it: print {"path": ...} for the one report that is new
 
-A re-scoped spec folder keeps earlier runs' reports, and report names are not guaranteed to sort by
+A re-scoped feature's design folder keeps earlier runs' reports, and report names are not guaranteed to sort by
 run, so the newest name is not evidence of this run's report. The baseline is a file in the run's own
 folder under `.specify/workflows/runs/`: anywhere else under `.specify/` it would be a stray file that
 stops the next Whetstone review, where the review is installed too.
@@ -17,7 +17,7 @@ import os
 import sys
 from pathlib import Path
 
-USAGE = "Usage: critique_report.py mark|find <spec folder> <baseline>"
+USAGE = "Usage: critique_report.py mark|find <design folder> <baseline>"
 
 
 def _reports(feature):
@@ -37,7 +37,7 @@ def mark(feature, baseline):
 
 def find(feature, baseline):
     if not baseline.is_file():
-        sys.exit(f"no {baseline}: the mark step did not run before critique. Next step: rescope the spec folder, "
+        sys.exit(f"no {baseline}: the mark step did not run before critique. Next step: rescope the feature, "
                  "which marks the reports and runs critique again.")
     folder, now = _reports(feature)
     before = json.loads(baseline.read_text())
@@ -45,7 +45,7 @@ def find(feature, baseline):
         raise ValueError(f"{baseline} holds no JSON list")
     new = sorted(now - set(before))
     if not new:
-        sys.exit(f"critique wrote no report under {folder}. Next step: rescope the spec folder, which runs critique "
+        sys.exit(f"critique wrote no report under {folder}. Next step: rescope the feature, which runs critique "
                  "again.")
     if len(new) > 1:
         sys.exit(f"critique wrote {len(new)} reports under {folder}: {', '.join(new)}. Next step: keep the one "

@@ -267,6 +267,7 @@ class Base:
             "a commit that is no id": (re.sub(r'"commit": "[0-9a-f]+"', '"commit": "HEAD"', signed), "`adr.commit`"),
             "a folder that leaves the repository": (signed.replace('"docs/adr"\n', '"../docs/adr"\n'), "`adr.folders`"),
             "a file outside the folders": (signed.replace('"docs/adr/0001-store.md"', '"src.py"'), "`adr.files`"),
+            "a root that is a list": (re.sub(r'"root": "[^"]*"', '"root": ["repo"]', signed), "`adr.root`"),
         }
         for case, (text, said) in cases.items():
             with self.subTest(case):
@@ -398,25 +399,20 @@ class Base:
                 self.assert_problem(self.project.run("check", FEATURE), 1)
                 remove(self.project.freeze)
 
-    def test_changes_to_an_adr_folder_head_does_not_hold_are_refused(self):
+    def test_changes_to_an_adr_folder_head_does_not_hold_are_not_signed(self):
+        """FREEZE pins what HEAD holds: an ADR edited, added or staged but not committed is left out, and signing
+        reads no working tree, so a file only the person's own git ignores cannot make it refuse."""
         adr = self.project.code / "docs" / "adr"
-
-        def stage():
-            (adr / "0004.md").write_text("x\n")
-            git(self.project.code, "add", "docs/adr")
-        for case, make, undo in (
-                ("changed", lambda: (adr / "0001-store.md").write_text("edited\n"),
-                 lambda: git(self.project.code, "checkout", "--", "docs/adr")),
-                ("untracked", lambda: (adr / "0003-new.md").write_text("new\n"),
-                 lambda: (adr / "0003-new.md").unlink()),
-                ("staged", stage, lambda: git(self.project.code, "rm", "-q", "-f", "docs/adr/0004.md"))):
-            with self.subTest(case):
-                make()
-                done = self.project.run("sign", FEATURE)
-                self.assert_unsigned(done, 1, "changes HEAD does not hold", f"`{self.prefix()}docs/adr/",
-                                     "pull-request process")
-                undo()
         self.project.sign()
+        head = self.project.record()["adr"]
+        (adr / "0001-store.md").write_text("edited\n")
+        (adr / "0003-new.md").write_text("new\n")
+        (adr / "0004.md").write_text("x\n")
+        git(self.project.code, "add", "docs/adr/0004.md")
+        self.project.sign()
+        self.assertEqual(self.project.record()["adr"], head)
+        done = self.project.run("check", FEATURE)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_an_adr_folder_head_lacks_or_that_holds_a_link_is_refused(self):
         self.project.config("adr_folders:\n  - docs/adr\n  - docs/none\n")

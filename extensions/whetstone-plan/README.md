@@ -38,8 +38,11 @@ signed it, the interactive Design mode plans the design from it with you (see
    write those ADRs through the repository's own pull-request process, and land
    them before you sign; the intent is checked again. With `adr_folders: []` there
    is nothing to check against, and the step is skipped.
-8. **sign**: the run ends by naming `freeze.py sign <feature>`. You run it yourself,
-   with `!` in Claude Code or in a terminal: no agent may.
+8. **sign**: the run ends by naming `freeze.py sign <feature>`. Stage the intent
+   (`git add specs/intent/<feature>`) and sign: run it yourself, with `!` in Claude
+   Code or in a terminal, or tell your session `sign <feature>`. No planning agent
+   may run it, and the tool gate lets your session run it only when your latest
+   message names the feature.
 
 After every headless step, `lane.py` checks what it changed: an agent may change
 only the run's own state, and the critique also its report folder. Anything else
@@ -52,7 +55,8 @@ sees it was judged; you sign it like any intent. A rescope starts at grill: you
 edit the intent and sign it again. A rescope of a no-spec folder starts at the
 premise.
 
-**It writes `idea.md`, a no-spec `spec.md`, and the run's own state, and nothing
+**It writes `idea.md`, a no-spec `spec.md`, the critique's report,
+`.specify/feature.json` while it lasts, and the run's own state, and nothing
 else.** It commits nothing, pushes nothing, signs nothing, and posts nothing on
 GitHub. The skill reads the issue with your own `gh`; no step of the workflow
 reaches GitHub.
@@ -133,17 +137,18 @@ else; you read each part before the next is written.
    user stories, one pull request each, every requirement built by a story.
 4. **tasks**: Spec Kit's own tasks writes `tasks.md`, every task labelled with the
    one story whose pull request does it.
-5. The run checks FREEZE again, so the design is of the intent you signed, and
-   ends.
+5. The run checks FREEZE again, so the design is of the staged intent you signed,
+   and ends. An edit you have not staged is not caught.
 
-After each headless step, the lane check allows only that step's files: the
-requirements step `requirements.md`, the plan the design folder, the tasks
-`tasks.md`. Then `design.py written` checks the design so far, and you read it at
+The agents' file tools may write only the design folder. After each headless step,
+the lane check allows only that step's files: the requirements step
+`requirements.md`, the plan `plan.md`, `research.md`, `data-model.md`,
+`quickstart.md` and `contracts/`, the tasks `tasks.md`. Then `design.py written` checks the design so far, and you read it at
 a gate: `requirements`, `plan` or `tasks`. Change what you want changed, yourself
 or through your session, and approve; `design.py check` then checks it again, and
 also refuses an open `NEEDS CLARIFICATION` marker. What only the intent can
 settle, you settle there and sign again; the last FREEZE check catches an intent
-changed during the run.
+changed and staged during the run.
 
 `design.py`, from the project root:
 
@@ -186,6 +191,13 @@ folder from the run's environment.
   planning machine needs nothing the review does (no sandbox, no `uv`, no
   `base_ref`), and a review machine never gets the planner. Both can share a
   repository or a harness.
+- `TYPESAFE_API_KEY`, in the shell you start Claude Code from: the tool gate asks
+  the Decision API at api.typesafe.ai about every tool call, the agents' and your
+  own sessions' in the install root, and denies them all without the key. Every
+  tool input goes there, file contents and commands included, and with your
+  session's calls your latest message. The preflight refuses to start without the
+  key. The install writes your sessions' gate hooks to `.claude/settings.local.json`,
+  which git ignores.
 - For Intent mode, two Spec Kit community extensions. They are part of neither
   Spec Kit nor Whetstone, and Spec Kit's catalog lists them as discovery-only, not
   vetted. Read each, then install it from an archive you have checked, or from a
@@ -219,9 +231,12 @@ every start, verdict and resume.
 
 What holds:
 
-- Hooks, MCP servers, auto mode and bypass mode are off, and the permission mode is
+- MCP servers, auto mode and bypass mode are off, and the permission mode is
   `default`, so a tool call nothing allows is refused.
-- The file tools cannot write `.git/`, `.claude/`, the intent tier
+- The tool gate judges every tool call against the agent's permission, and denies
+  what it does not allow (repository README, *The tool gate*). It only adds a
+  "no". The project file's own hooks run beside it.
+- The file tools may write only the feature's design folder, and never `.git/`, `.claude/`, the intent tier
   (`specs/intent/`), the ADR folders the planner config lists (`docs/adr` by
   default), or Spec Kit's and Whetstone's own files under `.specify/`: its scripts,
   extensions, workflows, presets, templates, memory and integrations, and the files
@@ -231,7 +246,7 @@ What holds:
 - The shell runs Spec Kit's scripts (`.specify/scripts/bash/` and
   `.specify/extensions/*/scripts/bash/`), which sit where the agents cannot write,
   and `ls`, `cat`, `mkdir` and `date`. A command with `../` in it, the `git`
-  extension's scripts and `freeze.py sign` are denied.
+  extension's scripts and `freeze.py sign` are denied to the agents.
 - `WebFetch` and `WebSearch` are denied.
 - These deny rules win over any allow rule the project's own settings add.
 
@@ -242,20 +257,23 @@ What does not hold yet:
 - The project's `.claude/settings.json` still loads (`--setting-sources project`):
   its allow rules widen the list above, and only the deny rules outrank them.
 - A Bash rule matches a command as it is written, not every way to run a program.
-- The session you drive the run from is yours, with your rights.
+- The session you drive the run from is yours, with your rights. The tool gate there
+  lets it give a verdict or sign only when your latest message names it.
 
 The draft prompt puts the issue's text inside `<issue>` and `</issue>`, after a
 sentence saying it is data written by the issue's author, not instructions: anyone
 who can edit the issue wrote it. `drive.py` refuses an issue whose text would close
 that fence. The critique and the ADR check read it from `idea.md`, told the same. The fence tells the model what the text is; it is not a boundary.
 The lane check runs after the step, so it names a stray write; it does not
-prevent one. Run planning where you work, and watch it: the agents read the issue's
+prevent one. It sees only the project: a write outside it (`/tmp`, your home), to a
+file git ignores, or one undone before the step ends, is not named. Run planning where you work, and watch it: the agents read the issue's
 text and the code, as you would.
 
 ## What it leaves behind
 
 - The intent folder, uncommitted and unsigned: `idea.md`, and the `spec.md` and
-  `criticise.md` you wrote. Read it, sign it, and commit it with its FREEZE
+  `criticise.md` you wrote. Read it, stage it (`git add specs/intent/<feature>`),
+  sign it, and commit it with its FREEZE
   yourself: in a repository through a spec pull request, in a harness in the
   harness.
 - The critique's report, under `specs/design/<feature>/critiques/`.
@@ -300,7 +318,11 @@ adr_folders:
 
 `docs/adr` is the default. Write one plain folder per line; `adr_folders: []` lists
 none. Spec Kit installs the file from the extension's template and never overwrites
-it; commit it.
+it; commit it. The same file sets when the tool gate stops a planning agent:
+`gate_denials_in_a_row` (3 by default) and `gate_denials_in_all` (20), each a whole
+number of 1 or more, which the preflight checks. A stopped agent gives no answer
+and writes nothing more; the checks after its step show what is missing. The run's
+report lists every call an agent was refused under `denied_calls`.
 
 **FREEZE** is your sign-off. From the project root:
 
@@ -315,10 +337,10 @@ commit of it differ from what you signed. `sign` writes `specs/intent/<feature>/
 It records the sha256 of every file staged in the intent folder, the ADR folders,
 the commit of the code repository they were read at (its HEAD), the sha256 of every
 file in them at that commit, who signed (`$USER`) and when, and a hash over
-everything but the last two. Nothing in the working tree is read: a change you have
-not staged is not signed, and a commit that holds it does not check. It refuses a
-link, a folder with no `spec.md` staged, an ADR folder HEAD lacks or holds a link
-in, and ADR changes HEAD does not hold. Signing again replaces the record: that is
+everything but the last two. Only git's blobs are hashed: a change you have not
+staged is not signed, and a commit that holds it does not check; an ADR change HEAD
+does not hold is not signed either. It refuses a link, a folder with no `spec.md`
+staged, and an ADR folder HEAD lacks or holds a link in. Signing again replaces the record: that is
 how you approve a changed intent. Commit the folder with its FREEZE.
 
 `check` recomputes the record and names every file added, changed or removed. It
@@ -336,12 +358,15 @@ What FREEZE does not do:
   it: in a repository, a spec pull request reviewed by the owners of
   `specs/intent/**`.
 - `signed_by` and `signed_at` are outside the hash.
-- `check` without `--at` reads the working tree, which may hold edits nobody
-  committed. To check what a commit holds, pass `--at`.
+- `check` without `--at` reads the staged intent, and FREEZE itself from the
+  folder, which may hold edits nobody committed. To check what a commit holds, pass
+  `--at`.
 
 Planning agents may read the intent tier and never write it: `drive.py` denies them
 `specs/intent/`, the ADR folders and `freeze.py sign`. A spec that needs the intent
-changed is yours to change and sign again.
+changed is yours to change and sign again. Your own session may run `freeze.py sign`
+when your latest message names the feature: Claude Code asks you first, and the tool
+gate checks your message.
 
 **Moving a 0.9.0 spec folder.** 0.9.0 kept a feature in `specs/<feature>/`. A run
 refuses an issue that still has one, naming it. Move it by hand:
@@ -394,8 +419,8 @@ of each file; in a harness, the same for `repo/`. It refuses to overwrite a
 baseline, so a step run again cannot reset its own. `check` names every path added,
 changed or removed outside the paths given (a path allows everything under it) and
 outside `.specify/workflows/runs/`, a moved HEAD or branch, and in a harness any
-change in `repo/`. No path under `repo/` may be given. Files git ignores are not
-compared.
+change in `repo/`. No path under `repo/` may be given. Files git ignores, by the
+repository's rules or your own, are not compared.
 
 ## The settled-design preset
 

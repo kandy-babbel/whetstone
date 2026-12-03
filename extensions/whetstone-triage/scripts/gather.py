@@ -3,7 +3,7 @@
 
 Output (stdout, JSON, also written to .review/current/triage-items.json):
   {"items": [{"id": "FINDING-1", "evidence": ".review/current/triage-evidence/FINDING-1.json"}]}
-The evidence leaves the machine, so only what git records is read. The code around each finding is the change under
+The evidence leaves the machine, so only files git tracks are read. The code around each finding is the change under
 review, in the working tree, from files git tracks only: the reviewer writes each finding's path, so an untracked,
 ignored or outside path is never excerpted. Everything else is read from the base commit (.review/base, which `setup`
 recorded; HEAD when triage runs on its own), so the branch under review cannot rewrite the rules it is judged by: the

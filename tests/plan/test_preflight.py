@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from paths import PY, SCRIPTS
 
@@ -113,7 +114,8 @@ class Layout(unittest.TestCase):
 
     def preflight(self, cwd=None):
         return subprocess.run([*PY, str(SCRIPT), "7"], cwd=cwd or self.root, capture_output=True, text=True,
-                              env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+                              env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                                   "TYPESAFE_API_KEY": "test-key"})
 
     def assert_stopped(self, *said, cwd=None):
         proc = self.preflight(cwd)
@@ -178,6 +180,25 @@ class Layout(unittest.TestCase):
                 self.assertIn("Next step:", proc.stderr)
 
 
+class Gate(unittest.TestCase):
+    """The tool gate needs its key, and stop limits it can read."""
+
+    def test_no_key_or_a_bad_limit_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "whetstone-plan-config.yml"
+            with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "k"}), \
+                    mock.patch.object(preflight.gate, "CONFIG", config):
+                self.assertEqual(preflight.gate_stops(), [])
+                config.write_text("adr_folders: []\ngate_denials_in_all: 0\n")
+                [stop] = preflight.gate_stops()
+                self.assertIn("gate_denials_in_all", stop)
+                self.assertIn("Next step:", stop)
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(preflight.gate, "CONFIG", config):
+                config.unlink()
+                [stop] = preflight.gate_stops()
+                self.assertIn("TYPESAFE_API_KEY", stop)
+
+
 class Modes(unittest.TestCase):
     """Intent mode runs grill and critique; Design mode runs Spec Kit's own plan and tasks, and needs neither."""
 
@@ -201,7 +222,7 @@ class Modes(unittest.TestCase):
             subprocess.run([*GIT, "init", "-q", str(root)], check=True, capture_output=True)
             (root / ".specify" / "extensions").mkdir(parents=True)
             (root / ".specify" / "extensions" / ".registry").write_text(json.dumps({"extensions": {}}))
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, "TYPESAFE_API_KEY": "k"}
             for args, code in ((("7",), 1), (("7", "intent"), 1), (("7", "design"), 0)):
                 with self.subTest(args=args):
                     proc = subprocess.run([*PY, str(SCRIPT), *args], cwd=root, capture_output=True, text=True,

@@ -63,17 +63,25 @@ GATES = {
 # The checks that run after the person edits the intent or the design and fail on an open clarification marker.
 MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-adrs", "requirements-after-review",
                  "plan-after-review", "tasks-after-review")
-# As the person runs it, with `!` in Claude Code or in a terminal; a deny rule keeps every agent from running it.
+# As the person runs it, or their own session when their latest message names the feature (an ask rule and the tool
+# gate); a deny rule keeps every planning agent from running it.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
-# The headless agent steps get only what they need to write the spec folder. This replaces any review lockdown the
-# shell exports: planning agents write the spec folder, which a Whetstone review's agents may never do.
-# Their shell is Spec Kit's scripts, in folders they cannot write, so nothing an agent writes runs.
-TOOLS = ("Read", "Grep", "Glob", "Write", "Edit",
+# The headless agent steps get only what they need. This replaces any review lockdown the shell exports: planning
+# agents write the feature's design folder, which a Whetstone review's agents may never do, and nothing else
+# (`agent_args` adds the one write rule, `Edit(./specs/design/<feature>/**)`). Their shell is Spec Kit's scripts, in
+# folders they cannot write, so nothing an agent writes runs.
+TOOLS = ("Read", "Grep", "Glob",
          *(f"Bash({run}{folder}*)" for folder in (".specify/scripts/bash/", ".specify/extensions/*/scripts/bash/")
            for run in ("bash ", "")),
          "Bash(ls:*)", "Bash(cat:*)", "Bash(mkdir:*)", "Bash(date:*)")
+# The tool gate, as hooks: before every tool call, gate.py asks the Decision API whether the agent's permission allows
+# it. disableAllHooks false here wins over the project file's value; the project file's own hooks run beside it.
+GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py agent'
+HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": GATE, "timeout": 30}]}],
+         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
+                                                    "onFailure": "block"}]}]}
 # Spec Kit's and Whetstone's own files, which the agents run or take instructions from. `.specify/feature.json` is
 # left out: `specify` records the spec folder there.
 OWN_FOLDERS = (".git", ".claude", ".specify/scripts", ".specify/extensions", ".specify/workflows", ".specify/presets",
@@ -106,16 +114,35 @@ def is_harness() -> bool:
     return MOUNT.exists() or MOUNT.is_symlink()
 
 
-def agent_args(harness: bool, adr_folders: list[str]) -> str:
-    """The planning agents' flags. Deny rules win over any allow rule the project's settings merge in."""
+def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
+    """The planning agents' flags. Deny rules win over any allow rule the project's settings merge in. Their one write
+    permission is the feature's design folder; a run whose folder names no feature gets none, and its own first check
+    refuses it before any agent runs."""
     code = "./repo/" if harness else "./"
     deny = [*(f"Edit(./{p}/**)" for p in OWN_FOLDERS), *(f"Edit(./{p})" for p in OWN_FILES),
             INTENT, *(f"Edit({code}{folder}/**)" for folder in adr_folders), FREEZE_SIGN, *SHELL_DENY,
             "WebFetch", "WebSearch", *(["Edit(./repo/**)"] if harness else [])]
-    settings = {"disableAllHooks": True, "disableAutoMode": "disable",
+    settings = {"disableAllHooks": False, "hooks": HOOKS, "disableAutoMode": "disable",
                 "permissions": {"disableBypassPermissionsMode": "disable", "deny": deny}}
+    tools = (*TOOLS, *([f"Edit(./{spec_folder.design_folder(feature)}/**)"]
+                       if spec_folder.FEATURE.fullmatch(feature) else []))
     return shlex.join(["--setting-sources", "project", "--permission-mode", "default", "--strict-mcp-config",
-                       "--allowedTools", " ".join(TOOLS), "--settings", json.dumps(settings, separators=(",", ":"))])
+                       "--allowedTools", " ".join(tools), "--settings", json.dumps(settings, separators=(",", ":"))])
+
+
+def denied(state) -> list[dict]:
+    """Every tool call a planning agent of the run was refused, by the tool gate or a deny rule, as its answer lists
+    them: {step, tool, input}."""
+    found = []
+    for step, record in (state.get("step_results") or {}).items():
+        try:
+            envelope = json.loads(record["output"].get("stdout") or "")
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        if isinstance(envelope, dict) and envelope.get("type") == "result":
+            found += [{"step": step, "tool": d.get("tool_name"), "input": d.get("tool_input")}
+                      for d in envelope.get("permission_denials") or [] if isinstance(d, dict)]
+    return found
 
 
 def report(state):
@@ -141,6 +168,9 @@ def report(state):
         out["design"] = spec_folder.design_folder(inputs["feature"])
     elif state["status"] == "completed" and inputs.get("spec_dir"):
         out["sign"] = f"{SIGN} {Path(inputs['spec_dir']).name}"
+    refused = denied(state)
+    if refused:
+        out["denied_calls"] = refused
     return out
 
 
@@ -148,8 +178,9 @@ def _specify(args, env):
     """specify, with the agents' flags built afresh on every call. stdin is closed, so a gate with no verdict pauses
     instead of prompting on a terminal. Spec Kit's scripts record no feature folder: only the run's own step points
     `.specify/feature.json` at the intent folder, for grill."""
+    feature = Path(env.get("SPECIFY_FEATURE_DIRECTORY", "")).name
     try:
-        extra = agent_args(is_harness(), plan_config.read_adr_folders())
+        extra = agent_args(is_harness(), plan_config.read_adr_folders(), feature)
     except (OSError, ValueError) as exc:
         sys.exit(f"the planner config could not be read: {exc}. Next step: fix `adr_folders` in "
                  f"{plan_config.CONFIG}, then run this again.")

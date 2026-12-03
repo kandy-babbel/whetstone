@@ -228,6 +228,18 @@ class InRepo(Case):
         self.refused(project, f"several spec folders for issue 123 at the merge-base")
         self.refused(project, f"({FEATURE}, 123-other); keep one folder per issue, or run with --input spec=none")
 
+    def test_the_issue_number_matches_whole(self):
+        other = "12-add-logout"
+        self.assertEqual(spec.features([other, FEATURE], 12), [other])
+        self.assertEqual(spec.features([other, FEATURE], 123), [FEATURE])
+        def both(pinned):
+            return {**tiers(signed=freeze(INTENT, ".", pinned)),
+                    **tiers(feature=other, signed=freeze(INTENT, ".", pinned, feature=other))}
+        for branch, feature in ((other, other), ("12-fix", other), (FEATURE, FEATURE)):
+            with self.subTest(branch):
+                project, _ = self.in_repo(branch=branch, specs=both)
+                self.assertEqual(self.bound(project)["feature"], feature)
+
     def test_a_spec_not_yet_approved(self):
         new = tiers(feature="124-new", signed="{}")
         project, _ = self.in_repo(branch="124-new", change={"a.py": "a = 2\n", **new})
@@ -279,6 +291,11 @@ class InRepo(Case):
                 self.assertEqual((b["kind"], b["freeze"], b["adr"], b["intent"], b["warnings"]),
                                  ("no_spec", None, None, ["spec.md"], []))
                 self.assertEqual((project / OUT / "intent" / "spec.md").read_text(), text)
+
+    def test_a_signed_intent_turned_no_spec_without_a_new_freeze(self):
+        project, _ = self.in_repo(later={f"specs/intent/{FEATURE}/spec.md": NO_SPEC})
+        message = self.refused(project, f"FREEZE of {FEATURE} does not match the merge-base")
+        self.assertIn("intent changed spec.md", message)
 
     def test_freeze_missing(self):
         project, _ = self.in_repo(signed=None)
@@ -480,7 +497,7 @@ class Run(Case):
                if k not in ("SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE", "CLAUDE_CONFIG_DIR")}
         return {**env, lockdown.ENV: lockdown.EXTRA_ARGS, "TMPDIR": str(tmpdir(self)),
                 "PYTHONPYCACHEPREFIX": str(tempdir(self)), "HOME": str(tempdir(self)), "WHETSTONE_RUN_ID": "test-run",
-                "WHETSTONE_TRIAGE": "t=false", "WHETSTONE_SPEC": spec_input}
+                "WHETSTONE_SPEC": spec_input, "TYPESAFE_API_KEY": "test-key"}
 
     def whetstone(self, project, command, env, code=0) -> dict:
         done = subprocess.run([sys.executable, "-I", "-B", ".specify/extensions/whetstone-core/scripts/whetstone.py",
@@ -516,6 +533,14 @@ class Run(Case):
                                "dismissed": triage_dismisses} for i in ("FINDING-1", "FINDING-2")]}
         (review / "current" / "findings.json").write_text(json.dumps(findings))
         (review / "current" / "triage.json").write_text(json.dumps(triage))
+        # The run state Spec Kit keeps: one agent step, whose answer lists a call it was refused.
+        answer = {"type": "result", "subtype": "success", "result": "{}",
+                  "permission_denials": [{"tool_name": "Bash", "tool_input": {"command": "curl x"}}]}
+        node = {"result": {"status": "completed", "output": {"command": "speckit.whetstone-shim-check.run",
+                                                             "exit_code": 0, "stdout": json.dumps(answer)}}}
+        state = project / ".specify" / "workflows" / "runs" / "test-run" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"execution": {"sequence": {"nodes": [node]}}}))
         return self.whetstone(project, "summarize", env)
 
     def test_setup_binds_and_the_report_carries_it(self):
@@ -530,9 +555,12 @@ class Run(Case):
         saved = json.loads((project / ".review" / "current" / "summary.json").read_text())
         self.assertEqual((saved["actionable_ids"], saved["dismissed_ids"], saved["goal_alignment_kept_ids"]),
                          (["FINDING-1"], ["FINDING-2"], ["FINDING-1"]))
-        self.whetstone(project, "report", env)
+        done = self.whetstone(project, "report", env)
         report = json.loads((project / ".review" / "report.json").read_text())
         self.assertEqual(report["spec"]["feature"], FEATURE)
+        self.assertEqual(report["denied_calls"], [{"agent": "speckit.whetstone-shim-check.run", "tool": "Bash",
+                                                   "input": {"command": "curl x"}}])
+        self.assertEqual(done["denied_calls"], 1)
         self.assertEqual(report["spec"], json.loads((project / ".review" / "current" / "spec.json").read_text()))
 
     def test_unbound_triage_dismisses_as_before_and_the_report_says_null(self):
@@ -557,6 +585,9 @@ class Run(Case):
         write(project, {f"specs/design/{FEATURE}/tasks.md": "changed\n"})
         env = self.env()
         self.assertEqual(len(self.whetstone(project, "setup", env)["spec"]["warnings"]), 2)
+        state = project / ".specify" / "workflows" / "runs" / "test-run" / "state.json"
+        state.parent.mkdir(parents=True)
+        state.write_text("{}")
         self.whetstone(project, "report", env)
         report = json.loads((project / ".review" / "report.json").read_text())
         self.assertEqual(len(report["warnings"]), 2)

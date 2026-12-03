@@ -67,8 +67,8 @@ with open({prompts!r}, "a") as log:
     log.write(prompt + "\\n")
 with open({calls!r}, "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-kind = ("critique" if prompt.startswith("/speckit-critique-run ") else "draft" if prompt.startswith("Draft ")
-        else "adrs" if prompt.startswith("Check the intent") else "other")
+kind = ("critique" if prompt.startswith("/speckit-critique-run ") else "draft" if prompt.startswith("Whetstone agent: draft\\n")
+        else "adrs" if prompt.startswith("Whetstone agent: adr-check\\n") else "other")
 stray = os.environ.get("CLAUDE_STRAY_" + kind.upper())
 if stray:
     os.makedirs(os.path.dirname(stray) or ".", exist_ok=True)
@@ -129,7 +129,7 @@ class Project:
                             "if sys.argv[1:3] == ['issue', 'view']:\n"
                             "    print('OPEN')\n")
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "CLAUDE_DRAFT": DRAFT,
-                    "CLAUDE_ADRS": NONE_MISSING}
+                    "CLAUDE_ADRS": NONE_MISSING, "TYPESAFE_API_KEY": "test-key"}
         (self.root / ".specify" / "workflows").mkdir(parents=True)
         # As the bundle installs them: the extension under .specify/extensions/, the workflow by Spec Kit.
         shutil.copytree(EXTENSION, self.root / ".specify" / "extensions" / "whetstone-plan",
@@ -176,7 +176,10 @@ class Project:
         return [json.loads(line) for line in self.calls_log.read_text().splitlines()] if self.calls_log.exists() else []
 
     def prompts_of(self, start):
-        return [argv[1] for argv in self.calls() if argv[1].startswith(start)]
+        """The prompts that start with `start`, a prompt step's after its `Whetstone agent:` line."""
+        bodies = [argv[1].split("\n\n", 1)[-1] if argv[1].startswith("Whetstone agent: ") else argv[1]
+                  for argv in self.calls()]
+        return [body for body in bodies if body.startswith(start)]
 
     def run_dir(self, run_id):
         return self.root / ".specify" / "workflows" / "runs" / run_id
@@ -731,8 +734,9 @@ class Completed(Driven):
 
     def test_the_agents_run_once_each_in_order(self):
         self.completed()
-        kinds = [argv[1].split(" ", 1)[0] for argv in self.project.calls()]
-        self.assertEqual(kinds, ["Draft", "/speckit-critique-run", "Check"])
+        kinds = [argv[1].split("\n", 1)[0].split(" ", 1)[0] if argv[1].startswith("/") else argv[1].split("\n", 1)[0]
+                 for argv in self.project.calls()]
+        self.assertEqual(kinds, ["Whetstone agent: draft", "/speckit-critique-run", "Whetstone agent: adr-check"])
 
     def test_a_rejected_gate_ends_the_run_where_it_stands(self):
         self.at_spec()
@@ -858,10 +862,10 @@ class Installed(unittest.TestCase):
         with mock.patch.object(drive.subprocess, "run") as run, mock.patch.dict(os.environ, review, clear=True), \
                 mock.patch.object(drive, "is_harness", return_value=False), \
                 mock.patch.object(drive.plan_config, "read_adr_folders", return_value=["docs/adr"]):
-            drive._specify(["resume", "r1"], {})
+            drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW})
         kwargs = run.call_args.kwargs
         self.assertEqual(kwargs["env"]["SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS"],
-                         drive.agent_args(False, ["docs/adr"]))
+                         drive.agent_args(False, ["docs/adr"], "7-new"))
         self.assertEqual(kwargs["env"]["SPECIFY_FEATURE_NO_PERSIST"], "1")
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("PLANNER_ROOT", kwargs["env"])
@@ -873,7 +877,7 @@ class Installed(unittest.TestCase):
             with self.subTest(exported=exported):
                 with mock.patch.object(drive.subprocess, "run") as run, mock.patch.dict(os.environ, exported,
                                                                                          clear=True):
-                    drive._specify(["resume", "r1"], {})
+                    drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW})
                 self.assertEqual(run.call_args.kwargs["env"]["PYTHONPYCACHEPREFIX"], expected)
 
 
@@ -892,23 +896,43 @@ def flags(tokens):
     return tokens, json.loads(settings[0]) if len(settings) == 1 else None, re.findall(r"\w+(?:\([^)]*\))?", tools)
 
 
-class Flags(unittest.TestCase):
-    """The planning agents' flags: hooks, MCP servers, auto and bypass mode off; deny rules on Spec Kit's and
-    Whetstone's own files, the intent tier, the ADR folders and freeze sign; shell for Spec Kit's scripts only."""
+class Denied(unittest.TestCase):
+    def test_the_report_lists_every_call_an_agent_was_refused(self):
+        answer = {"type": "result", "subtype": "success", "result": "draft",
+                  "permission_denials": [{"tool_name": "Write", "tool_input": {"file_path": "x"}}]}
+        state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {},
+                 "step_results": {"draft-spec": {"status": "completed", "output": {"stdout": json.dumps(answer)}},
+                                  "lane-draft": {"status": "completed", "output": {"stdout": "not json"}},
+                                  "write-spec": {"status": "paused", "output": {}}}}
+        self.assertEqual(drive.report(state)["denied_calls"],
+                         [{"step": "draft-spec", "tool": "Write", "input": {"file_path": "x"}}])
+        answer["permission_denials"] = []
+        state["step_results"]["draft-spec"]["output"]["stdout"] = json.dumps(answer)
+        self.assertNotIn("denied_calls", drive.report(state))
 
-    def test_hooks_mcp_auto_and_bypass_are_off_and_the_mode_is_default(self):
-        tokens, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr"])))
+
+class Flags(unittest.TestCase):
+    """The planning agents' flags: the tool gate's hooks on; MCP servers, auto and bypass mode off; deny rules on Spec
+    Kit's and Whetstone's own files, the intent tier, the ADR folders and freeze sign; shell for Spec Kit's scripts
+    only; writes only to the feature's design folder."""
+
+    def test_the_gate_is_on_mcp_auto_and_bypass_are_off_and_the_mode_is_default(self):
+        tokens, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
         self.assertIn("--strict-mcp-config", tokens)
         self.assertEqual(tokens.count("--permission-mode"), 1)
         self.assertEqual(tokens[tokens.index("--permission-mode") + 1], "default")
         self.assertEqual(tokens[tokens.index("--setting-sources") + 1], "project")
         self.assertIsNotNone(settings, "exactly one --settings")
-        self.assertIs(settings["disableAllHooks"], True)
+        self.assertIs(settings["disableAllHooks"], False)
+        gate = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py agent'
+        self.assertEqual(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], gate)
+        [pre] = settings["hooks"]["PreToolUse"]
+        self.assertEqual((pre["matcher"], pre["hooks"][0]["command"], pre["hooks"][0]["onFailure"]), ("*", gate, "block"))
         self.assertEqual(settings["disableAutoMode"], "disable")
         self.assertEqual(settings["permissions"]["disableBypassPermissionsMode"], "disable")
 
     def test_the_deny_rules_keep_the_agents_off_their_own_files_the_intent_and_the_network(self):
-        _, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"])))
+        _, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"], "7-new")))
         deny = settings["permissions"]["deny"]
         for rule in (*OWN, "Edit(./specs/intent/**)", "Edit(./docs/adr/**)", "Edit(./arch/decisions/**)",
                      FREEZE_SIGN, "Bash(*../*)", "WebFetch", "WebSearch"):
@@ -918,14 +942,14 @@ class Flags(unittest.TestCase):
         self.assertFalse([r for r in deny if "repo/" in r], deny)
 
     def test_in_a_harness_the_clone_and_its_adr_folders_are_denied(self):
-        _, settings, _ = flags(shlex.split(drive.agent_args(True, ["docs/adr"])))
+        _, settings, _ = flags(shlex.split(drive.agent_args(True, ["docs/adr"], "7-new")))
         deny = settings["permissions"]["deny"]
         for rule in ("Edit(./repo/**)", "Edit(./repo/docs/adr/**)", "Edit(./specs/intent/**)", FREEZE_SIGN):
             self.assertIn(rule, deny)
         self.assertNotIn("Edit(./docs/adr/**)", deny)
 
     def test_shell_is_spec_kits_scripts_in_folders_the_agents_cannot_write(self):
-        _, settings, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"])))
+        _, settings, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
         shell = [t for t in tools if t.startswith("Bash(")]
         self.assertNotIn("Bash(.specify/*)", shell)
         self.assertNotIn("Bash(bash .specify/*)", shell)
@@ -935,6 +959,20 @@ class Flags(unittest.TestCase):
                                        r"^Bash\((ls|cat|mkdir|date):\*\)$")
         self.assertIn("Edit(./.specify/scripts/**)", settings["permissions"]["deny"])
         self.assertIn("Edit(./.specify/extensions/**)", settings["permissions"]["deny"])
+
+    def test_the_only_write_rule_is_the_features_design_folder(self):
+        """The lane check only detects a write; the permission prevents one. Every step writes in the design folder
+        or nowhere, so no agent gets Write or Edit without a path."""
+        _, _, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
+        writes = [t for t in tools if re.match(r"(Edit|Write|MultiEdit|NotebookEdit)\b", t)]
+        self.assertEqual(writes, ["Edit(./specs/design/7-new/**)"])
+
+    def test_a_run_that_names_no_feature_gives_its_agents_no_write_rule(self):
+        """The run's own first check refuses such a folder, naming it; until then no agent may write anything."""
+        for feature in ("", "7-new)", "..", "7_new"):
+            with self.subTest(feature=feature):
+                _, _, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], feature)))
+                self.assertEqual([t for t in tools if re.match(r"(Edit|Write|MultiEdit|NotebookEdit)\b", t)], [])
 
     def test_every_agent_call_gets_the_flags_whether_a_verdict_or_a_resume_started_it(self):
         """The draft runs after the premise verdict; the critique after a resume past markers fixed after grill; the
@@ -955,7 +993,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(report["step"], "review-critique", report)
         _, report = project.verdict(run_id, "critique", "approve")
         self.assertEqual(report["step"], "review-adrs", report)
-        expected = shlex.split(drive.agent_args(False, list(drive.plan_config.DEFAULT_ADR_FOLDERS)))
+        expected = shlex.split(drive.agent_args(False, list(drive.plan_config.DEFAULT_ADR_FOLDERS), "7-new"))
         calls = project.calls()
         self.assertEqual(len(calls), 3)
         for argv in calls:

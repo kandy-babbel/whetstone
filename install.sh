@@ -21,7 +21,8 @@
 # It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 # it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 # the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-# rules to .claude/settings.json. It commits nothing in a repository of yours; in a
+# rules to .claude/settings.json and, with --plan, the tool gate's hooks for your own
+# sessions to .claude/settings.local.json. It commits nothing in a repository of yours; in a
 # harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
@@ -61,7 +62,8 @@ Options:
 It runs only Spec Kit, git, python3 and the shell. It is safe to run again, and running
 it again over an older Whetstone upgrades it: the catalogs are pointed at --catalog and
 the bundle is updated in place, keeping your config. It adds Whetstone's ask and deny
-rules to .claude/settings.json. It commits nothing in a repository of yours; in a
+rules to .claude/settings.json and, with --plan, the tool gate's hooks for your own
+sessions to .claude/settings.local.json. It commits nothing in a repository of yours; in a
 harness it makes the one commit that holds the install. Read it before you run it.
 USAGE
 }
@@ -123,17 +125,22 @@ else
     command -v bwrap >/dev/null 2>&1 || say "note: bwrap (bubblewrap) is not on PATH; Claude Code's sandbox needs it, and every run starts by checking it"
 fi
 
-# Git for reading, as Whetstone's own steps run it: no user or system config, hooks,
-# replace refs or grafts. Cloning and the harness commit keep your config (credentials,
-# identity).
-wgit() {
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 \
-        GIT_GRAFT_FILE=/dev/null git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
-        -c advice.graftFileDeprecated=false "$@"
-}
+# Git for reading, as Whetstone's own steps run it: no user or system config or attributes,
+# hooks, replace refs or grafts, and none of your GIT_* variables; your own ignore rules
+# stay (core.excludesFile, or git's default per-user ignore file). Cloning and the
+# harness commit keep your config (credentials, identity).
+wgit() (
+    for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+    excl=$(git config --path --get core.excludesFile 2>/dev/null) || excl=
+    if [ -n "$excl" ]; then set -- -c "core.excludesFile=$excl" "$@"; fi
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+        GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null git -c core.hooksPath=/dev/null \
+        -c core.fsmonitor=false -c core.attributesFile=/dev/null -c advice.graftFileDeprecated=false "$@"
+)
 
 # A repo entry at the root, directory or link, makes the project a harness. This is the
-# one test of a valid one, the same as core's repo.py errors(): repo/ is a directory and
+# one test of a valid one, the same as core's repo.py layout_errors() and the planner's
+# preflight.py harness_stops(): repo/ is a directory and
 # not a link, repo/.git is a directory and not a link, and git agrees that repo/ is the
 # root of a repository of its own.
 check_harness() {
@@ -151,59 +158,100 @@ check_harness() {
         || die "repo/ shares its git directory with $ch_common: $ch_next"
 }
 
-# merge_rules [ask RULE...] [deny RULE...]: adds the rules missing from permissions.ask and
-# permissions.deny in .claude/settings.json, keeping every other key and entry, and says
-# what it added. With no rules it only checks the file. It writes nothing when the file is
-# not a JSON object or those keys have the wrong type.
+# merge_rules [check] [gate] [ask RULE...] [deny RULE...] [undeny RULE...]: adds the rules
+# missing from permissions.ask and permissions.deny in .claude/settings.json, and takes the
+# undeny rules out of permissions.deny, keeping every other key and entry. With gate, it also
+# adds the tool gate's two hooks for your own sessions to .claude/settings.local.json. It says
+# what it changed. With check it changes nothing and only checks the files. It writes nothing
+# when a file is not a JSON object or those keys have the wrong type.
 merge_rules() {
     python3 -I - "$@" <<'EOF'
 import json, os, shutil, sys
-PATH = os.path.join(".claude", "settings.json")
-def die(why):
-    sys.exit(f"install.sh: {PATH} {why}; fix it and run this again")
-want, kind = {"ask": [], "deny": []}, "ask"
+SHARED, LOCAL = os.path.join(".claude", "settings.json"), os.path.join(".claude", "settings.local.json")
+GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py you'
+HOOKS = {"UserPromptSubmit": {"hooks": [{"type": "command", "command": GATE, "timeout": 30}]},
+         "PreToolUse": {"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
+                                                   "onFailure": "block"}]}}
+def die(path, why):
+    sys.exit(f"install.sh: {path} {why}; fix it and run this again")
+def load(path):
+    if os.path.islink(path):
+        die(path, "is a symbolic link, which this would replace")
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError) as e:
+        die(path, f"cannot be read as JSON ({e})")
+    if not isinstance(settings, dict):
+        die(path, "is not a JSON object")
+    return settings
+def save(path, settings):
+    tmp = path + ".whetstone-new"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+        if os.path.exists(path):
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except OSError as e:
+        die(path, f"cannot be written ({e})")
+want, kind, check, gate = {"ask": [], "deny": [], "undeny": []}, "ask", False, False
 for a in sys.argv[1:]:
     if a in want:
         kind = a
+    elif a == "check":
+        check = True
+    elif a == "gate":
+        gate = True
     else:
         want[kind].append(a)
-if os.path.islink(PATH):
-    die("is a symbolic link, which this would replace")
-try:
-    with open(PATH, encoding="utf-8") as f:
-        settings = json.load(f)
-except FileNotFoundError:
-    settings = {}
-except (OSError, ValueError) as e:
-    die(f"cannot be read as JSON ({e})")
-if not isinstance(settings, dict):
-    die("is not a JSON object")
+
+settings = load(SHARED)
 perms = settings.get("permissions", {})
 if not isinstance(perms, dict):
-    die('has a "permissions" that is not an object')
-added = []
-for kind, rules in want.items():
+    die(SHARED, 'has a "permissions" that is not an object')
+changed = []
+for kind in ("ask", "deny"):
     have = perms.get(kind, [])
     if not isinstance(have, list) or not all(isinstance(r, str) for r in have):
-        die(f'has a "permissions.{kind}" that is not a list of strings')
-    new = [r for r in dict.fromkeys(rules) if r not in have]
-    if new:
-        perms[kind] = have + new
-        added += [(kind, r) for r in new]
-if added:
+        die(SHARED, f'has a "permissions.{kind}" that is not a list of strings')
+    kept = [r for r in have if kind != "deny" or r not in want["undeny"]]
+    new = [r for r in dict.fromkeys(want[kind]) if r not in kept]
+    if kept != have or new:
+        perms[kind] = kept + new
+    changed += [f"removed from permissions.{kind} in {SHARED}: {r}" for r in dict.fromkeys(have) if r not in kept]
+    changed += [f"added to permissions.{kind} in {SHARED}: {r}" for r in new]
+
+local = load(LOCAL) if gate else {}
+if local.get("disableAllHooks") is True:
+    die(LOCAL, "sets disableAllHooks, which would switch the tool gate off in your sessions")
+hooks = local.get("hooks", {})
+if not isinstance(hooks, dict):
+    die(LOCAL, 'has a "hooks" that is not an object')
+added = []
+for event, entry in (HOOKS.items() if gate else ()):
+    have = hooks.get(event, [])
+    if not isinstance(have, list) or not all(isinstance(e, dict) for e in have):
+        die(LOCAL, f'has a "hooks.{event}" that is not a list of objects')
+    commands = [h.get("command") for e in have if isinstance(e.get("hooks"), list) for h in e["hooks"]
+                if isinstance(h, dict)]
+    if GATE not in commands:
+        hooks[event] = have + [entry]
+        added.append(f"added the tool gate's {event} hook to {LOCAL}")
+
+if check:
+    sys.exit(0)
+if changed:
     settings["permissions"] = perms
-    tmp = PATH + ".whetstone-new"
-    try:
-        os.makedirs(os.path.dirname(PATH), exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
-        if os.path.exists(PATH):
-            shutil.copymode(PATH, tmp)
-        os.replace(tmp, PATH)
-    except OSError as e:
-        die(f"cannot be written ({e})")
-for kind, rule in added:
-    print(f"added to permissions.{kind} in {PATH}: {rule}")
+    save(SHARED, settings)
+if added:
+    local["hooks"] = hooks
+    save(LOCAL, local)
+for line in changed + added:
+    print(line)
 EOF
 }
 
@@ -227,7 +275,8 @@ else
     fi
 fi
 ROOT=$(pwd)
-merge_rules    # a settings file the rules cannot go into stops the install before it changes anything
+# A settings file the rules or the hooks cannot go into stops the install before it changes anything.
+if [ "$PLAN" = 1 ]; then merge_rules check gate; else merge_rules check; fi
 
 # 2b. uv from proto needs a pinned version here, or every core step fails. Planning runs no uv.
 [ "$PLAN" = 1 ] || case $(command -v uv) in
@@ -374,8 +423,10 @@ append_line() {
 
 # 5. Working files stay out of git; no compiled Python under the install.
 touch .gitignore
-for line in '.review/' '.specify/workflows/runs/' '.specify/**/.cache/' '.specify/.*.lock' '__pycache__/'; do
+for line in '.review/' '.specify/workflows/runs/' '.specify/**/.cache/' '.specify/.*.lock' '__pycache__/' \
+        '.claude/settings.local.json'; do
     [ "$PLAN" = 1 ] && [ "$line" = .review/ ] && continue
+    [ "$PLAN" = 1 ] || [ "$line" != .claude/settings.local.json ] || continue
     grep -qxF -- "$line" .gitignore || append_line .gitignore "$line"
 done
 for d in .specify .claude; do
@@ -467,7 +518,6 @@ EOF
     done
 else
     [ -f "$CONFIG" ] || die "$CONFIG is missing after the install"
-    # An install that was here before keeps its base_ref; a new one gets origin's default.
     # An install that was here before keeps its base_ref as it is written, unless --base-ref
     # gives another; a new one gets origin's default.
     if [ -n "$BASE_REF" ] || [ -z "$OLD" ] || ! grep -q '^base_ref:' "$CONFIG"; then
@@ -495,10 +545,13 @@ else
 fi
 
 # 7b. Claude Code rules, in the install root's .claude/settings.json, so they hold in your
-# own sessions too. Ask rules make Claude Code ask you before every planning verdict and
-# every workflow resume; no permission mode approves them on its own. Deny rules keep
-# agents out of the intent tier, the ADR folders and freeze sign. The path rules are
-# relative to where Claude Code starts: the install root.
+# own sessions too. Ask rules make Claude Code ask you before every planning verdict, every
+# workflow resume and freeze sign; no permission mode approves them on its own. Deny rules
+# keep sessions out of the intent tier and the ADR folders. The path rules are relative to
+# where Claude Code starts: the install root. Before 0.10.0 freeze sign was denied; that rule
+# is taken out. The tool gate's hooks for your own sessions go in .claude/settings.local.json,
+# which is yours and stays out of git: the gate lets a session give a verdict or sign only
+# when your latest message names it. The planning agents keep their own deny rules.
 if [ "$PLAN" = 1 ]; then
     if [ "$IN_HARNESS" = 1 ]; then ADR_ROOT=./repo; else ADR_ROOT=.; fi
     set --
@@ -508,8 +561,10 @@ if [ "$PLAN" = 1 ]; then
         "Bash(specify workflow run whetstone-plan*)" \
         "Bash(specify workflow run whetstone-design*)" \
         "Bash(specify workflow resume *)" \
+        "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
         deny "Edit(./specs/intent/**)" "$@" \
-        "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)"
+        undeny "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
+        gate
 else
     merge_rules ask "Bash(specify workflow resume *)"
 fi
@@ -551,7 +606,8 @@ EOF
     grep -qsxF '@AGENTS.md' CLAUDE.md || append_line CLAUDE.md '@AGENTS.md'
 fi
 
-# 8. The commit, in a harness only. Hooks stay off. It holds only what the install writes:
+# 8. The commit, in a harness only. Hooks stay off. It commits .specify/, .claude/,
+# .gitignore, .prototools, AGENTS.md and CLAUDE.md, all that git does not ignore in them:
 # anything else in the harness, a spec you are writing among it, is left as it is.
 if [ "$IN_HARNESS" = 1 ]; then
     if [ "$PLAN" = 1 ]; then MESSAGE="Whetstone $VERSION planning harness"; else MESSAGE="Whetstone $VERSION harness"; fi
@@ -583,7 +639,9 @@ if [ "$PLAN" = 1 ]; then
     else
         say "  2. Commit .specify/, .claude/ (with its settings.json) and .gitignore."
     fi
-    say "  3. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
+    say "  3. Set TYPESAFE_API_KEY where you start Claude Code: the tool gate in .claude/settings.local.json denies"
+    say "     every tool call your sessions make here without it."
+    say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
     say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
     exit 0
 fi

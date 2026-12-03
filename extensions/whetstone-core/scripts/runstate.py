@@ -60,6 +60,25 @@ def records(state: dict | None = None) -> list[dict]:
     return found
 
 
+def denied(state: dict | None = None) -> list[dict]:
+    """Every tool call an agent of the run was refused, by the tool gate or a deny rule, as its answer lists them:
+    {agent: its command or the start of its prompt, tool, input}."""
+    found = []
+    for rec in records(state):
+        o = rec["output"]
+        try:
+            envelope = json.loads(o.get("stdout") or "")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(envelope, dict) or envelope.get("type") != "result":
+            continue
+        who = o.get("command") or str(o.get("prompt") or "")[:60]
+        for d in envelope.get("permission_denials") or []:
+            if isinstance(d, dict):
+                found.append({"agent": who, "tool": d.get("tool_name"), "input": d.get("tool_input")})
+    return found
+
+
 def find(*, command: str | None = None, args: str | None = None, prompt: str | None = None,
          state: dict | None = None) -> tuple[dict | None, str | None]:
     """The one agent step that ran `command` with `args`, or whose prompt starts with `prompt`."""

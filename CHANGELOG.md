@@ -4,7 +4,47 @@
 
 Specs get two tiers and a sign-off, the planner scopes the intent with you, and the
 review grades a change against that intent. The design is
-[docs/design/specs-and-gating.md](docs/design/specs-and-gating.md).
+[docs/design/specs-and-gating.md](docs/design/specs-and-gating.md). Every agent now
+runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
+
+- **New: the tool gate, for every agent Whetstone starts.** Before each tool call, a
+  hook (`gate.py`) sends the call and the agent's written permission to the Decision
+  API at api.typesafe.ai, and denies the call unless the answer is `allowed`, and on
+  any error. It never answers `allow`: the sandbox and the deny rules still hold for
+  every call it lets through. It is always on. The agent is told by the start of the
+  prompt Whetstone wrote; the planner's three prompt steps now start with the line
+  `Whetstone agent: <name>`. An agent denied `gate_denials_in_a_row` calls in a row (3)
+  or `gate_denials_in_all` in all (20) is stopped; both are set in the workflow's
+  config. The review report and the planner's step report list every refused call
+  under `denied_calls`.
+- **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
+  off: `setup` and the planner's preflight refuse to start without it. Every agent's
+  tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
+  results never do.
+- **Breaking: the agents read only the project's settings file.** The flags carry
+  `--setting-sources project`, so your `~/.claude/settings.json` and the project's
+  `.claude/settings.local.json` no longer reach them: a model, environment variables
+  or an `apiKeyHelper` set there do not apply. The review's flags enable
+  pr-review-toolkit themselves (`enabledPlugins`), by the id your own settings give it,
+  so export what `lockdown.py flags` prints. The project file's own hooks now run in
+  the review, beside the gate; until now the review switched every hook off.
+- **With the planner, your own sessions are gated too.** `install.sh --plan` writes
+  the gate's hooks to `.claude/settings.local.json`, which it adds to `.gitignore`. A
+  verdict, any other input to a run, and `freeze.py sign` are allowed only when your
+  latest message names them ("sign 123-add-login"); a bare "yes" no longer passes. A
+  run's files, Claude Code's settings and the gate's own files are never edited.
+  Before, ask rules matched one spelling of a command: `drive.py verdict` without
+  `-I -B` was not asked, and a session could edit a paused run's state and resume it.
+  `freeze.py sign` moves from a deny rule to an ask rule, so your session may run it
+  once you name the feature; the install takes the old deny rule out.
+- **Security: `setup` refuses files git tracks under `.review/` or
+  `.specify/workflows/runs/`.** Ignored is not untracked: a branch could commit a
+  compiled script under `.review/pyc`, which ran in place of Whetstone's own outside
+  the sandbox, or a claim cache or ledger that Whetstone trusted as its own.
+- **Planning agents may write only their design folder.** Their tools granted `Write`
+  and `Edit` with no path, which left the lane check as the only fence; it misses
+  writes git ignores, among others. Their one write permission is now
+  `Edit(./specs/design/<feature>/**)`.
 
 - **Breaking: export the review flags again.** `SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS`
   now carries `disableAutoMode` and `permissions.disableBypassPermissionsMode`, both
@@ -14,20 +54,20 @@ review grades a change against that intent. The design is
   the one addition allowed. A shell that still exports the 0.9.0 value is refused at
   `setup`, and the message names the command to run: `export
   SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS="$(python3 -I -B
-  .specify/extensions/whetstone-core/scripts/lockdown.py flags)"`. Until now, a
+  .specify/extensions/whetstone-core/scripts/lockdown.py flags)"`; the README now
+  shows that line in place of the value. Until now, a
   `defaultMode: "auto"` in your own settings, with no `--permission-mode` in the flags,
   started the review agents in auto mode while every check passed.
-- **Breaking: your settings files may not widen what the review's agents may do.**
-  Claude Code merges list settings across your `~/.claude/settings.json`, the project's
-  `.claude/settings.json` and `.claude/settings.local.json`, and the inline
-  `--settings`. The README said the inline settings won; that was wrong. `setup`, every
-  guard step and the new `lockdown.py check` now stop when one of these files sets
+- **Breaking: the project's settings file may not widen what the review's agents may
+  do.** Claude Code merges list settings across the project's `.claude/settings.json`
+  and the inline `--settings`. The README said the inline settings won; that was wrong.
+  `setup`, every guard step and the new `lockdown.py check` now stop when the file sets
   `permissions.additionalDirectories`, sets any `sandbox` setting other than the few
   that cannot widen the sandbox (the four the flags set, whose values win, and the deny
   lists and locks), or allows an `Edit`, `Write` or `NotebookEdit` rule other than
   `Edit(//tmp/whet.*/**)`. The sandbox settings are an allow-list, so one Claude Code
-  adds later is refused until it is known not to widen the sandbox. The message names the file and the key. A broad
-  `Edit` allow rule in your own settings now has to go.
+  adds later is refused until it is known not to widen the sandbox. The message names
+  the file and the key. A broad `Edit` allow rule there now has to go.
 - **Breaking: planning verdicts go through `drive.py verdict`.** `drive.py resume <run
   id>` takes no input any more. A verdict is `drive.py verdict <run id> <gate>
   "<value>"`: `premise` takes `write the spec`, `no spec needed` or `not worth doing`;
@@ -84,8 +124,9 @@ review grades a change against that intent. The design is
   match, when the repository lacks the commit `FREEZE` pins (exit 2: fetch it), when
   there are several spec folders for the issue, when `--input spec=<issue>` finds no
   folder, when the spec is on the branch but not yet approved, and, in a repository,
-  when the change edits any intent alongside other files, whichever spec is bound. A change that touches only `specs/` is reviewed
-  with no spec bound, as a spec change. It warns when the branch name gives no issue or
+  when the change edits any intent alongside other files, whichever spec is bound. A change that touches only `specs/`
+  and adds or edits its feature's intent is reviewed with no spec bound, as a spec
+  change. It warns when the branch name gives no issue or
   no folder, when `spec=none` is given while the issue's folder exists, when the ADR
   folders at the review base differ from the pinned ones, when the pinned commit is not
   an ancestor of the review base, and when the change edits the design or the ADR
@@ -110,7 +151,9 @@ review grades a change against that intent. The design is
   review's own steps now sets `GIT_NO_REPLACE_OBJECTS=1` and `GIT_GRAFT_FILE=/dev/null`.
   The planner's git calls and `install.sh`'s read-only ones now ignore user and system
   config, hooks, replace refs and grafts too, and the harness commit runs with hooks
-  off. A moved `base_ref` is still not detected.
+  off. All three gits drop the caller's `GIT_*` variables, such as `GIT_DIR` or
+  `GIT_CONFIG_PARAMETERS`, and git attributes outside the repository, and keep your own
+  ignore rules. A moved `base_ref` is still not detected.
 - **The working tree is frozen during a run.** Before every agent step, the guard
   builds the tree of the change again and stops the run when it differs from the one
   `setup` recorded. Before, only `HEAD` was checked, while the agents read the files as
@@ -139,8 +182,8 @@ review grades a change against that intent. The design is
 - **`install.sh` adds ask and deny rules to `.claude/settings.json`** at the install
   root, so they hold in your own Claude Code sessions too. Both installs add an ask rule
   for `specify workflow resume`. The planner's install adds ask rules for `drive.py
-  verdict` and for direct runs of `whetstone-plan` and `whetstone-design`, and deny
-  rules for `specs/intent/**`, each ADR folder and `freeze.py sign`. It creates the file
+  verdict`, `freeze.py sign` and direct runs of `whetstone-plan` and
+  `whetstone-design`, and deny rules for `specs/intent/**` and each ADR folder. It creates the file
   if needed, adds only what is missing, says what it added, and keeps everything else;
   a file that is not a JSON object stops the install before anything changes. In a
   repository, commit it with `.claude/`: a review refuses to start while `.claude/`
@@ -150,15 +193,16 @@ review grades a change against that intent. The design is
   there; the planner and the review can share one. The specs live in the harness's
   `specs/`, the agents read the code and the ADRs in `repo/`, which no step writes, and
   the scope skill reads the issue from `repo/`'s `origin`. In a harness the planner adds
-  a "Planning with Whetstone" section to `AGENTS.md` and makes the harness commit, which
-  holds only what the install writes: a spec you have staged or are writing is left as
-  it is. The
+  a "Planning with Whetstone" section to `AGENTS.md` and makes the harness commit, of
+  `.specify/`, `.claude/`, `.gitignore`, `.prototools`, `AGENTS.md` and `CLAUDE.md`
+  only: a spec you have staged or are writing is left as it is. The
   review's section there now speaks of the review's other skills, so the two do not
   contradict each other.
 - **FREEZE.** `freeze.py sign <feature>` records the sha256 of every file staged in the
   intent folder, as git stores it, and of every file in the ADR folders the planner config lists, read at the code
   repository's `HEAD` (`repo/` in a harness), with that commit, who signed (`$USER`)
-  and when. It refuses ADR changes `HEAD` does not hold and an ADR folder `HEAD` lacks.
+  and when. An ADR change `HEAD` does not hold is not signed; it refuses an ADR folder
+  `HEAD` lacks.
   `freeze.py check <feature> [--at <commit>]` recomputes the record and names every
   file added, changed or removed. It reads the ADRs at the pinned commit, so an ADR
   merged later breaks no sign-off. Every side hashes git's blobs, never a working tree,
@@ -193,11 +237,13 @@ review grades a change against that intent. The design is
 - **Every agent step is lane-checked.** `lane.py mark` records the project before the
   draft, the critique and the ADR check, and `lane.py check` fails the run on any change
   outside the run's state (and, for the critique, its report folder), a moved `HEAD` or
-  branch, and in a harness any change in `repo/`, naming each path. Files git ignores
-  are not compared.
+  branch, and in a harness any change in `repo/`, naming each path. Files git ignores,
+  by the repository's rules or your own, are not compared, nor is a write outside the
+  project.
 - **The run ends with your sign-off, not its own.** A completed run's report gives
   `freeze.py sign <feature>` for you to run, once you have staged the intent, with `!`
-  in Claude Code or in a terminal.
+  in Claude Code or in a terminal, or for your session to run when you tell it
+  `sign <feature>`.
   `no spec needed` writes `idea.md` and a no-spec `spec.md`, which you sign the same
   way. A rescope starts at grill; you edit the intent and sign it again.
 - **`.specify/feature.json` is released.** The run points it at the intent folder for
@@ -229,15 +275,17 @@ review grades a change against that intent. The design is
   design folders. `preflight.py` takes a mode: Design mode needs neither grill nor
   critique.
 
-- **Planning agents are locked down further.** Their flags turn off hooks, MCP servers,
-  auto mode and bypass mode, and set the permission mode to `default`. Deny rules keep
+- **Planning agents are locked down further.** Their flags turn off MCP servers, auto
+  mode and bypass mode, set the permission mode to `default`, and run the tool gate.
+  Deny rules keep
   the file tools off `.git/`, `.claude/`, Spec Kit's and Whetstone's own files under
   `.specify/`, `specs/intent/`, the ADR folders, and `repo/` in a harness. They also
   deny `WebFetch`, `WebSearch`, `freeze.py sign`, the `git` extension's scripts and any
   command containing `../`. The shell runs only Spec Kit's scripts, from folders the
   agents cannot write. Before, `Bash(.specify/*)` ran any file an agent wrote under
   `.specify/`. Not yet in place: a sandbox, so an allowed command can still reach the
-  network. The project's own settings still load and can allow more.
+  network. The project's own settings still load and can allow more, and their hooks
+  run.
 - **Preflight checks more.** The project must be the top level of a git checkout, and a
   harness passes only when `repo/` is a local clone of its own, by the rules the review
   uses. A run also stops at its first step while Spec Kit's `git` extension is enabled,

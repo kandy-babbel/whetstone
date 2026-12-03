@@ -44,8 +44,8 @@ command below from there.
 `python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py check` must
 print nothing. It makes the checks a run makes at setup that do not depend on the
 exports below: `.claude/` and `.specify/` exactly what `HEAD` records, ignored files
-included, and no settings file of the person's or the project's that would let the
-agents write or reach more. If it prints anything, stop and tell the person what
+included, and no project settings file that would let the agents write or reach
+more. If it prints anything, stop and tell the person what
 it printed. Do not delete, commit or restore those files, or edit a settings file,
 yourself.
 
@@ -64,8 +64,8 @@ specify workflow run whetstone > "$LOG" 2>&1 < /dev/null
 echo "exit=$?"
 ```
 
-- Add `--input triage=false` when `TYPESAFE_API_KEY` is not set, and say so in your
-  report: triage sends findings to an outside service and needs that key.
+- If `TYPESAFE_API_KEY` is not set, stop and tell the person: every run needs it,
+  for the tool gate, which sends every agent's tool calls to an outside service.
 - Never add `--input allow_protected=true` unless the person asked for it. Add other
   inputs only when the person asked.
 - Never add `--input spec=...` unless the person asked for it: `spec=<issue>` to grade
@@ -88,7 +88,8 @@ Read the end of the log, then the run's state:
 
 - **Refused at setup** (flags, `TMPDIR`, a settings file, the integrity check, a
   change touching `.claude/` or `.specify/`, or the spec: a `FREEZE` that does not
-  match, a spec not yet approved, a change that edits its own intent): give the
+  match, a spec not yet approved, a change that edits any intent alongside other
+  files): give the
   person the message as printed. Do not work around it.
 - **Canary failed:** the lockdown does not hold on this machine (a write
   succeeded, the network was reachable, or the canary's script did not run).

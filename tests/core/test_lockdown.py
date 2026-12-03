@@ -13,7 +13,8 @@ from paths import PY, REPO, SCRIPTS
 import lockdown
 from gitfixture import commit, init, tempdir
 
-FLAGS_ONLY = "--permission-mode acceptEdits --no-session-persistence --strict-mcp-config --output-format json"
+FLAGS_ONLY = ("--setting-sources project --permission-mode acceptEdits --no-session-persistence --strict-mcp-config "
+              "--output-format json")
 
 
 def flags(settings=None, before=FLAGS_ONLY, after="") -> str:
@@ -53,11 +54,47 @@ class Flags(unittest.TestCase):
         out = subprocess.run([*PY, str(SCRIPTS / "lockdown.py"), "flags"], capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout, lockdown.EXTRA_ARGS + "\n")
 
-    def test_the_readme_export_block_is_extra_args(self):
+    def test_the_readme_exports_the_printed_flags(self):
+        """The flags name the pr-review-toolkit you installed, so the README has you export what `flags` prints."""
         readme = (REPO / "README.md").read_text()
         section = readme[readme.index("## Lock down Claude Code"):]
-        block = re.search(r"cat <<'EOF'\n(.*?)\nEOF\n", section, re.S)
-        self.assertEqual(block[1], lockdown.EXTRA_ARGS)
+        self.assertIn(lockdown.REEXPORT, section)
+        self.assertNotIn("cat <<'EOF'", section)
+
+    def test_the_gate_runs_and_only_the_projects_settings_are_read(self):
+        s = json.loads(lockdown.SETTINGS_JSON)
+        self.assertIs(s["disableAllHooks"], False)
+        gate = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
+        self.assertEqual(s["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], gate)
+        [pre] = s["hooks"]["PreToolUse"]
+        self.assertEqual((pre["matcher"], pre["hooks"][0]["command"], pre["hooks"][0]["onFailure"]),
+                         ("*", gate, "block"))
+        self.assertIn("--setting-sources project", lockdown.EXTRA_ARGS)
+        self.assertRefused(flags(before=FLAGS_ONLY.replace("--setting-sources project ", "")), "--setting-sources")
+        self.assertRefused(flags(before=FLAGS_ONLY.replace("project", "user,project")), "--setting-sources")
+        self.assertRefused(flags(settings(disableAllHooks=True)), "disableAllHooks to false")
+        self.assertRefused(flags(settings(hooks={})), "hooks must be exactly the tool gate's")
+        self.assertRefused(flags(settings(hooks__PreToolUse=[])), "hooks must be exactly the tool gate's")
+
+    def test_pr_review_toolkit_is_the_one_plugin_enabled(self):
+        for plugins in ({"pr-review-toolkit@claude-plugins-official": True},
+                        {"pr-review-toolkit@anthropic-plugin-directory": True}):
+            with self.subTest(plugins):
+                self.assertEqual(self.errors(flags(settings(enabledPlugins=plugins))), [])
+        for plugins in ({}, {"pr-review-toolkit@x": False}, {"other@x": True},
+                        {"pr-review-toolkit@x": True, "other@x": True}):
+            with self.subTest(plugins):
+                self.assertRefused(flags(settings(enabledPlugins=plugins)), "enabledPlugins")
+
+    def test_the_plugin_id_is_the_one_your_settings_enable(self):
+        home = tempdir(self)
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+        with mock.patch.dict(os.environ, {**env, "HOME": str(home)}, clear=True):
+            self.assertEqual(lockdown.review_plugin(), lockdown.DEFAULT_PLUGIN)
+            (home / ".claude").mkdir()
+            (home / ".claude" / "settings.json").write_text(json.dumps(
+                {"enabledPlugins": {"pr-review-toolkit@anthropic-plugin-directory": True, "x@y": True}}))
+            self.assertEqual(lockdown.review_plugin(), "pr-review-toolkit@anthropic-plugin-directory")
 
     def test_the_settings_carry_the_disable_keys_and_the_deny_rules(self):
         s = json.loads(lockdown.SETTINGS_JSON)
@@ -99,7 +136,7 @@ class Flags(unittest.TestCase):
 
     def test_every_flag_whetstone_does_not_set_is_refused(self):
         for extra in ("--add-dir /", "--add-dir=/", "--allowedTools Edit", "--allowed-tools Edit", "--mcp-config x.json",
-                      "--plugin-dir p", "--permission-prompt-tool mcp__x", "--setting-sources user", "--verbose",
+                      "--plugin-dir p", "--permission-prompt-tool mcp__x", "--verbose",
                       "-d", "--", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
                       "--dangerously-disable-sandbox"):
             with self.subTest(extra):
@@ -136,7 +173,7 @@ class Flags(unittest.TestCase):
                            ("permissions__ask", []), ("permissions__disableAutoMode", "disable"),
                            ("sandbox__filesystem", {"allowWrite": ["/"]}), ("sandbox__network", {"allowedDomains": ["*"]}),
                            ("sandbox__excludedCommands", ["git *"]), ("autoMode", {"allow": ["x"]}),
-                           ("env", {"A": "1"}), ("hooks", {}), ("defaultMode", "auto")):
+                           ("env", {"A": "1"}), ("defaultMode", "auto")):
             with self.subTest(key):
                 self.assertRefused(flags(settings(**{key: value})),
                                    f"--settings {key.replace('__', '.')} is not a key Whetstone sets")
@@ -152,8 +189,8 @@ class Flags(unittest.TestCase):
 
 
 class SettingsSources(unittest.TestCase):
-    """Settings files merge with the inline settings, lists included, so the keys that widen what agents may write
-    or reach are refused at their source."""
+    """The project's settings file, the one Claude Code merges with the inline settings, lists included: the keys that
+    widen what agents may write or reach are refused there. Your own settings file and the local one are not read."""
 
     def setUp(self):
         self.home = tempdir(self)
@@ -166,23 +203,24 @@ class SettingsSources(unittest.TestCase):
         os.chdir(self.project)
         self.addCleanup(os.chdir, cwd)
 
-    def put(self, where: Path, doc) -> Path:
-        path = where / ".claude" / "settings.json"
+    def put(self, where: Path, doc, name="settings.json") -> Path:
+        path = where / ".claude" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(doc if isinstance(doc, str) else json.dumps(doc))
         return path
 
-    def test_no_files_and_harmless_keys_pass(self):
+    def test_no_file_and_harmless_keys_pass(self):
         self.assertEqual(lockdown.settings_source_errors(), [])
-        self.put(self.home, {"model": "opus", "permissions": {"allow": ["Bash(npm test)", "Read(**)",
-                                                                        lockdown.REQUIRED_ALLOW],
-                                                              "deny": ["Edit(./x)"], "defaultMode": "auto"},
-                             "sandbox": {"network": {"allowedDomains": ["github.com"]},
-                                         "filesystem": {"denyRead": ["~/.ssh"]},
-                                         "excludedCommands": []}})
+        self.put(self.project, {"model": "opus", "permissions": {"allow": ["Bash(npm test)", "Read(**)",
+                                                                           lockdown.REQUIRED_ALLOW],
+                                                                 "deny": ["Edit(./x)"], "defaultMode": "auto"},
+                                "hooks": {"PreToolUse": []}, "disableAllHooks": True,
+                                "sandbox": {"network": {"allowedDomains": ["github.com"]},
+                                            "filesystem": {"denyRead": ["~/.ssh"]},
+                                            "excludedCommands": []}})
         self.assertEqual(lockdown.settings_source_errors(), [])
 
-    def test_each_widening_key_is_refused_with_its_file(self):
+    def test_each_widening_key_is_refused(self):
         cases = {"permissions.additionalDirectories": {"permissions": {"additionalDirectories": ["/srv"]}},
                  "sandbox.filesystem.allowWrite": {"sandbox": {"filesystem": {"allowWrite": ["~/.kube"]}}},
                  "sandbox.filesystem.disabled": {"sandbox": {"filesystem": {"disabled": True}}},
@@ -196,38 +234,31 @@ class SettingsSources(unittest.TestCase):
                  "sandbox.someSettingAddedLater": {"sandbox": {"someSettingAddedLater": True}},
                  "sandbox.aProtectionAddedLater": {"sandbox": {"aProtectionAddedLater": False}}}
         for key, doc in cases.items():
-            for where in (self.home, self.project):
-                with self.subTest(key=key, where=where.name):
-                    path = self.put(where, doc)
-                    errors = lockdown.settings_source_errors()
-                    self.assertEqual(len(errors), 1, errors)
-                    shown = ".claude/settings.json" if where == self.project else str(path)
-                    self.assertIn(f"{shown} sets {key}", errors[0])
-                    self.assertIn("remove it from that file", errors[0])
-                    path.unlink()
+            with self.subTest(key=key):
+                path = self.put(self.project, doc)
+                errors = lockdown.settings_source_errors()
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f".claude/settings.json sets {key}", errors[0])
+                self.assertIn("remove it from that file", errors[0])
+                path.unlink()
 
     def test_write_allow_rules_are_refused(self):
         for rule in ("Edit", "Edit(//opt/**)", "Write(~/x)", "NotebookEdit(./n.ipynb)", "Edit(./**)"):
             with self.subTest(rule):
-                self.put(self.home, {"permissions": {"allow": [rule]}})
+                self.put(self.project, {"permissions": {"allow": [rule]}})
                 errors = lockdown.settings_source_errors()
                 self.assertEqual(len(errors), 1, errors)
                 self.assertIn(f"allows {rule}", errors[0])
 
-    def test_the_project_local_file_and_the_config_dir_are_read(self):
-        local = self.project / ".claude" / "settings.local.json"
-        local.parent.mkdir()
-        local.write_text(json.dumps({"permissions": {"allow": ["Write"]}}))
-        self.assertIn(".claude/settings.local.json allows Write", lockdown.settings_source_errors()[0])
-        local.unlink()
-        config = tempdir(self)
-        (config / "settings.json").write_text(json.dumps({"sandbox": {"excludedCommands": ["*"]}}))
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
-            self.assertIn(f"{config}/settings.json sets sandbox.excludedCommands",
-                          lockdown.settings_source_errors()[0])
+    def test_your_own_and_the_local_settings_files_are_not_read(self):
+        """--setting-sources project: Claude Code reads neither, so neither can widen what the agents may do."""
+        widening = {"permissions": {"allow": ["Write"]}, "sandbox": {"excludedCommands": ["*"]}}
+        self.put(self.home, widening)
+        self.put(self.project, widening, "settings.local.json")
+        self.assertEqual(lockdown.settings_source_errors(), [])
 
     def test_an_unreadable_file_is_refused(self):
-        self.put(self.home, "{not json")
+        self.put(self.project, "{not json")
         self.assertIn("cannot be read as JSON", lockdown.settings_source_errors()[0])
 
 
@@ -248,8 +279,8 @@ class Check(unittest.TestCase):
         done = self.run_check(project, home)
         self.assertEqual((done.returncode, done.stdout), (0, ""))
         (project / ".specify" / "stray.py").write_text("x\n")
-        (home / ".claude").mkdir()
-        (home / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Edit"]}}))
+        (project / ".claude").mkdir()
+        (project / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Edit"]}}))
         done = self.run_check(project, home)
         self.assertEqual(done.returncode, 1)
         self.assertIn(".specify/stray.py", done.stdout)

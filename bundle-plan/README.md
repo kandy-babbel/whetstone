@@ -20,7 +20,7 @@ or a harness.
 | `whetstone-plan` | extension | the checks, `drive.py`, `freeze.py`, `lane.py`, `intent.py`, `design.py`, the planner config (`adr_folders`), and the `/speckit-whetstone-plan-scope` and `/speckit-whetstone-plan-design` skills |
 | `whetstone-plan` | workflow | Intent mode: premise → draft → spec → grill → critique → ADR check |
 | `whetstone-design` | workflow | Design mode, once the intent is signed: requirements → plan → tasks, each checked for its trace to the intent |
-| `whetstone-settled-design` | preset | the intent and requirements templates, the spec and plan sections the checks read, and the tasks section for a design folder; applies to every `/speckit-specify` and `/speckit-plan` in the project |
+| `whetstone-settled-design` | preset | the intent and requirements templates, the spec and plan sections the checks read, and the tasks section for a design folder; applies to every `/speckit-specify`, `/speckit-plan` and `/speckit-tasks` in the project |
 
 `install.sh --plan` also takes `--adr-folder <path>`, repeatable, for the folders
 that hold the repository's ADRs (default `docs/adr`), and adds ask and deny rules to

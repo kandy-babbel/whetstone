@@ -49,7 +49,7 @@ import json, os, re, sys
 prompt = sys.argv[2]
 with open({calls!r}, "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "feature_dir": os.environ.get("SPECIFY_FEATURE_DIRECTORY")}}) + "\\n")
-kind = ("requirements" if prompt.startswith("Write the functional requirements ")
+kind = ("requirements" if prompt.startswith("Whetstone agent: requirements\\n")
         else "plan" if prompt.startswith("/speckit-plan ") else "tasks" if prompt.startswith("/speckit-tasks ")
         else "other")
 for extra in (os.environ.get("CLAUDE_" + which + "_" + kind.upper()) for which in ("ALSO", "STRAY")):
@@ -108,6 +108,7 @@ class Project:
                             f"with open({str(self.gh_log)!r}, 'a') as log:\n"
                             "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n")
         self.env = {**GIT_ENV, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "USER": "tester",
+                    "TYPESAFE_API_KEY": "test-key",
                     "CLAUDE_REQUIREMENTS": REQUIREMENTS, "CLAUDE_PLAN": PLAN, "CLAUDE_RESEARCH": RESEARCH,
                     "CLAUDE_TASKS": TASKS}
         (self.root / ".specify" / "workflows").mkdir(parents=True)
@@ -236,12 +237,12 @@ class Completed(Driven):
         calls = self.project.calls()
         prompts = [call["argv"][1] for call in calls]
         self.assertEqual(len(prompts), 3, prompts)
-        self.assertTrue(prompts[0].startswith(f"Write the functional requirements of the feature {FEATURE} to "
+        self.assertTrue(prompts[0].startswith(f"Whetstone agent: requirements\n\nWrite the functional requirements of the feature {FEATURE} to "
                                               f"{DESIGN_DIR}/requirements.md"), prompts[0])
         self.assertTrue(prompts[1].startswith("/speckit-plan "), prompts[1])
         self.assertTrue(prompts[2].startswith("/speckit-tasks "), prompts[2])
         self.assertEqual({call["feature_dir"] for call in calls}, {DESIGN_DIR})
-        expected = shlex.split(drive.agent_args(False, ["docs/adr"]))
+        expected = shlex.split(drive.agent_args(False, ["docs/adr"], FEATURE))
         for call in calls:
             self.assertEqual(call["argv"][2:2 + len(expected)], expected)
 
@@ -573,7 +574,8 @@ class Skill(unittest.TestCase):
 
     def test_the_skill_starts_the_run_through_the_driver_and_never_signs(self):
         self.assertIn("`python3 -I -B DRIVE design <FEATURE>`", self.text)
-        self.assertIn("you never run `freeze.py sign`", self.text)
+        self.assertIn("you run `freeze.py sign` only when the person's latest message tells you to sign the feature, by\n"
+                      "name", self.text)
         self.assertNotIn("specify workflow run", self.text)
 
 

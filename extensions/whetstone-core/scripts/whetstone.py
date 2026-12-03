@@ -4,16 +4,17 @@
 Modules exchange files under .review/current/, each checked against its JSON Schema in ../schemas/. Agents answer
 on standard output; `fetch` takes an answer from Spec Kit's run state into .review/current/. A module that is
 switched off writes no file; this script then applies that module's documented fallback. Every subcommand prints one
-JSON object (read by Spec Kit with output_format: json) and exits 1 when a contract is broken, which fails the step
-and the run. Whetstone changes nothing in the repository under review: it writes only .review/ in the working
+JSON object (read by Spec Kit with output_format: json) and exits 1 when a contract is broken, or 2 when `setup`
+cannot read the spec (a code repository without the commit a FREEZE pins, a git error), which fails the step and the
+run. Whetstone changes nothing in the repository under review: it writes only .review/ in the working
 directory, which is the repository itself (in-repo layout) or a harness of your own with the repository cloned
 under repo/ (harness layout; see repo.py).
 
 Run with: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc whetstone.py <cmd>
 Repository settings: whetstone-core-config.yml next to this extension (base_ref; spec_source, spec_ref, require_spec).
 
-  setup                      check the lockdown, TMPDIR, your settings files, the integrity of .claude/ and .specify/
-                             and the layout; archive an earlier run; record the repository, its branch, HEAD, the base
+  setup                      check the lockdown, TMPDIR, the project's settings file, the tool gate's key and stop
+                             limits, the integrity of .claude/ and .specify/, and the layout; archive an earlier run; record the repository, its branch, HEAD, the base
                              commit, the tree of the change, its diff and its files, and the repository's conventions
                              at the base commit; bind the spec (spec.py); start the ledger
   guard                      before every agent step: the lockdown, the integrity check, the repository and the tree
@@ -26,7 +27,8 @@ Repository settings: whetstone-core-config.yml next to this extension (base_ref;
   validate <schema> <file>   validate one file against one schema
   summarize                  validate findings (+ triage if present), check they describe this change, count
                              actionable findings
-  report                     write .review/report.json; say whether a person must look (WRONG, unread, unjudged claims)
+  report                     write .review/report.json, with every tool call an agent was refused; say whether a
+                             person must look (WRONG, unread, unjudged claims)
   finish                     record the gate's answer, if there was one
 """
 import datetime, json, os, re, shutil, stat, subprocess, sys, time
@@ -39,7 +41,7 @@ from referencing.jsonschema import DRAFT202012
 
 sys.dont_write_bytecode = True  # no __pycache__ under .specify/: it would fail the integrity check
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lockdown, repo, runstate, spec  # noqa: E402
+import gate, lockdown, repo, runstate, spec  # noqa: E402
 
 R = Path(".review")
 CUR = R / "current"
@@ -193,12 +195,27 @@ def setup():
         spec.settings(cfg)  # before .review/ is touched, like the layout
     except spec.Refusal as e:
         fail(f"the spec: {e}", e.code)
-    # Triage sends evidence to the decision backend; without a key it would fail after a paid review.
-    if os.environ.get("WHETSTONE_TRIAGE", "").split("=")[-1].lower() == "true" and not os.environ.get("TYPESAFE_API_KEY"):
-        fail("triage is on but TYPESAFE_API_KEY is not set; set it, or run with --input triage=false")
+    # The tool gate asks the Decision API before every agent tool call and denies every call it cannot ask about;
+    # triage sends its evidence there too.
+    if not os.environ.get(gate.KEY_ENV):
+        fail(f"{gate.KEY_ENV} is not set: the tool gate asks the Decision API before every tool call an agent makes, "
+             "and without it denies them all; set it")
+    try:
+        gate.limits(CONFIG)
+    except ValueError as e:
+        fail(f"the tool gate's stop limits: {e}")
     for d in (".review/", ".specify/workflows/runs/"):
         if subprocess.run(lockdown.git_cmd("check-ignore", "-q", d + "x"), env=lockdown.git_env()).returncode != 0:
             fail(f"{d} is not ignored by git; add `{d}` to .gitignore")
+    # Ignored is not untracked: a branch can commit files there, and Whetstone trusts what it finds in them (its
+    # compiled scripts, the claim cache, the ledger, the run state).
+    tracked = subprocess.run(lockdown.git_cmd("ls-files", "-z", "--", ".review", ".specify/workflows/runs"),
+                             capture_output=True, env=lockdown.git_env())
+    if tracked.returncode != 0 or tracked.stdout:
+        shown = [p for p in tracked.stdout.decode("utf-8", "surrogateescape").split("\0") if p][:5]
+        fail(f"git tracks files under .review/ or .specify/workflows/runs/, where Whetstone keeps its own state "
+             f"({shown or tracked.stderr.decode(errors='replace').strip()[:200]}); a file committed there would be "
+             "trusted as Whetstone's own. Review that part by hand, and remove them from git (`git rm -r --cached`)")
     errors = repo.layout_errors()  # before .review/ is touched: an earlier run's files stay where they are
     if errors:
         fail("the repository under review: " + "; ".join(errors))
@@ -505,7 +522,7 @@ def report():
            "spec": binding if binding and binding.get("kind") in spec.KINDS_BOUND else None,
            "findings": summary, "shim_check": list(shim.values()) if shim else None,
            "claim_check": {k: claims[k] for k in ("tree", "counts", "not_judged", "unread", "unjudged")} if claims else None,
-           **{k: l[k] for k in LEDGER_KEYS}}
+           "denied_calls": runstate.denied(), **{k: l[k] for k in LEDGER_KEYS}}
     (R / "report.json").write_text(json.dumps(doc, indent=2) + "\n")
     needs_human = bool(lines)
     message = ""
@@ -518,7 +535,7 @@ def report():
                              "that you have seen them; reject to stop the run."])
     counts = {k: len(l[k]) for k in LEDGER_KEYS}
     out({"valid": True, "needs_human": needs_human, "message": message, "actionable": (summary or {}).get("actionable"),
-         **counts})
+         "denied_calls": len(doc["denied_calls"]), **counts})
 
 
 def finish():

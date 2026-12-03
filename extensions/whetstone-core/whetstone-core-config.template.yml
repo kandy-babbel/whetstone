@@ -22,3 +22,8 @@ base_ref: origin/main
 
 # true: refuse to review a change that no spec is bound to. Default false.
 # require_spec: false
+
+# The tool gate stops an agent once it has denied the agent this many calls in a row, or in
+# all. Each a whole number of 1 or more; the defaults are 3 and 20.
+# gate_denials_in_a_row: 3
+# gate_denials_in_all: 20

@@ -68,8 +68,9 @@ consent with a model.
 `<feature>` is `<issue>-<short-name>`, as the planner names spec folders today.
 
 **The write barrier.** Every agent, the planner's included, may read the intent tier and never write it. Deny
-rules for `specs/intent/**`, every ADR folder, and `freeze sign` are in each agent's flags and in the install
-root's `.claude/settings.json`, so they hold in your own sessions too. When an agent finds something only the
+rules for `specs/intent/**` and every ADR folder are in the planning agents' flags and in the install root's
+`.claude/settings.json`, so they hold in your own sessions too; the planning agents' flags also deny `freeze
+sign`, and the review's agents cannot write the working directory at all. When an agent finds something only the
 intent can settle, it raises it: in the conversation when you are there, or as a RESCOPE in the ledger when you
 are not. You fold it into `criticise.md`, `spec.md` or a new ADR. A new ADR goes into the repository through its
 own pull-request process, in both modes.
@@ -83,7 +84,7 @@ own pull-request process, in both modes.
 The hash covers all ADRs, pinned to that commit. An ADR merged later for another feature does not break existing
 sign-offs; it joins a feature's intent at that feature's next sign-off. A review warns when the ADR folders at its
 base differ from the pinned ones. `freeze check <feature>` recomputes the hash; in Mode 2 CI can run it, and in both
-modes every planner and review run does.
+modes every Design-mode run and every review does.
 
 **Root cause.** The trace of a defect moves from `spec.md` to `research.md`. It is the planner's analysis, so it
 belongs to the design tier, and the builder's root-cause check reads it there.
@@ -95,7 +96,7 @@ belongs to the design tier, and the builder's root-cause check reads it there.
 | Where specs live | `specs/` in a harness: a repository of your own, with the organisation's repository cloned at `repo/` | `specs/` in the repository |
 | Where the ADRs live | The listed folders in the organisation's repository, read from `repo/`, never the harness's | The listed folders in the repository |
 | Who signs FREEZE | You, alone; no second approver | You. A spec PR and `CODEOWNERS` on `specs/intent/**` make it a reviewed merge |
-| What checks FREEZE | Whetstone's planner and review runs | CI, and Whetstone's planner and review runs |
+| What checks FREEZE | Whetstone's Design-mode and review runs | CI, and Whetstone's Design-mode and review runs |
 | What the review grades against | Intent at the harness's `spec_ref`; ADRs at the commit FREEZE pins | Intent at the merge-base with `base_ref`; ADRs at the commit FREEZE pins |
 | Merge gate | None of Whetstone's. The review is advisory | The repository's own rulesets and CI |
 
@@ -139,16 +140,19 @@ A RESCOPE hold carries its question in the ledger and is released by a new FREEZ
 
 Every gate verdict goes through `drive.py verdict <run> <gate> <value>`. It accepts only the gate the run is paused
 at and one of that gate's options, and `resume` takes no input. An ask rule makes Claude Code ask you before each
-verdict, in every permission mode. This replaces today's arrangement, where the agent passes the verdict and only an
+verdict, and the tool gate allows one only when your latest message names it ([tool-gate.md](tool-gate.md)). This
+replaces today's arrangement, where the agent passes the verdict and only an
 instruction says to ask you first.
 
-No classifier is needed: the barrier is a deny rule, and you are present.
+The barrier is a deny rule, and you are present.
 
 ### Design mode, interactive: the first time
 
-FREEZE must check. The agents write `requirements.md`, `research.md`, `plan.md` and `tasks.md`, and nothing else:
-deny rules keep them out of the intent tier, Whetstone's and Spec Kit's own files and, in a harness, `repo/`, and
-a lane check after each step fails the run if anything outside `specs/design/<feature>/` changed. A traceability
+FREEZE must check. The agents write `requirements.md`, `research.md`, `plan.md` and `tasks.md`, with what else
+Spec Kit's plan writes (`data-model.md`, `quickstart.md`, `contracts/`), and nothing else: their file tools may
+write only `specs/design/<feature>/`, deny rules keep them out of the intent tier, Whetstone's and Spec Kit's own
+files and, in a harness, `repo/`, and a lane check after each step fails the run if anything outside that step's
+files changed. A traceability
 check then requires:
 - every functional requirement to cite an acceptance scenario, success criterion or ADR;
 - every story to cite its requirements, and every task its story;
@@ -187,7 +191,7 @@ to `.review/current/spec/`, as it copies conventions from the base commit today.
 change that breaks an acceptance scenario, a success criterion, a non-goal or an ADR is a `goal-alignment`
 finding. The design tier sets the scope: the PR should carry one story's tasks. Because the planner may change
 the design tier on its own, the design never overrides the intent. The review refuses to run when FREEZE does not
-check, when the branch edits the intent tier, or when the spec is not yet approved (Mode 2: not at the merge-base;
+check, in Mode 2 when the change edits any intent alongside other files, or when the spec is not yet approved (Mode 2: not at the merge-base;
 Mode 1: not at `spec_ref`).
 
 **Its gate stays hard.** The review agents' intent is Whetstone's own prompt, fixed before the run, and their

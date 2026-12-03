@@ -11,9 +11,10 @@ run the interactive steps in this session with the person, and pass the person's
 Never do a workflow step's work yourself in its place.
 
 The intent is the person's. Agents draft it and raise questions about it; the person writes `spec.md` and
-`criticise.md`, writes the ADRs, and signs. You never write under `specs/intent/` or in an ADR folder, and never run
-`freeze.py sign`: deny rules keep every agent from them, you included. When something only the intent can settle
-comes up, say so in the conversation, and the person decides.
+`criticise.md`, writes the ADRs, and signs. You never write under `specs/intent/` or in an ADR folder: deny rules keep every agent from them, you
+included. You run `freeze.py sign` only when the person's latest message tells you to sign the feature, by name; the
+tool gate refuses it otherwise. When something only the intent can settle comes up, say so in the conversation, and
+the person decides.
 
 Whetstone writes `idea.md` (and, on `no spec needed`, `spec.md`) in the intent folder, the critique report under
 the design folder, and the run's own state, and nothing else: it commits nothing, pushes nothing, signs nothing, and
@@ -125,16 +126,17 @@ each.
 12. **Done.** When the report says `completed` with `sign`, the intent is in the working tree, unsigned, and
     nothing is committed. The run has removed the `.specify/feature.json` it wrote for grill. End with
     `Intent folder: <SPEC_DIR>` and tell the person:
-    - to read the intent, stage it (`git add <SPEC_DIR>`: `sign` signs what is staged), and sign it themselves,
-      once the ADRs it needs have landed, from the project root: the report's `sign` command, with `!` in front of
-      it in Claude Code, or in a terminal. You never run it;
+    - to read the intent, stage it (`git add <SPEC_DIR>`: `sign` signs what is staged), and sign it once the ADRs
+      it needs have landed: the report's `sign` command, from the project root. They tell you `sign <FEATURE>` and
+      you run it, or they run it themselves, with `!` in front of it in Claude Code, or in a terminal;
     - to commit the folder with its FREEZE themselves: in a repository through a spec pull request, in a harness
       in the harness;
     - that the design is planned from the signed intent, with `/speckit-whetstone-plan-design`.
 
 A verdict is the person's decision. Never pass `approve`, or a premise pick, without the person saying so in this
 session. The verdict command takes only the gate the run is paused at and one of that gate's options. Claude Code
-asks the person before it runs, in every permission mode: if they decline, ask them what they want. Never reword the
+asks the person before it runs, and the tool gate lets it run only when the person's latest message names the gate
+and the answer: if they decline, ask them what they want. Never reword the
 verdict command, never run `specify workflow` yourself, and never pass a verdict any other way: `resume` takes no
 input.
 

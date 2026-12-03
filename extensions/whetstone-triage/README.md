@@ -43,7 +43,7 @@ configuration. Only what git records is read: code from files git tracks, and th
 configured files from the base commit. A finding's path comes from the reviewer, so an
 untracked, ignored or outside path is replaced by a note and never sent. Switch
 triage off (`--input triage=false` on `whetstone`) where that is not
-acceptable.
+acceptable; the tool gate still sends the agents' tool calls there.
 
 ## Configuration
 

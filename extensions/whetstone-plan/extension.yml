@@ -72,7 +72,7 @@ provides:
   - name: freeze
     file: scripts/freeze.py
     description: signs a feature's intent tier and the ADRs it rests on (FREEZE), and checks a sign-off still holds,
-      in the working tree or at a commit
+      in the index or at a commit
     runtimes: *id001
   - name: design
     file: scripts/design.py

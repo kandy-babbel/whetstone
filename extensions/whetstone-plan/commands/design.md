@@ -11,7 +11,8 @@ the person each part of the design, make the changes the person asks for in the 
 verdicts with the verdict command. Never do a workflow step's work yourself in its place.
 
 The intent is the person's, and signed: `specs/intent/<feature>/` and the ADR folders are read-only to every agent,
-you included, and you never run `freeze.py sign`. The design is the planner's: `specs/design/<feature>/` holds
+you included, and you run `freeze.py sign` only when the person's latest message tells you to sign the feature, by
+name. The design is the planner's: `specs/design/<feature>/` holds
 `requirements.md`, `research.md`, `plan.md` and `tasks.md`, and what Spec Kit adds beside them. When something only
 the intent can settle comes up, say so in the conversation: the person changes the intent and signs it again.
 
@@ -76,12 +77,13 @@ allow, or with the longest timeout they allow: headless steps take up to about t
    Expect `completed`. If the person rejects:
    `python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict <run_id> tasks "reject"`.
 8. **Done.** When the report says `completed`, the design is in the working tree, uncommitted, and it traces to the
-   signed intent. End with `Design folder: <design>` and tell the person to read the design and commit it
+   signed intent as staged (an edit the person left unstaged is not checked). End with `Design folder: <design>` and tell the person to read the design and commit it
    themselves: in a repository through a pull request, in a harness in the harness.
 
 A verdict is the person's decision. Never pass `approve` without the person saying so in this session. The verdict
 command takes only the gate the run is paused at and one of that gate's options. Claude Code asks the person before
-it runs, in every permission mode: if they decline, ask them what they want. Never reword the verdict command, never
+it runs, and the tool gate lets it run only when the person's latest message names the gate and the answer: if they
+decline, ask them what they want. Never reword the verdict command, never
 run `specify workflow` yourself, and never pass a verdict any other way: `resume` takes no input.
 
 ## Stops

@@ -157,8 +157,9 @@ and never overrides the intent. `report.json` records the binding under `spec`.
 
 The run refuses to start when `FREEZE` is missing or does not match, when the
 repository lacks the commit it pins (fetch it), when the spec is not yet approved, or
-when the change edits its own intent alongside other files. A change that touches only
-`specs/` is reviewed with no spec bound. `require_spec: true` refuses a change no spec
+in a repository, when the change edits any intent alongside other files. A change
+that touches only `specs/` and adds or edits its feature's intent is reviewed with no
+spec bound (`spec-change`). `require_spec: true` refuses a change no spec
 is bound to. A feature whose `spec.md` starts `# No spec needed` is bound, and nothing
 is checked against it. Each refusal names the next step; the
 [core README](extensions/whetstone-core/README.md#the-spec-scriptsspecpy) lists every
@@ -169,13 +170,20 @@ refusal and warning.
 - **Claude:** the canary, review, shim-check, reader and judge agents run in Claude
   Code and read the repository as Claude Code does. Their flags deny every web host
   and Claude Code's web search, and the reviewer runs no `gh`.
+- **The tool gate (always on):** every tool call a review or planning agent makes
+  goes to the Decision API at api.typesafe.ai, with the agent's permission: the tool
+  and its full input, so the contents of a file it writes and every command it runs.
+  Never the agent's prompt or a tool's result. Where the planner is installed, the
+  tool calls your own sessions make in the install root go there too, with your
+  latest message. Every run needs `TYPESAFE_API_KEY`
+  ([The tool gate](#the-tool-gate)).
 - **Triage (on by default):** for each Critical or Important finding, an evidence file
   goes to the decision step's Jev backend at api.typesafe.ai. The file holds the finding,
   the code around it, the repository's conventions `setup` recorded, and the rule,
   config and CI files named in `whetstone-triage-config.yml`, as they are on the base
-  commit. Only files tracked by git are included. Triage needs
-  `TYPESAFE_API_KEY`; without it the run stops before the review starts. Run with
-  `--input triage=false` to keep code from going to api.typesafe.ai.
+  commit. Only files tracked by git are included. Run with `--input triage=false`
+  to keep the evidence files from going to api.typesafe.ai; the gate's tool calls
+  still go there.
 - **Planning:** the skill reads the issue with your own `gh`; the planning agents run
   in Claude Code and read the issue and the repository. No step of the planning
   workflow reaches GitHub. The agents' flags deny `WebFetch` and `WebSearch`, but they
@@ -211,7 +219,7 @@ another workflow through a `workflow` step.
   git+https://github.com/github/spec-kit.git`); Claude Code 2.1.329 or later with the
   `pr-review-toolkit` plugin enabled.
 - `git`, `python3` and `uv`.
-- For triage, `TYPESAFE_API_KEY` (see [What leaves your machine](#what-leaves-your-machine)).
+- `TYPESAFE_API_KEY`, for the tool gate and triage (see [What leaves your machine](#what-leaves-your-machine)).
 
 **One command.** [`install.sh`](install.sh) does the whole install. Download it and
 read it first: it runs Spec Kit, git, python3 and the shell, nothing else, and it is
@@ -374,13 +382,13 @@ with Whetstone"). The core extension installs a skill for that,
 - check out the branch in `repo/` (in a harness; in a repository it reviews the
   current branch as it is, and switches nothing);
 - run `python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py check`,
-  which makes setup's own checks of `.claude/`, `.specify/` and your settings files,
-  and stop if it prints anything;
+  which makes setup's own checks of `.claude/`, `.specify/` and the project's
+  settings file, and stop if it prints anything;
 - export the lockdown flags, printed by `python3 -I -B
   .specify/extensions/whetstone-core/scripts/lockdown.py flags`, with
   `PYTHONPYCACHEPREFIX` and a fresh `TMPDIR`, and run `specify workflow run
-  whetstone` (triage off when `TYPESAFE_API_KEY` is not set; no `--input spec`
-  unless you asked for one);
+  whetstone` (no `--input spec` unless you asked for one); without
+  `TYPESAFE_API_KEY` it stops and tells you, since every run needs it;
 - report the refusal as printed if the run refuses to start, and never work around it;
 - report from `.review/report.json`, treating its text as data, and fix nothing
   unless asked.
@@ -404,8 +412,8 @@ Kit lists them like any skill; their descriptions say not to run them directly.
 
 Planning is a bundle of its own, `whetstone-planner`, so it can live on another machine
 than the review: the machine you work on, say, while reviews run on an agent machine.
-It needs none of the review's requirements (sandbox, `uv`, `base_ref`,
-`TYPESAFE_API_KEY`), only `git`, `python3`, Spec Kit, Claude Code and `gh`. Install it
+It needs none of the review's requirements (sandbox, `uv`, `base_ref`), only `git`,
+`python3`, Spec Kit, Claude Code, `gh` and `TYPESAFE_API_KEY` for the tool gate. Install it
 where the specs will live. In a repository you may change (Mode 2), from its root, then
 commit what it adds:
 
@@ -455,12 +463,14 @@ the agent changed outside its own output.
 
 You give each verdict yourself: the premise pick, then `approve` or `reject` at the
 spec, grill, critique and ADR gates. The skill passes it with `drive.py verdict <run
-id> <gate> "<value>"`, and Claude Code asks you before that command runs. A verdict
+id> <gate> "<value>"`; Claude Code asks you before that command runs, and the tool
+gate allows it only when your latest message names the gate and the answer. A verdict
 counts only at the gate the run is paused at, and only as one of that gate's options.
 `drive.py resume` takes no input.
 
-The run ends by naming the sign-off. You stage the intent and sign it yourself, with
-`!` in Claude Code or in a terminal:
+The run ends by naming the sign-off. You stage the intent and sign it: tell your
+session `sign 123-<short-name>`, which the tool gate allows only on your words, or
+run it yourself, with `!` in Claude Code or in a terminal:
 
 ```
 git add specs/intent/123-<short-name>
@@ -468,8 +478,8 @@ python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign 123-<sho
 ```
 
 Then commit the intent folder with its `FREEZE`: in a repository through a spec pull
-request, in a harness in the harness. Nothing is committed, pushed, signed or posted
-for you.
+request, in a harness in the harness. Nothing is committed, pushed or posted for you,
+and nothing is signed without your word.
 
 It needs two Spec Kit community extensions that you vet and install yourself, `grill`
 and `critique`; the run stops at its first step until they are there. The
@@ -509,16 +519,21 @@ Something only the intent can settle is yours: change the intent and sign it aga
 ### Planning agents run outside the lockdown
 
 Planning agents write the critique's report and the design, so **they do not run under the lockdown
-below**. `drive.py` gives them flags of its own. What holds: hooks, MCP servers, auto
-mode and bypass mode are off. The file tools cannot write `.git/`, `.claude/`, the
-intent tier, the ADR folders, `repo/` in a harness, or Spec Kit's and Whetstone's own
-files under `.specify/`. The shell runs only Spec Kit's scripts, from folders the
-agents cannot write, plus `ls`, `cat`, `mkdir` and `date`; `freeze.py sign` and any
-command containing `../` are denied. These deny rules win over any allow rule the
-project's settings add. What does not hold yet: there is no sandbox, so a command the
-rules allow runs with your rights and can reach the network. The project's own
-`.claude/settings.json` still loads, and its allow rules widen the list. Your own
-session runs with your rights. Run planning where you work, and watch it.
+below**. `drive.py` gives them flags of its own. What holds: MCP servers, auto mode
+and bypass mode are off, and the tool gate judges every call against the agent's
+permission ([The tool gate](#the-tool-gate)). The file tools may write only the
+feature's design folder, and never `.git/`, `.claude/`, the intent tier, the ADR
+folders, `repo/` in a harness, or Spec Kit's and Whetstone's own files under
+`.specify/`. The shell runs only Spec Kit's scripts, from folders the agents cannot
+write, plus `ls`, `cat`, `mkdir` and `date`; `freeze.py sign` and any command
+containing `../` are denied. These deny rules win over any allow rule the project's
+settings add. What does not hold yet: there is no sandbox, so a command the rules
+allow runs with your rights and can reach the network. The project's own
+`.claude/settings.json` still loads: its allow rules widen the list, and its hooks
+run. Your own session runs with your rights; the gate there lets it give a verdict
+or sign only when your latest message names it
+([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
+Run planning where you work, and watch it.
 
 ## Lock down Claude Code
 
@@ -527,22 +542,23 @@ talk to them. The lockdown makes sure that whatever an agent does, it can change
 nothing Whetstone's own steps rely on: not the repository, not the scripts, not the
 run state, not the report.
 
-**Set this in the shell you run Whetstone from:**
+**Set this in the shell you run Whetstone from,** at the install root, once
+pr-review-toolkit is installed:
 
 ```bash
-export SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS=$(cat <<'EOF'
---permission-mode acceptEdits --no-session-persistence --strict-mcp-config --output-format json --settings '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true,"autoAllowBashIfSandboxed":true},"disableAllHooks":true,"disableAutoMode":"disable","claudeMdExcludes":["**/CLAUDE.md","**/CLAUDE.local.md"],"permissions":{"allow":["Edit(//tmp/whet.*/**)"],"deny":["Edit(./**)","Edit(~/**)","WebFetch(domain:*)","WebSearch"],"disableBypassPermissionsMode":"disable"}}'
-EOF
-)
+export SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS="$(python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags)"
 export PYTHONPYCACHEPREFIX=$HOME/.cache/whetstone-pyc
+export TYPESAFE_API_KEY=<your key>
 ```
 
-`python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags` prints
-the same value, for a shell that cannot paste JSON in a heredoc. Spec Kit adds these
-flags to every `claude -p` command it launches. Whetstone requires each of them:
+`lockdown.py flags` prints the flags. They name pr-review-toolkit as your own
+settings enable it (`pr-review-toolkit@<marketplace>`), which is why you export
+what it prints rather than a fixed value. Spec Kit adds these flags to every
+`claude -p` command it launches. Whetstone requires each of them:
 
 | Flag or setting | Why |
 |---|---|
+| `--setting-sources project` | Claude Code reads one settings file: the project's `.claude/settings.json`. Your `~/.claude/settings.json` and the project's `.claude/settings.local.json` are not read. The project's file stays because Claude Code loads the project's skills, Whetstone's own agents, only with it. |
 | `sandbox.enabled: true` | Every command an agent runs, and everything it starts, runs in Claude Code's sandbox. |
 | `sandbox.allowUnsandboxedCommands: false` | No command may run outside the sandbox. |
 | `sandbox.failIfUnavailable: true` | If the sandbox cannot start, the agent's commands fail instead of running unsandboxed. Without this setting they run unsandboxed, silently. |
@@ -551,7 +567,8 @@ flags to every `claude -p` command it launches. Whetstone requires each of them:
 | `permissions.deny: "Edit(~/**)"` | Your home directory. Agents cannot write there, even where your own settings allow a path or a write rule under it. |
 | `permissions.deny: "WebFetch(domain:*)", "WebSearch"` | No web host for the agents' tools. Through the sandbox's list of denied hosts, none for the commands they run either. A deny rule holds whatever host your own settings allow. |
 | `permissions.allow: ["Edit(//tmp/whet.*/**)"]` | Exactly this, nothing else. The agents' file tools may write only in a run's `TMPDIR`, where the claim check's readers and judges draft their answers: the shell refuses JSON in a heredoc, so the Write tool is the only way to make a draft. Claude Code checks the rule at a path's real location: a link planted there that leads elsewhere, or into the working directory, is refused. |
-| `disableAllHooks: true` | A hook in the repository's `.claude/settings.json` would run outside the sandbox. |
+| `disableAllHooks: false` and `hooks` | The tool gate's two hooks, `UserPromptSubmit` and `PreToolUse` ([The tool gate](#the-tool-gate)). The inline value wins over the project file's, so that file cannot switch the gate off; a failure or a hang of the gate blocks the call. The project file's own hooks run beside the gate, outside the sandbox: they are code you committed. |
+| `enabledPlugins` | pr-review-toolkit, which the reviewer runs, and nothing else: your own settings, where you enabled it, are not read. |
 | `disableAutoMode: "disable"` | Claude Code itself refuses auto mode for these agents, whatever a settings file sets as the default mode. |
 | `permissions.disableBypassPermissionsMode: "disable"` | Claude Code itself refuses `bypassPermissions` the same way. |
 | `claudeMdExcludes` | A `CLAUDE.md` in the repository is not loaded as instructions: the change under review could have edited it. The repository's conventions reach the agents another way, see [The repository's conventions](#the-repositorys-conventions). |
@@ -561,10 +578,10 @@ flags to every `claude -p` command it launches. Whetstone requires each of them:
 | `PYTHONPYCACHEPREFIX` | Python keeps compiled files there, outside the working directory and `TMPDIR`, and never reads a `.pyc` planted next to a script. Whetstone's own steps also pass `-X pycache_prefix`. |
 
 The guard accepts no other flag and no other settings key: not `--add-dir`,
-`--allowedTools`, `--mcp-config`, `--plugin-dir`, `--permission-prompt-tool` or
-`--setting-sources`, and not `defaultMode`, `additionalDirectories`,
-`sandbox.filesystem`, `sandbox.network`, `env` or `hooks`. Extra deny rules are the one
-addition it accepts. A value it refuses gets a message that ends with the export
+`--allowedTools`, `--mcp-config`, `--plugin-dir` or `--permission-prompt-tool`, and
+not `defaultMode`, `additionalDirectories`, `sandbox.filesystem`, `sandbox.network`
+or `env`. The hooks must be exactly the gate's, and `enabledPlugins` must enable
+pr-review-toolkit alone. Extra deny rules are the one addition it accepts. A value it refuses gets a message that ends with the export
 command to run.
 
 Also required: **a fresh `TMPDIR` per run, made with `mktemp -d /tmp/whet.XXXXXX`**
@@ -577,11 +594,48 @@ covers, and short: the sandbox needs a path under 60 bytes.
 read it, so your own Claude Code sessions are unchanged by it. In the harness layout the
 clone's `.claude/` and `CLAUDE.md` are not loaded at all: Claude Code reads them from
 its working directory, which is the harness. Claude Code merges list settings, such as
-allow rules and write paths, across your `~/.claude/settings.json`, the project's
-`.claude/settings.json` and `.claude/settings.local.json`, and the inline `--settings`.
-So Whetstone relies only on what no merged file can lift, the deny rules and the two
-disable keys, and refuses the keys it knows would widen what the agents may do
+allow rules and write paths, across the project's `.claude/settings.json` and the
+inline `--settings`. So Whetstone relies only on what that file cannot lift, the deny
+rules, the two disable keys and the gate's hooks, and refuses the keys it knows would
+widen what the agents may do
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
+
+### The tool gate
+
+Before every tool call an agent makes, the gate (`gate.py`, the two hooks in the
+flags) sends the call and the agent's written permission to a separate model, the
+Decision API at api.typesafe.ai, which answers allowed or not allowed. A call that
+is not allowed does not run. The gate only adds a "no": it never answers `allow`, so
+the sandbox and the deny rules still hold for every call it lets through, and a gate
+that is fooled lets through only what they allow anyway.
+
+- **Always on.** No input switches it off. `setup` refuses to start without
+  `TYPESAFE_API_KEY`, and on any error (no key, no answer, a malformed one) the gate
+  denies the call.
+- **Which agent.** The gate tells the agent by the start of the prompt Whetstone
+  wrote: its skill or, for a prompt step, the line `Whetstone agent: <name>`. Any
+  other start is unknown, and every call it makes is denied. pr-review-toolkit's
+  subagents fall under the reviewer's permission.
+- **What is sent.** The agent's name and permission, the tool and its full input
+  (the contents of a file it writes, every command it runs), the subagent's type
+  and the working directory. Never the agent's prompt, its own text or a tool's
+  result: the prompt holds the diff and the issue, which an attacker can write.
+- **Stopping.** An agent denied `gate_denials_in_a_row` calls in a row (3 by
+  default) or `gate_denials_in_all` in all (20) is stopped; set either in
+  `whetstone-core-config.yml`. A stopped agent gives no answer, and Whetstone treats
+  it as any agent that fails. The report's `denied_calls` lists every call an agent
+  was refused.
+- **The log.** Every decision is kept in `$XDG_STATE_HOME/whetstone/gate/log.jsonl`
+  (`~/.local/state` by default), outside the agents' reach.
+- **The canary still tests the sandbox alone.** The gate lets the canary run its
+  one script, whose writes the sandbox must refuse; they are not tool calls the
+  gate sees.
+
+The gate is a model reading a permission: it can be misled, and it judges each call
+on its own. It is a second check on top of the deterministic layers, not one of
+them. The planner's agents and, where the planner is installed, your own sessions
+are gated too ([Planning agents run outside the
+lockdown](#planning-agents-run-outside-the-lockdown)).
 
 ### The repository's conventions
 
@@ -651,11 +705,10 @@ files, and needs no copy of them in the harness.
 
 ## What Whetstone requires of your own settings
 
-**What a review refuses.** `setup`, every guard step and `lockdown.py check` read your
-settings file (`~/.claude/settings.json`, or `settings.json` under `CLAUDE_CONFIG_DIR`
-when that is set) and the project's `.claude/settings.json` and
-`.claude/settings.local.json`. A missing file is fine; one that is not readable JSON
-stops the run. The run also stops when one of them:
+**What a review refuses.** The agents read one settings file, the project's
+`.claude/settings.json` (`--setting-sources project`). `setup`, every guard step and
+`lockdown.py check` read it. A missing file is fine; one that is not readable JSON
+stops the run. The run also stops when it:
 - sets `permissions.additionalDirectories`;
 - sets any `sandbox` setting other than these, which cannot widen the sandbox:
   `enabled`, `failIfUnavailable`, `allowUnsandboxedCommands` and
@@ -673,6 +726,10 @@ remove the key there. `sandbox.network.allowedDomains` and `WebFetch(domain:...)
 rules are not refused: the deny rule `WebFetch(domain:*)` outranks them. Managed
 settings are not read.
 
+**Your own settings do not reach the agents.** A model, environment variables or a
+login helper (`apiKeyHelper`) set in `~/.claude/settings.json` do not apply to them.
+A login through Claude Code's own credentials works.
+
 **What `install.sh` adds** to `.claude/settings.json` at the install root, so the rules
 hold in your own Claude Code sessions too. It creates the file if needed, adds only the
 rules missing, says what it added, and keeps everything else. In a repository, commit
@@ -683,17 +740,31 @@ it with `.claude/`: a review refuses to start while `.claude/` differs from `HEA
 | ask `Bash(specify workflow resume *)` | both installs | Claude Code asks you before any run resumes, so no agent answers a gate for you |
 | ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)` | `--plan` | Claude Code asks you before each planning verdict |
 | ask `Bash(specify workflow run whetstone-plan*)` and `Bash(specify workflow run whetstone-design*)` | `--plan` | a planning run started directly, not through `drive.py`, waits for you |
-| deny `Edit(./specs/intent/**)` | `--plan` | no agent writes the intent tier |
-| deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no agent writes the ADRs |
-| deny `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)` | `--plan` | no agent signs `FREEZE`; you run it yourself |
+| ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)` | `--plan` | Claude Code asks you before your session signs `FREEZE`; the planning agents' own flags deny it. Before 0.10.0 this was a deny rule, which the install takes out |
+| deny `Edit(./specs/intent/**)` | `--plan` | no session writes the intent tier |
+| deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no session writes the ADRs |
 
-No permission mode approves an ask rule on its own: auto mode's classifier cannot, and
-`bypassPermissions` does not skip it. `dontAsk` mode denies the call, so plan in
-default, acceptEdits or auto mode. These rules are a guardrail, not a security
-boundary: a Bash rule matches the usual form of a command, not every form; a
-`PermissionRequest` hook in your own settings could answer an ask rule; and the
-`Edit(./…)` rules are relative to the directory Claude Code starts in, so start it at
-the install root. Never allow-list `drive.py verdict`. `install.sh` only adds rules: if
+With `--plan` it also writes the tool gate's two hooks for your own sessions to
+`.claude/settings.local.json`, your own file, and adds it to `.gitignore`: a
+teammate's sessions are not gated by your install. Whetstone's agents do not read
+that file. The gate judges every tool call your sessions make in the install root:
+a verdict, any other input to a run, and `freeze.py sign` are allowed only when your
+latest message names them, with the feature or the gate and the answer ("sign
+123-add-login", "approve the requirements"); a bare "yes" names nothing. Editing a
+run's files, Claude Code's settings or the gate's own files, or starting Claude Code
+itself, is never allowed. Your latest message is what you typed or pasted, recorded
+by the `UserPromptSubmit` hook; it goes to api.typesafe.ai with every call. Without
+`TYPESAFE_API_KEY`, or an answer, every tool call your sessions make there is denied.
+Your session is never stopped after repeated denials: you see each one.
+
+`dontAsk` mode denies an asked call, so plan in default, acceptEdits or auto mode.
+These rules are a guardrail, not a security boundary: a Bash rule matches one
+spelling of a command, not every spelling (`drive.py verdict` without `-I -B` is not
+asked); a `PermissionRequest` hook in your own settings could answer an ask rule; and
+the `Edit(./…)` rules are relative to the directory Claude Code starts in, so start it
+at the install root. The tool gate judges what a command does, whatever its spelling,
+but it is a model, not a boundary either; the boundary is the reviewed commit that
+lands a spec. Never allow-list `drive.py verdict`. `install.sh` only adds rules: if
 you drop an ADR folder, remove its rule by hand.
 
 ## What Whetstone guarantees, and what it does not
@@ -724,9 +795,13 @@ Not covered:
   file can compute it, and `signed_by` is only the `USER` of whoever ran `freeze.py
   sign`. A `FREEZE` is as trustworthy as the commit that lands it. In a repository,
   the spec's own reviewed merge is the approval; in a harness, you alone approve.
+- **The tool gate's judgement.** It is a model reading a permission and a call, and
+  can be misled or wrong. It only adds a "no", so what it lets through is what the
+  sandbox and the deny rules allow.
 - **What the clean working directory already contains.** A skill in `.claude/skills/`,
   a `.mcp.json` or a `.claude/settings.json` that you committed is trusted, like any
-  code you committed, beyond the settings keys Whetstone refuses. Whetstone's own
+  code you committed, beyond the settings keys Whetstone refuses. Its hooks run in a
+  review, beside the gate, outside the sandbox. Whetstone's own
   skills are among them, so review that folder. In a repository, a branch that commits
   a change there is refused unless you allow it; in the harness layout the branch
   cannot reach it.
@@ -745,7 +820,7 @@ Not covered:
   git config, `core.autocrlf` among them, so a working tree your git checked out with
   converted line ends shows those files as changed in a review of uncommitted work.
   Set line ends in the repository's `.gitattributes`, which both read. (`FREEZE` is not
-  affected: it hashes what git stored.)
+  affected: it hashes what git stored.) Your own ignore rules do apply.
 - **Resuming a run from another shell.** `specify workflow resume` restarts at the
   step that stopped; the flags and `TMPDIR` must be the same as when the run started.
   Whetstone's guards check again before every agent step that follows, but not the

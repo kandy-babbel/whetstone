@@ -20,17 +20,22 @@ It reaches no network and reads nothing outside the project but what git says ab
   Spec Kit's own plan and tasks commands, and needs neither;
 - Spec Kit's `git` extension is enabled, or `.specify/extensions.yml` registers a hook, not marked `enabled: false`,
   that Spec Kit's specify, plan or tasks command runs before or after itself. The git extension's hooks create or
-  switch a branch and can commit; a planning run runs its own steps, and switches and commits nothing.
+  switch a branch and can commit; a planning run runs its own steps, and switches and commits nothing;
+- the tool gate could not run: `TYPESAFE_API_KEY` is not set, or its stop limits in the planner config are not whole
+  numbers of 1 or more. The gate asks the Decision API before every tool call a planning agent makes, and denies every
+  call it cannot ask about.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 # Under `python3 -I` the script's own folder is not on the path; its sibling modules are.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate  # noqa: E402
 import isolated_git  # noqa: E402
 
 REGISTRY = Path(".specify/extensions/.registry")
@@ -188,6 +193,20 @@ def stops(issue: str, layout: list[str], registry: dict, hooks: str, needed: dic
     return found
 
 
+def gate_stops() -> list[str]:
+    """Why the tool gate could not judge the planning agents' calls; empty when it can."""
+    found = []
+    if not os.environ.get(gate.KEY_ENV):
+        found.append(f"`{gate.KEY_ENV}` is not set: the tool gate asks the Decision API before every tool call a "
+                     "planning agent makes, and without it denies them all. Next step: set it in the shell Claude "
+                     "Code runs in, then start the run again.")
+    try:
+        gate.limits()
+    except ValueError as exc:
+        found.append(f"the tool gate's stop limits: {exc}. Next step: fix it, then resume the run.")
+    return found
+
+
 def main() -> None:
     mode = sys.argv[2] if len(sys.argv) == 3 else "intent"
     if len(sys.argv) not in (2, 3) or mode not in MODES:
@@ -199,7 +218,7 @@ def main() -> None:
         if not isinstance(registry, dict):
             raise ValueError(f"{REGISTRY} holds no JSON object")
         hooks = HOOKS.read_text(encoding="utf-8") if HOOKS.is_file() else ""
-        found = stops(sys.argv[1], layout_stops(), registry, hooks, MODES[mode])
+        found = stops(sys.argv[1], layout_stops(), registry, hooks, MODES[mode]) + gate_stops()
     except (OSError, ValueError) as exc:
         print(f"The planning preflight could not run: {type(exc).__name__}: {exc}. Next step: fix what it names, "
               "then resume the run.", file=sys.stderr)

@@ -3,12 +3,13 @@
 Whetstone only reads a repository. Its agents run in Claude Code's sandbox with the whole working directory
 read-only (the flags in SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag
 and no settings key but the ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run
-state. List settings merge across your settings files and the flags, so `settings_source_errors` refuses the keys in
-your own and the project's settings that would let agents write more. The deterministic steps execute nothing from
-the repository: they run with Python isolated (`python3 -I`, `uv run --isolated --no-config --no-project`), call git
-with the user's and the system's configuration ignored, hooks off, and replace refs and grafts ignored (`git_cmd`,
-`git_env`), and show agent text to people only through `clean_text`. Standard library only, so the claim check can
-import it under plain python3.
+state. Before every tool call, the tool gate (gate.py, a hook in the flags) asks the Decision API whether the agent's
+permission allows it. Claude Code reads no settings file of yours (`--setting-sources project`), only the project's
+.claude/settings.json, whose hooks run beside the gate; list settings merge across it and the flags, so
+`settings_source_errors` refuses the keys in it that would let agents write more. The deterministic steps execute
+nothing from the repository: they run with Python isolated (`python3 -I`, `uv run --isolated --no-config
+--no-project`), call git apart from your environment (`git_cmd`, `git_env`: see GIT_ENV), and show agent text to
+people only through `clean_text`. Standard library only, so the claim check can import it under plain python3.
 """
 from __future__ import annotations
 
@@ -33,7 +34,10 @@ REQUIRED_CLAUDE_MD_EXCLUDES = ("**/CLAUDE.md", "**/CLAUDE.local.md")
 # The only flags the agents may get, and whether each takes a value. Any other flag is refused: --add-dir,
 # --allowedTools, --mcp-config, --plugin-dir and --permission-prompt-tool would each widen what an agent may do.
 FLAGS = {"--permission-mode": True, "--no-session-persistence": False, "--strict-mcp-config": False,
-         "--output-format": True, "--settings": True}
+         "--output-format": True, "--settings": True, "--setting-sources": True}
+# Claude Code reads the project's settings file and no other: Whetstone's agents are the project's skills, which it
+# loads only with that source. Your own settings file and the project's local one are not read.
+SETTING_SOURCES = "project"
 REQUIRED_FLAGS = ("--no-session-persistence", "--strict-mcp-config")
 FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--dangerously-disable-sandbox")
 # The only permission mode. Auto mode is refused: with writes and the network closed nothing is left for its
@@ -42,20 +46,44 @@ FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-p
 MODE = "acceptEdits"
 DISABLE = "disable"
 PYC_ENV = "PYTHONPYCACHEPREFIX"  # where Python keeps compiled files: never inside the tree it imports from
+# The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so the gate always
+# runs; a failure or a hang of gate.py blocks the call. The project file's own hooks run beside it.
+GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
+HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": GATE, "timeout": 30}]}],
+         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
+                                                    "onFailure": "block"}]}]}
+# pr-review-toolkit, which the reviewer runs, is enabled here, since your own settings, where you enabled it, are not
+# read. Its id names the marketplace you installed it from.
+PLUGIN = re.compile(r"pr-review-toolkit@[A-Za-z0-9._-]+")
+DEFAULT_PLUGIN = "pr-review-toolkit@claude-plugins-official"
+
+
+def review_plugin() -> str:
+    """pr-review-toolkit's id as your own settings enable it; the official marketplace's when they do not."""
+    path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+    try:
+        enabled = json.loads(path.read_text()).get("enabledPlugins")
+    except (OSError, ValueError, AttributeError):
+        enabled = None
+    found = [k for k, v in enabled.items() if PLUGIN.fullmatch(k) and v is True] if isinstance(enabled, dict) else []
+    return found[0] if len(found) == 1 else DEFAULT_PLUGIN
+
+
 # autoAllowBashIfSandboxed: a command runs without a permission prompt because the sandbox confines it. Without it
 # (Claude Code 2.1.329 and later) every command of a `claude -p` agent is refused for want of a prompt.
 SETTINGS = {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
                         "autoAllowBashIfSandboxed": True},
-            "disableAllHooks": True, "disableAutoMode": DISABLE, "claudeMdExcludes": list(REQUIRED_CLAUDE_MD_EXCLUDES),
+            "disableAllHooks": False, "hooks": HOOKS, "enabledPlugins": {review_plugin(): True},
+            "disableAutoMode": DISABLE, "claudeMdExcludes": list(REQUIRED_CLAUDE_MD_EXCLUDES),
             "permissions": {"allow": [REQUIRED_ALLOW], "deny": list(REQUIRED_DENY),
                             "disableBypassPermissionsMode": DISABLE}}
 SETTINGS_JSON = json.dumps(SETTINGS, separators=(",", ":"))
-EXTRA_ARGS = (f"--permission-mode {MODE} --no-session-persistence --strict-mcp-config --output-format json "
-              f"--settings '{SETTINGS_JSON}'")
+EXTRA_ARGS = (f"--setting-sources {SETTING_SOURCES} --permission-mode {MODE} --no-session-persistence "
+              f"--strict-mcp-config --output-format json --settings '{SETTINGS_JSON}'")
 REEXPORT = f'export {ENV}="$(python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags)"'
 
-# Keys in your own or the project's settings that would let agents write, or reach, more than the flags allow. They
-# merge with the flags (or, for a key the flags do not set, apply as they are), so the flags cannot take them back.
+# Keys in the project's settings that would let agents write, or reach, more than the flags allow. They merge with
+# the flags (or, for a key the flags do not set, apply as they are), so the flags cannot take them back.
 WIDENING = (("permissions.additionalDirectories", "gives the agents directories outside the working directory"),)
 # The sandbox's settings a settings file may set: the four the flags set, whose values win over a file's, and those
 # that can only narrow the sandbox. allowedDomains opens no host: WebFetch(domain:*) puts every host on the denied
@@ -68,22 +96,39 @@ SANDBOX_ALLOWED = frozenset({
     "sandbox.network.allowManagedDomainsOnly", "sandbox.network.allowedDomains"})
 _WRITE_RULE = re.compile(r"\s*(Edit|Write|NotebookEdit)\s*(\(.*)?", re.S)
 
-# git, as the trusted steps call it: no user or system configuration, no hooks, no file system monitor. Replace refs
-# and grafts are ignored: anyone who can write the reviewed clone's .git/refs or .git/info could otherwise substitute
-# the blobs in the diff the agents review, or move the merge-base. With GIT_GRAFT_FILE set, git prints a deprecation
-# hint on every command that reads a commit; it is turned off, so an error built from git's first line shows the error.
-GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": "/dev/null"}
-GIT_OPTS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false",
-            "-c", "advice.graftFileDeprecated=false")
+# git, as the trusted steps call it: no user or system configuration or attributes, no hooks, no file system monitor,
+# and none of the caller's GIT_* variables, which can point git at another repository or add configuration. Your own
+# ignore rules stay: `core.excludesFile` as your config sets it, or else git's default per-user ignore file, so a file
+# your git ignores is ignored here too. Replace refs and grafts are ignored: anyone who can write the reviewed clone's
+# .git/refs or .git/info could otherwise substitute the blobs in the diff the agents review, or move the merge-base.
+# With GIT_GRAFT_FILE set, git prints a deprecation hint on every command that reads a commit; it is turned off, so an
+# error built from git's first line shows the error. The repository's own .git/config still applies.
+GIT_ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+           "GIT_GRAFT_FILE": "/dev/null"}
+GIT_OPTS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+            "-c", "advice.addEmbeddedRepo=false", "-c", "advice.graftFileDeprecated=false")
+
+
+def _caller_env() -> dict:
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def person_excludes() -> tuple[str, ...]:
+    """`-c core.excludesFile=<yours>` when your git config sets one; with none set, git's default per-user ignore file
+    applies anyway. `git config` reads configuration and runs nothing."""
+    done = subprocess.run(["git", "config", "--path", "--get", "core.excludesFile"], capture_output=True, text=True,
+                          env=_caller_env())
+    path = done.stdout.strip() if done.returncode == 0 else ""
+    return ("-c", f"core.excludesFile={path}") if path else ()
 
 
 def git_cmd(*args: str) -> list[str]:
-    return ["git", *GIT_OPTS, *args]
+    return ["git", *GIT_OPTS, *person_excludes(), *args]
 
 
 def git_env(extra: dict | None = None) -> dict:
-    return {**os.environ, **GIT_ENV, **(extra or {})}
+    return {**_caller_env(), **GIT_ENV, **(extra or {})}
 
 
 def git(*args: str, env: dict | None = None) -> str:
@@ -141,8 +186,14 @@ def settings_errors(s) -> list[str]:
         if sandbox.get("autoAllowBashIfSandboxed") is not True:
             errors.append("--settings must set sandbox.autoAllowBashIfSandboxed to true (without it, no command an "
                           "agent runs is allowed)")
-    if s.get("disableAllHooks") is not True:
-        errors.append("--settings must set disableAllHooks to true")
+    if s.get("disableAllHooks") is not False:
+        errors.append("--settings must set disableAllHooks to false: the tool gate runs as a hook")
+    if s.get("hooks") != HOOKS:
+        errors.append("--settings hooks must be exactly the tool gate's, as `lockdown.py flags` prints them")
+    plugins = s.get("enabledPlugins")
+    if not (isinstance(plugins, dict) and len(plugins) == 1
+            and all(PLUGIN.fullmatch(k) and v is True for k, v in plugins.items())):
+        errors.append("--settings enabledPlugins must enable pr-review-toolkit and nothing else")
     if s.get("disableAutoMode") != DISABLE:
         errors.append(f'--settings must set disableAutoMode to "{DISABLE}"')
     excludes = s.get("claudeMdExcludes") or []
@@ -174,6 +225,9 @@ def agent_flag_errors(value: str | None = None, executable: str | None = None) -
     except ValueError as e:
         return errors + [f"{ENV} is not parseable: {e}; {REEXPORT}"]
     values, found = _parse_flags(tokens)
+    if values["--setting-sources"] != [SETTING_SOURCES]:
+        found.append(f"{ENV} must contain --setting-sources {SETTING_SOURCES} exactly once, so Claude Code reads none "
+                     "of your own settings files")
     modes = values["--permission-mode"]
     if modes != [MODE]:
         found.append(f"{ENV} must contain --permission-mode {MODE} exactly once; found {modes or 'none'}")
@@ -207,14 +261,13 @@ def _leaves(doc: dict, prefix: str):
 
 
 def settings_files() -> list[Path]:
-    """Your own settings file and the project's two, which Claude Code merges with the flags' inline settings."""
-    user = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    return [user / "settings.json", Path(".claude/settings.json"), Path(".claude/settings.local.json")]
+    """The project's settings file, the one settings file Claude Code merges with the flags' inline settings."""
+    return [Path(".claude/settings.json")]
 
 
 def settings_source_errors() -> list[str]:
-    """Why a settings file Claude Code merges with the flags would let the agents write, or reach, more than the flags
-    allow; empty when none would. List settings merge, so the flags cannot take these back: a deny rule outranks an
+    """Why the project's settings file would let the agents write, or reach, more than the flags allow; empty when it
+    would not. List settings merge, so the flags cannot take these back: a deny rule outranks an
     allow rule, but not a write path, an excluded command, or a directory added to the working directories."""
     errors = []
     for path in settings_files():
@@ -334,8 +387,8 @@ def clean_text(text, cap: int = 240) -> str:
 if __name__ == "__main__":
     # `python3 -I -B lockdown.py flags` prints the value of SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, for a shell or an
     # agent that cannot paste the README's line (an agent's shell refuses JSON in a heredoc). `check` runs the checks
-    # of `setup` that do not depend on the run's own exports: .claude/ and .specify/ equal to HEAD, and no settings
-    # file that widens what agents may do. It prints one line per problem and exits 1 when it finds any.
+    # of `setup` that do not depend on the run's own exports: .claude/ and .specify/ equal to HEAD, and no project
+    # settings file that widens what agents may do. It prints one line per problem and exits 1 when it finds any.
     import sys
     if sys.argv[1:] == ["flags"]:
         print(EXTRA_ARGS)

@@ -17,16 +17,18 @@ A FREEZE (`whetstone.freeze/1`) records:
 The hash is no signature: anyone who can write the file can compute it. A FREEZE is as trustworthy as the commit
 that lands it, which in a repository is the spec's reviewed pull request.
 
-Every side hashes the intent as git stores it, never as a working tree holds it: `sign` the blobs staged in the
-project's index, which the person's own git wrote, with its line-end and filter settings; `check` and the review the
-blobs of a commit. So no conversion can make them differ, and nothing reads the working tree, which only the person's
-own git, with its own config, can compare with what it stored. The person stages the intent (`git add`) before
-signing; a file left unstaged is not signed, and a commit that holds it does not check. `sign` reads the ADRs at the code repository's HEAD. It refuses a link or a submodule in the intent folder; an intent with no spec.md;
-an ADR folder HEAD lacks or holds a link in; and changes to an ADR folder that HEAD does not hold. It replaces an
-earlier FREEZE: signing again is how a changed intent is approved.
+Every side hashes git's blobs, never a working tree's files: `sign` the intent staged in the project's index, which
+the person's own git wrote, with its line-end and filter settings, and the ADRs at the code repository's HEAD; `check`
+and the review the blobs of the index or a commit. So no conversion can make them differ. The person stages the
+intent (`git add`) before signing; a file left unstaged is not signed, and a commit that holds it does not check. An
+ADR HEAD does not hold is not signed either: FREEZE pins what HEAD holds. `sign` refuses a link or a submodule in the
+intent folder; an intent with no spec.md; and an ADR folder HEAD lacks or holds a link in. It replaces an earlier
+FREEZE: signing again is how a changed intent is approved.
 
 `check` reads the intent from the index or, with `--at`, from that commit of the project's own repository (the
-harness's, in a harness), and the ADRs from the folders FREEZE lists, at the commit it pins, never from the config. So an ADR merged later does not break a sign-off; it joins the intent at the feature's next sign-off.
+harness's, in a harness), and the ADRs from the folders FREEZE lists, at the commit it pins, never from the config. So
+an ADR merged later does not break a sign-off; it joins the intent at the feature's next sign-off. Without `--at`, the
+FREEZE file itself is read from the working tree, where `sign` wrote it.
 
 Every problem is one line naming its next step. Exits 1 when there are any, and 2 when it cannot run, a code
 repository that lacks the pinned commit included.
@@ -51,7 +53,8 @@ import spec_folder  # noqa: E402
 SCHEMA = "whetstone.freeze/1"
 NAME = "FREEZE"
 MOUNT = "repo"
-# As the person runs it; a deny rule keeps every planning agent from running it.
+# As the person runs it, or their own session when their latest message names the feature (an ask rule and the tool
+# gate); a deny rule keeps every planning agent from running it.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 CORE = ("schema", "feature", "intent", "adr")
 KEYS = {*CORE, "hash", "signed_by", "signed_at"}
@@ -257,15 +260,6 @@ def _changes(signed: dict[str, str], now: dict[str, str]) -> str:
     return "; ".join(f"{word} {_shown(paths)}" for word, paths in parts if paths)
 
 
-def _uncommitted(root: str, folders: list[str]) -> list[str]:
-    """Every path in the ADR folders whose working tree or index differs from HEAD, untracked files included."""
-    done = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", *folders)
-    if done.returncode:
-        raise Stop(2, f"git could not read the ADR folders' status: {_why(done)}. Next step: fix what it names, then "
-                      "sign again.")
-    return [_in(root, _text(item[3:], "an ADR folder")) for item in filter(None, done.stdout.split(b"\0"))]
-
-
 def sign(feature: str) -> str:
     folder = _feature(feature)
     root = code_repository()
@@ -281,11 +275,6 @@ def sign(feature: str) -> str:
     if head is None:
         raise Stop(2, f"the code repository, {_named(root)}, has no commit at HEAD to read the ADRs at. Next step: "
                       "check out the branch the work starts from, then sign again.")
-    changed = _uncommitted(root, folders) if folders else []
-    if changed:
-        raise Stop(1, f"the ADR folders have changes HEAD does not hold: {_shown(changed)}. FREEZE pins the ADRs at "
-                      f"HEAD, `{head}`. Next step: land them through the repository's pull-request process, or undo "
-                      "them, then sign again.")
     files, missing = adr_files(root, head, folders)
     if missing:
         raise Stop(1, f"the code repository, {_named(root)}, has no ADR folder {_shown(missing)} at HEAD, `{head}`. "
@@ -326,7 +315,7 @@ def _wrong(record) -> str | None:
         (lambda: record["schema"] == SCHEMA, f"`schema` is not `{SCHEMA}`"),
         (lambda: _hashes(record["intent"]), "`intent` is not a map of paths to sha256 digests"),
         (lambda: isinstance(adr, dict) and set(adr) == ADR_KEYS, f"`adr`'s keys are not {', '.join(sorted(ADR_KEYS))}"),
-        (lambda: adr["root"] in WHERE, "`adr.root` is neither `.` nor `repo`"),
+        (lambda: isinstance(adr["root"], str) and adr["root"] in WHERE, "`adr.root` is neither `.` nor `repo`"),
         (lambda: isinstance(adr["commit"], str) and _COMMIT.fullmatch(adr["commit"]), "`adr.commit` is no commit id"),
         (lambda: isinstance(adr["folders"], list) and all(map(_folder, adr["folders"]))
          and adr["folders"] == sorted(set(adr["folders"])), "`adr.folders` is not a sorted list of folders"),
@@ -377,7 +366,7 @@ def check(feature: str, at: str | None = None) -> str:
     root = code_repository()
     freeze = folder / NAME
     if at is None:
-        source = "the index"
+        source, freeze_source = "the index", "the working tree"
         intent = intent_staged(folder)
         if freeze.is_symlink() or not freeze.is_file():
             raise Stop(1, f"there is no FREEZE in `{folder}`: the intent is not signed. Next step: the person reads "
@@ -388,15 +377,15 @@ def check(feature: str, at: str | None = None) -> str:
         if commit is None:
             raise Stop(2, f"`{at}` is no commit of this project's repository. Next step: name one it has, fetching "
                           "it first if need be.")
-        source = f"`{at}`"
+        source = freeze_source = f"`{at}`"
         intent, data = _intent_at(commit, folder, source)
         if data is None:
             raise Stop(1, f"`{folder}` at {source} has no FREEZE: the intent is not signed there. Next step: the "
                           f"person signs it (`{SIGN} {feature}`) and commits it.")
-    record = _record(data, feature, root, f"`{freeze}` in {source}")
+    record = _record(data, feature, root, f"`{freeze}` in {freeze_source}")
     problems = []
     if record["hash"] != seal(record):
-        problems.append(f"`{freeze}` in {source} does not match its own hash, so it was edited after it was signed. "
+        problems.append(f"`{freeze}` in {freeze_source} does not match its own hash, so it was edited after it was signed. "
                         f"Next step: the person signs again (`{SIGN} {feature}`).")
     changes = _changes(record["intent"], intent)
     if changes:
