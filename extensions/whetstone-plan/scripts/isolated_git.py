@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 ENV = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_ATTR_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
        "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": "/dev/null"}
@@ -30,9 +31,13 @@ def env() -> dict:
 
 def person_excludes() -> tuple[str, ...]:
     """`-c core.excludesFile=<yours>` when your git config sets one; with none set, git's default per-user ignore file
-    applies anyway. `git config` reads configuration and runs nothing."""
+    applies anyway. It is read from your config, GIT_CONFIG_GLOBAL included; `git config` reads configuration and runs
+    nothing. Exits when git cannot read it: without your ignore rules, files you ignore would count as changes."""
     done = subprocess.run(["git", "config", "--path", "--get", "core.excludesFile"], capture_output=True, text=True,
-                          env=_caller_env())
+                          env={**_caller_env(), **{k: v for k, v in os.environ.items() if k == "GIT_CONFIG_GLOBAL"}})
+    if done.returncode not in (0, 1):  # 1: not set
+        sys.exit(f"git could not read your core.excludesFile: {done.stderr.strip()[:300]}. Next step: fix your git "
+                 "config, then run this again.")
     path = done.stdout.strip() if done.returncode == 0 else ""
     return ("-c", f"core.excludesFile={path}") if path else ()
 

@@ -15,8 +15,12 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   prompt Whetstone wrote; the planner's three prompt steps now start with the line
   `Whetstone agent: <name>`. An agent denied `gate_denials_in_a_row` calls in a row (3)
   or `gate_denials_in_all` in all (20) is stopped; both are set in the workflow's
-  config. The review report and the planner's step report list every refused call
-  under `denied_calls`.
+  config. The review report lists every refused call under `denied_calls`; the
+  planner's step report lists those the gate denied, read from the gate's log, whose
+  records carry a run tag. The gate must show it ran: the canary passes only when the
+  gate recorded the canary agent and decided its call, and the planner stops when an
+  agent step it ran left the gate no record. The gate's log is yours alone (0600) and
+  is rotated at 10 MB.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
@@ -29,22 +33,33 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   so export what `lockdown.py flags` prints. The project file's own hooks now run in
   the review, beside the gate; until now the review switched every hook off.
 - **With the planner, your own sessions are gated too.** `install.sh --plan` writes
-  the gate's hooks to `.claude/settings.local.json`, which it adds to `.gitignore`. A
-  verdict, any other input to a run, and `freeze.py sign` are allowed only when your
-  latest message names them ("sign 123-add-login"); a bare "yes" no longer passes. A
-  run's files, Claude Code's settings and the gate's own files are never edited.
-  Before, ask rules matched one spelling of a command: `drive.py verdict` without
-  `-I -B` was not asked, and a session could edit a paused run's state and resume it.
-  `freeze.py sign` moves from a deny rule to an ask rule, so your session may run it
-  once you name the feature; the install takes the old deny rule out.
+  the gate's hook to `.claude/settings.local.json`, by the full paths of `python3` and
+  the gate, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"` and
+  deny rules that keep the Edit and Write tools off `.specify/`'s own files, `.claude/`
+  and `~/.claude/`; it adds that file and `.whetstone/` to `.gitignore`. Tools that
+  only read pass; a call that names the gate, its settings, a `FREEZE`, git's hooks
+  or a tool that types into another program is denied; every other call goes to the
+  Decision API with your sessions' rules. `freeze.py sign` runs only in its one form,
+  from the install root, when the message you typed to start the turn asks for it:
+  Claude Code's transcript marks a typed message, and the gate sends that message and
+  the command to the Decision API. Before, ask rules matched one spelling of a
+  command: `drive.py verdict` without `-I -B` was not asked, and a session could edit
+  a paused run's state and resume it.
+- **The premise report moves to `.whetstone/runs/<run_id>/premise-report.md`,** out of
+  `.specify/`, which your session's file tools may no longer write.
+- **A run is resumed only on the workflow version it started with.** Spec Kit resumes
+  a run on the copy of the workflow it saved at the start; `drive.py` refuses a run
+  whose copy is of another version than the one installed, and says to start again.
+- **Compiled Python stays out of the working tree.** Whetstone's own steps keep it
+  in `$PYTHONPYCACHEPREFIX`, or `~/.cache/whetstone-pyc` when that is not set, not in
+  `.review/pyc`.
 - **Security: `setup` refuses files git tracks under `.review/` or
   `.specify/workflows/runs/`.** Ignored is not untracked: a branch could commit a
   compiled script under `.review/pyc`, which ran in place of Whetstone's own outside
   the sandbox, or a claim cache or ledger that Whetstone trusted as its own.
-- **Planning agents may write only their design folder.** Their tools granted `Write`
-  and `Edit` with no path, which left the lane check as the only fence; it misses
-  writes git ignores, among others. Their one write permission is now
-  `Edit(./specs/design/<feature>/**)`.
+- **Planning agents may write only their design folder:** their one write permission
+  is `Edit(./specs/design/<feature>/**)`. The lane check after each step still names
+  anything else they changed, but misses writes git ignores.
 
 - **Breaking: export the review flags again.** `SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS`
   now carries `disableAutoMode` and `permissions.disableBypassPermissionsMode`, both
@@ -173,7 +188,8 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   finding, and never follows it.
 - **The review skill checks what `setup` checks.** Its precheck, `git status
   --porcelain -- .claude .specify`, missed the ignored files that stop a run. It now
-  runs `lockdown.py check`: setup's own integrity check, plus the settings files.
+  runs `lockdown.py check`: setup's own integrity check, plus the project's settings
+  file.
 - **Triage evidence comes from the base commit.** The rule, config and CI files in each
   evidence file were read from the branch's working tree, so a branch could rewrite the
   rules its own findings were judged by. They are now read from the base commit, as the

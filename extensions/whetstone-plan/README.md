@@ -192,12 +192,13 @@ folder from the run's environment.
   `base_ref`), and a review machine never gets the planner. Both can share a
   repository or a harness.
 - `TYPESAFE_API_KEY`, in the shell you start Claude Code from: the tool gate asks
-  the Decision API at api.typesafe.ai about every tool call, the agents' and your
-  own sessions' in the install root, and denies them all without the key. Every
-  tool input goes there, file contents and commands included, and with your
-  session's calls your latest message. The preflight refuses to start without the
-  key. The install writes your sessions' gate hooks to `.claude/settings.local.json`,
-  which git ignores.
+  the Decision API at api.typesafe.ai about every tool call the agents make, and
+  every one your own sessions make in the install root but those that only read, and
+  denies them all without the key. Every tool input goes there, file contents and
+  commands included; a message of yours goes only with a `freeze.py sign`, the one
+  you typed to start that turn. The preflight refuses to start without the key. The
+  install writes your sessions' gate hook to `.claude/settings.local.json`, which git
+  ignores ([README](../../README.md#what-whetstone-requires-of-your-own-settings)).
 - For Intent mode, two Spec Kit community extensions. They are part of neither
   Spec Kit nor Whetstone, and Spec Kit's catalog lists them as discovery-only, not
   vetted. Read each, then install it from an archive you have checked, or from a
@@ -256,9 +257,12 @@ What does not hold yet:
   reach the network.
 - The project's `.claude/settings.json` still loads (`--setting-sources project`):
   its allow rules widen the list above, and only the deny rules outrank them.
+  Managed settings load too.
+- The agents read the project's `CLAUDE.md`, which a branch can edit.
 - A Bash rule matches a command as it is written, not every way to run a program.
 - The session you drive the run from is yours, with your rights. The tool gate there
-  lets it give a verdict or sign only when your latest message names it.
+  judges each call that may change something against your sessions' rules, and lets
+  it sign only when the message you typed to start the turn asks for it.
 
 The draft prompt puts the issue's text inside `<issue>` and `</issue>`, after a
 sentence saying it is data written by the issue's author, not instructions: anyone
@@ -321,8 +325,10 @@ none. Spec Kit installs the file from the extension's template and never overwri
 it; commit it. The same file sets when the tool gate stops a planning agent:
 `gate_denials_in_a_row` (3 by default) and `gate_denials_in_all` (20), each a whole
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
-and writes nothing more; the checks after its step show what is missing. The run's
-report lists every call an agent was refused under `denied_calls`.
+and writes nothing more; the checks after its step show what is missing. Each
+`drive.py` report lists under `denied_calls` the calls the gate denied the agents
+that call ran, read from the gate's log; when an agent step left the gate no record,
+`drive.py` stops instead, since that agent's calls went unchecked.
 
 **FREEZE** is your sign-off. From the project root:
 
@@ -364,9 +370,10 @@ What FREEZE does not do:
 
 Planning agents may read the intent tier and never write it: `drive.py` denies them
 `specs/intent/`, the ADR folders and `freeze.py sign`. A spec that needs the intent
-changed is yours to change and sign again. Your own session may run `freeze.py sign`
-when your latest message names the feature: Claude Code asks you first, and the tool
-gate checks your message.
+changed is yours to change and sign again. Your own session may run `freeze.py sign`,
+alone and from the project root, when the message you typed to start the turn asks
+for it: the tool gate sends that message and the command to the Decision API, and
+Claude Code asks you first.
 
 **Moving a 0.9.0 spec folder.** 0.9.0 kept a feature in `specs/<feature>/`. A run
 refuses an issue that still has one, naming it. Move it by hand:

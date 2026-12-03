@@ -47,6 +47,12 @@ GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "ini
 CLAUDE = '''#!{python}
 import json, os, re, sys
 prompt = sys.argv[2]
+if not os.environ.get("CLAUDE_NO_GATE"):  # as Claude Code runs the gate's hook the flags set, at the prompt
+    import subprocess, uuid
+    args = sys.argv[1:]
+    hook = json.loads(args[args.index("--settings") + 1])["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    subprocess.run(hook, shell=True, check=True, text=True, input=json.dumps({{
+        "hook_event_name": "UserPromptSubmit", "session_id": uuid.uuid4().hex, "prompt": prompt, "cwd": os.getcwd()}}))
 with open({calls!r}, "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "feature_dir": os.environ.get("SPECIFY_FEATURE_DIRECTORY")}}) + "\\n")
 kind = ("requirements" if prompt.startswith("Whetstone agent: requirements\\n")
@@ -108,7 +114,7 @@ class Project:
                             f"with open({str(self.gh_log)!r}, 'a') as log:\n"
                             "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n")
         self.env = {**GIT_ENV, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "USER": "tester",
-                    "TYPESAFE_API_KEY": "test-key",
+                    "TYPESAFE_API_KEY": "test-key", "XDG_STATE_HOME": str(Path(self._tmp.name) / "state"),
                     "CLAUDE_REQUIREMENTS": REQUIREMENTS, "CLAUDE_PLAN": PLAN, "CLAUDE_RESEARCH": RESEARCH,
                     "CLAUDE_TASKS": TASKS}
         (self.root / ".specify" / "workflows").mkdir(parents=True)
@@ -574,8 +580,9 @@ class Skill(unittest.TestCase):
 
     def test_the_skill_starts_the_run_through_the_driver_and_never_signs(self):
         self.assertIn("`python3 -I -B DRIVE design <FEATURE>`", self.text)
-        self.assertIn("you run `freeze.py sign` only when the person's latest message tells you to sign the feature, by\n"
-                      "name", self.text)
+        self.assertIn("You run `freeze.py sign` only when the message the person typed to start this turn asks you to sign\n"
+                      "the feature", self.text)
+        self.assertIn("the tool gate reads that message and refuses the sign otherwise", self.text)
         self.assertNotIn("specify workflow run", self.text)
 
 

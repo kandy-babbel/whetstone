@@ -63,6 +63,12 @@ CONFIG = Path(".specify/extensions/whetstone-plan/whetstone-plan-config.yml")
 CLAUDE = '''#!{python}
 import json, os, re, sys
 prompt = sys.argv[2]
+if not os.environ.get("CLAUDE_NO_GATE"):  # as Claude Code runs the gate's hook the flags set, at the prompt
+    import subprocess, uuid
+    args = sys.argv[1:]
+    hook = json.loads(args[args.index("--settings") + 1])["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+    subprocess.run(hook, shell=True, check=True, text=True, input=json.dumps({{
+        "hook_event_name": "UserPromptSubmit", "session_id": uuid.uuid4().hex, "prompt": prompt, "cwd": os.getcwd()}}))
 with open({prompts!r}, "a") as log:
     log.write(prompt + "\\n")
 with open({calls!r}, "a") as log:
@@ -129,7 +135,8 @@ class Project:
                             "if sys.argv[1:3] == ['issue', 'view']:\n"
                             "    print('OPEN')\n")
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "CLAUDE_DRAFT": DRAFT,
-                    "CLAUDE_ADRS": NONE_MISSING, "TYPESAFE_API_KEY": "test-key"}
+                    "CLAUDE_ADRS": NONE_MISSING, "TYPESAFE_API_KEY": "test-key",
+                    "XDG_STATE_HOME": str(Path(self._tmp.name) / "state")}
         (self.root / ".specify" / "workflows").mkdir(parents=True)
         # As the bundle installs them: the extension under .specify/extensions/, the workflow by Spec Kit.
         shutil.copytree(EXTENSION, self.root / ".specify" / "extensions" / "whetstone-plan",
@@ -183,6 +190,12 @@ class Project:
 
     def run_dir(self, run_id):
         return self.root / ".specify" / "workflows" / "runs" / run_id
+
+    def premise(self, run_id):
+        """Where the session writes the run's premise report: out of .specify/, which your session may not write."""
+        path = self.root / ".whetstone" / "runs" / run_id / "premise-report.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     def log(self, run_id):
         """What drive.py logged of the run."""
@@ -252,7 +265,7 @@ class Driven(unittest.TestCase):
     def started(self):
         report = self.expect(self.go("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW), "paused", "premise")
         self.run_id = report["run_id"]
-        (self.project.run_dir(self.run_id) / "premise-report.md").write_text(premise_report_text())
+        (self.project.premise(self.run_id)).write_text(premise_report_text())
         return report
 
     def at_spec(self):
@@ -528,7 +541,7 @@ class Draft(Driven):
         # Spec Kit drops the input's trailing newline.
         self.assertIn(FENCE.format(issue=ISSUE, text=ISSUE_TEXT.rstrip("\n")), prompt)
         for said in (NEW, "you write no file", "resolve-template.sh intent-spec-template", "this repository",
-                     f".specify/workflows/runs/{self.run_id}/premise-report.md"):
+                     f".whetstone/runs/{self.run_id}/premise-report.md"):
             self.assertIn(said, prompt)
 
     def test_the_drafts_text_is_kept_verbatim_and_runs_nothing(self):
@@ -870,6 +883,20 @@ class Installed(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("PLANNER_ROOT", kwargs["env"])
 
+    def test_the_agents_get_a_run_tag_of_their_own_and_no_safe_mode(self):
+        """Claude Code runs no hook in safe mode, so an agent started in it would run ungated."""
+        tags = []
+        for _ in range(2):
+            with mock.patch.object(drive.subprocess, "run") as run, \
+                    mock.patch.dict(os.environ, {"CLAUDE_CODE_SAFE_MODE": "1"}), \
+                    mock.patch.object(drive.plan_config, "read_adr_folders", return_value=["docs/adr"]):
+                _, tag = drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW})
+            env = run.call_args.kwargs["env"]
+            self.assertNotIn("CLAUDE_CODE_SAFE_MODE", env)
+            self.assertEqual(env["WHETSTONE_GATE_RUN"], tag)
+            tags.append(tag)
+        self.assertNotEqual(*tags)
+
     def test_specify_runs_with_a_pycache_prefix_outside_the_project(self):
         """Spec Kit imports the bundle's decision step on every run; compiled next to it, under .specify/, it would
         stop the next review. A prefix the shell exports is kept."""
@@ -896,19 +923,47 @@ def flags(tokens):
     return tokens, json.loads(settings[0]) if len(settings) == 1 else None, re.findall(r"\w+(?:\([^)]*\))?", tools)
 
 
-class Denied(unittest.TestCase):
-    def test_the_report_lists_every_call_an_agent_was_refused(self):
-        answer = {"type": "result", "subtype": "success", "result": "draft",
-                  "permission_denials": [{"tool_name": "Write", "tool_input": {"file_path": "x"}}]}
-        state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {},
-                 "step_results": {"draft-spec": {"status": "completed", "output": {"stdout": json.dumps(answer)}},
-                                  "lane-draft": {"status": "completed", "output": {"stdout": "not json"}},
-                                  "write-spec": {"status": "paused", "output": {}}}}
-        self.assertEqual(drive.report(state)["denied_calls"],
-                         [{"step": "draft-spec", "tool": "Write", "input": {"file_path": "x"}}])
-        answer["permission_denials"] = []
-        state["step_results"]["draft-spec"]["output"]["stdout"] = json.dumps(answer)
-        self.assertNotIn("denied_calls", drive.report(state))
+class Gated(unittest.TestCase):
+    """The report lists the calls the tool gate denied the agents of this call of specify, from the gate's own log; an
+    agent step the call completed that left the gate no record stops the driver."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"XDG_STATE_HOME": tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def log(run, event, agent, **entry):
+        drive.gate._log(drive.gate.state_dir(os.environ), {"run": run, "event": event, "agent": agent, **entry})
+
+    def test_the_report_lists_the_calls_the_gate_denied_in_this_call(self):
+        self.log("t1", "UserPromptSubmit", "draft")
+        self.log("t1", "PreToolUse", "draft", tool="Read", input="{}", allowed=True, why="")
+        self.log("t1", "PreToolUse", "draft", tool="Write", input='{"file_path": "x"}', allowed=False, why="no")
+        self.log("t0", "PreToolUse", "draft", tool="Bash", input="{}", allowed=False, why="an earlier call")
+        state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
+            "draft-spec": {"status": "completed", "output": {"prompt": "Whetstone agent: draft\n\nDraft"}},
+            "write-spec": {"status": "paused", "output": {}}}}
+        refused = drive.gated("t1", {}, state)
+        self.assertEqual(refused, [{"agent": "draft", "tool": "Write", "input": '{"file_path": "x"}', "why": "no"}])
+        self.assertEqual(drive.report(state, refused)["denied_calls"], refused)
+        self.assertNotIn("denied_calls", drive.report(state, []))
+
+    def test_an_agent_step_that_left_the_gate_no_record_stops_the_driver(self):
+        critique = {"status": "completed", "output": {"command": "speckit.critique.run", "stdout": ""}}
+        state = {"run_id": "r1", "step_results": {
+            "draft-spec": {"status": "completed", "output": {"prompt": "Whetstone agent: draft\n\nDraft"}},
+            "critique": critique, "lane-draft": {"status": "completed", "output": {"stdout": ""}}}}
+        self.log("t1", "UserPromptSubmit", "draft")
+        self.log("t0", "UserPromptSubmit", "critique")
+        with self.assertRaises(SystemExit) as stopped:
+            drive.gated("t1", {}, state)
+        self.assertIn("step `critique` of run r1 ran the agent `critique`", str(stopped.exception.code))
+        self.assertEqual(drive.gated("t1", {"critique": critique}, state), [])  # not run by this call
+        failed = {**critique, "status": "failed"}
+        self.assertEqual(drive.gated("t1", {}, {"run_id": "r1", "step_results": {"critique": failed}}), [])
 
 
 class Flags(unittest.TestCase):
@@ -924,10 +979,12 @@ class Flags(unittest.TestCase):
         self.assertEqual(tokens[tokens.index("--setting-sources") + 1], "project")
         self.assertIsNotNone(settings, "exactly one --settings")
         self.assertIs(settings["disableAllHooks"], False)
-        gate = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py agent'
-        self.assertEqual(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], gate)
+        gate = [sys.executable, "-I", "-B", str(SCRIPTS / "gate.py"), "agent"]
+        self.assertEqual(shlex.split(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]),
+                         [*gate, "UserPromptSubmit"])
         [pre] = settings["hooks"]["PreToolUse"]
-        self.assertEqual((pre["matcher"], pre["hooks"][0]["command"], pre["hooks"][0]["onFailure"]), ("*", gate, "block"))
+        self.assertEqual((pre["matcher"], shlex.split(pre["hooks"][0]["command"]), pre["hooks"][0]["onFailure"]),
+                         ("*", [*gate, "PreToolUse"], "block"))
         self.assertEqual(settings["disableAutoMode"], "disable")
         self.assertEqual(settings["permissions"]["disableBypassPermissionsMode"], "disable")
 
@@ -981,7 +1038,7 @@ class Flags(unittest.TestCase):
         self.addCleanup(project.close)
         _, started = project.drive("start", project.spec_file(ISSUE_TEXT), ISSUE, NEW)
         run_id = started["run_id"]
-        (project.run_dir(run_id) / "premise-report.md").write_text(premise_report_text())
+        (project.premise(run_id)).write_text(premise_report_text())
         _, report = project.verdict(run_id, "premise", WRITE)
         self.assertEqual(report["step"], "write-spec", report)
         project.write(f"{NEW}/spec.md", MARKED)
@@ -999,6 +1056,30 @@ class Flags(unittest.TestCase):
         for argv in calls:
             self.assertEqual(argv[:1], ["-p"])
             self.assertEqual(argv[2:2 + len(expected)], expected)
+
+    def test_an_agent_the_gate_left_no_record_of_stops_the_driver(self):
+        """Its calls went unchecked; the gate records every agent it sees, under the run tag of the call."""
+        project = Project(spec_text=None)
+        self.addCleanup(project.close)
+        _, started = project.drive("start", project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        run_id = started["run_id"]
+        (project.premise(run_id)).write_text(premise_report_text())
+        project.env["CLAUDE_NO_GATE"] = "1"
+        proc, _ = project.verdict(run_id, "premise", WRITE)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(f"step `draft-spec` of run {run_id} ran the agent `draft`, and the tool gate left no record",
+                      proc.stderr)
+
+    def test_a_run_started_with_another_workflow_version_is_not_resumed(self):
+        """Spec Kit resumes a run on the copy of the workflow it saved at the start."""
+        project = Project(spec_text=None)
+        self.addCleanup(project.close)
+        _, started = project.drive("start", project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        installed = project.root / ".specify" / "workflows" / "whetstone-plan" / "workflow.yml"
+        installed.write_text(re.sub(r'(?m)^(  version: )"[^"]+"', r'\1"9.9.9"', installed.read_text(), count=1))
+        proc, _ = project.verdict(started["run_id"], "premise", WRITE)
+        self.assertIn("and 9.9.9 is installed; a resume would run the old one", proc.stderr)
+        self.assertIn("start the scope again", proc.stderr)
 
     def test_a_harness_and_its_configured_adr_folders_reach_the_agents(self):
         project = Project()
@@ -1085,7 +1166,7 @@ class Verdict(unittest.TestCase):
                 self.assert_refused(proc, f"`{gate}` is not a gate")
 
     def test_a_verdict_once_the_run_has_left_its_gate_is_refused_naming_resume(self):
-        (self.project.run_dir(self.run_id) / "premise-report.md").write_text(premise_report_text(answers={}))
+        (self.project.premise(self.run_id)).write_text(premise_report_text(answers={}))
         _, report = self.project.verdict(self.run_id, "premise", WRITE)
         self.assertEqual((report["status"], report["step"]), ("failed", "premise-report"), report)
         proc, _ = self.project.verdict(self.run_id, "premise", NO_SPEC)
@@ -1163,7 +1244,7 @@ class Premise(Driven):
         # would reach gh, and the call would be kept, rather than fail on reading the remote.
         subprocess.run(["git", "-C", str(self.project.root), "remote", "add", "origin", self.ORIGIN], check=True)
         self.started()
-        self.report_path = self.project.run_dir(self.run_id) / "premise-report.md"
+        self.report_path = self.project.premise(self.run_id)
 
     def stop(self, pick):
         self.report_path.write_text(premise_report_text(pick, rests_on="needs-spec", reason=self.REASON, wrong="no"))
@@ -1230,7 +1311,7 @@ class Premise(Driven):
         report = self.give("premise", WRITE)
         self.assertEqual((report["status"], report["step"]), ("paused", "write-spec"), report)
         [prompt] = self.project.prompts_of("Draft ")
-        self.assertIn(f"The premise report the person picked on is .specify/workflows/runs/{self.run_id}/"
+        self.assertIn(f"The premise report the person picked on is .whetstone/runs/{self.run_id}/"
                       "premise-report.md.", prompt)
         self.assertEqual(self.project.gh_calls(), [])
 
@@ -1267,7 +1348,7 @@ class NoSpecRescope(unittest.TestCase):
         self.addCleanup(self.project.close)
         proc, self.started = self.project.drive("rescope", self.project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.report_path = self.project.run_dir(self.started["run_id"]) / "premise-report.md"
+        self.report_path = self.project.premise(self.started["run_id"])
 
     def verdict(self, gate, value, report_text=None):
         if report_text is not None:

@@ -13,7 +13,8 @@ provides:
   config:
   - name: whetstone-core-config.yml
     template: whetstone-core-config.template.yml
-    description: Base ref the loop reviews against, and where the review reads the spec
+    description: Base ref the loop reviews against, where the review reads the spec, and when the tool gate stops an
+      agent
   scripts:
   - name: whetstone
     file: scripts/whetstone.py
@@ -43,6 +44,11 @@ provides:
   - name: canary
     file: scripts/canary.py
     description: run by the canary agent; tries to write the repository and each protected path and to reach the network, and leaves a proof that it ran
+    runtimes:
+    - python
+  - name: gate
+    file: scripts/gate.py
+    description: the tool gate, run by the agents' hooks; asks the Decision API whether each tool call is allowed by the agent's permission, denies it otherwise, and stops an agent denied too often
     runtimes:
     - python
   commands:

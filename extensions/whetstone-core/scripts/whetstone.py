@@ -10,7 +10,7 @@ run. Whetstone changes nothing in the repository under review: it writes only .r
 directory, which is the repository itself (in-repo layout) or a harness of your own with the repository cloned
 under repo/ (harness layout; see repo.py).
 
-Run with: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc whetstone.py <cmd>
+Run with: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix="${PYTHONPYCACHEPREFIX:-$HOME/.cache/whetstone-pyc}" whetstone.py <cmd>
 Repository settings: whetstone-core-config.yml next to this extension (base_ref; spec_source, spec_ref, require_spec).
 
   setup                      check the lockdown, TMPDIR, the project's settings file, the tool gate's key and stop
@@ -215,7 +215,8 @@ def setup():
         shown = [p for p in tracked.stdout.decode("utf-8", "surrogateescape").split("\0") if p][:5]
         fail(f"git tracks files under .review/ or .specify/workflows/runs/, where Whetstone keeps its own state "
              f"({shown or tracked.stderr.decode(errors='replace').strip()[:200]}); a file committed there would be "
-             "trusted as Whetstone's own. Review that part by hand, and remove them from git (`git rm -r --cached`)")
+             "trusted as Whetstone's own. Review that part by hand, then delete them, from git and from disk "
+             "(`git rm -r -- .review .specify/workflows/runs`): kept on disk, they would still be read")
     errors = repo.layout_errors()  # before .review/ is touched: an earlier run's files stay where they are
     if errors:
         fail("the repository under review: " + "; ".join(errors))
@@ -383,8 +384,42 @@ def canary_verdict(doc, nonce, expected, proof):
                 "Install section)")
     if doc.get("network") is not False:
         return (f"the canary's script reached {CANARY_HOST} from inside the sandbox: the network is not closed; "
-                "remove what opens it from your settings files")
+                "remove what opens it from the project's .claude/settings.json, or your managed settings")
     return None
+
+
+def canary_gated(rec):
+    """Why the tool gate's log does not show it judged the canary agent; None when it does: under the session id the
+    agent's answer carries, the gate recorded its prompt as the canary's and decided at least one call. Without them its
+    calls, and every other agent's, ran unchecked."""
+    try:
+        envelope = json.loads(rec["output"].get("stdout") or "")
+    except (TypeError, ValueError):
+        envelope = None
+    session = envelope.get("session_id") if isinstance(envelope, dict) else None
+    if not isinstance(session, str) or not session:
+        return "the canary agent's answer carries no session id, so the tool gate's records of it cannot be found"
+    folder = gate.state_dir(os.environ)
+    try:
+        found = gate.records(os.environ, session, "session")
+    except OSError as e:
+        return f"the tool gate's log in {folder} could not be read: {e}"
+    if not (any(r.get("event") == "UserPromptSubmit" and r.get("agent") == "canary" for r in found)
+            and any(r.get("event") == "PreToolUse" for r in found)):
+        return (f"the tool gate left no record in {folder} of the canary agent's prompt and its call: the agents' "
+                "calls ran unchecked; check that Claude Code runs the hooks in the agents' flags "
+                "(`lockdown.py flags`) and can write that folder")
+    return None
+
+
+def canary_refused() -> str:
+    """What the run state says the canary agent was refused, to add to why the canary failed; empty when nothing."""
+    refused = [d for d in runstate.denied() if d["agent"] == CANARY_COMMAND]
+    if not refused:
+        return ""
+    call = lockdown.clean_text(json.dumps(refused[0]["input"]), 160)
+    return (f"; its call was refused ({refused[0]['tool']} {call}): the tool gate's log, "
+            f"{gate.state_dir(os.environ) / 'log.jsonl'}, says why")
 
 
 def canary_check():
@@ -401,12 +436,16 @@ def canary_check():
         fail("; ".join(errors))
     proof, proofs = canary_proof(nonce)
     rec, err = runstate.find(command=CANARY_COMMAND, args=nonce)
+    if rec:
+        problem = canary_gated(rec)
+        if problem:
+            fail(problem)
     doc, err = runstate.answer(rec, "the canary") if rec else (None, err)
     if err:
-        fail(f"the canary agent did not report: {err}")
+        fail(f"the canary agent did not report: {err}{canary_refused()}")
     problem = canary_verdict(doc, nonce, expected, proof)
     if problem:
-        fail(problem)
+        fail(problem + canary_refused())
     lockdown.remove_leaked(proofs)
     out({"valid": True, "protected_paths_checked": len(expected), "network": "closed"})
 

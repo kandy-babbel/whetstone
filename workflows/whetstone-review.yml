@@ -11,7 +11,7 @@ steps:
 - id: review_guard
   type: shell
   output_format: json
-  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc .specify/extensions/whetstone-core/scripts/whetstone.py guard
+  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix="${PYTHONPYCACHEPREFIX:-$HOME/.cache/whetstone-pyc}" .specify/extensions/whetstone-core/scripts/whetstone.py guard
 - id: review
   type: prompt
   integration: claude
@@ -36,12 +36,12 @@ steps:
 - id: review_fetch
   type: shell
   output_format: json
-  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc .specify/extensions/whetstone-core/scripts/whetstone.py
+  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix="${PYTHONPYCACHEPREFIX:-$HOME/.cache/whetstone-pyc}" .specify/extensions/whetstone-core/scripts/whetstone.py
     fetch findings.json --prompt /pr-review-toolkit:review-pr
   env:
     WHETSTONE_RUN_ID: '{{ context.run_id }}'
 - id: validate
   type: shell
   output_format: json
-  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc .specify/extensions/whetstone-core/scripts/whetstone.py
+  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix="${PYTHONPYCACHEPREFIX:-$HOME/.cache/whetstone-pyc}" .specify/extensions/whetstone-core/scripts/whetstone.py
     validate findings.schema.json .review/current/findings.json

@@ -23,6 +23,10 @@ the person reads and commits (`design`).
 A run's inputs are fixed when it starts. After that, `verdict` passes one gate's verdict, only at the gate the run is
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
 
+Each call of specify tags the tool gate's records with a run tag of its own. When it returns, every agent step it
+completed must have left the gate a record, or drive.py stops: that agent's calls went unchecked. The calls the gate
+denied are listed in the report (`denied_calls`).
+
 Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
 it once anyway and starts both counts again. This guards against a loop, not against tampering: the session that
@@ -36,10 +40,12 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 # Under `python3 -I` the script's own folder is not on the path; its sibling modules are.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gate  # noqa: E402
 import plan_config  # noqa: E402
 import spec_folder  # noqa: E402
 
@@ -63,8 +69,8 @@ GATES = {
 # The checks that run after the person edits the intent or the design and fail on an open clarification marker.
 MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-adrs", "requirements-after-review",
                  "plan-after-review", "tasks-after-review")
-# As the person runs it, or their own session when their latest message names the feature (an ask rule and the tool
-# gate); a deny rule keeps every planning agent from running it.
+# As the person runs it, or their own session when the message the person typed to start the turn asks for it (the
+# tool gate, then an ask rule); a deny rule keeps every planning agent from running it.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
@@ -76,12 +82,17 @@ TOOLS = ("Read", "Grep", "Glob",
          *(f"Bash({run}{folder}*)" for folder in (".specify/scripts/bash/", ".specify/extensions/*/scripts/bash/")
            for run in ("bash ", "")),
          "Bash(ls:*)", "Bash(cat:*)", "Bash(mkdir:*)", "Bash(date:*)")
-# The tool gate, as hooks: before every tool call, gate.py asks the Decision API whether the agent's permission allows
-# it. disableAllHooks false here wins over the project file's value; the project file's own hooks run beside it.
-GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py agent'
-HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": GATE, "timeout": 30}]}],
-         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
-                                                    "onFailure": "block"}]}]}
+# The tool gate, as hooks: at the agent's prompt gate.py records who the agent is, and before every tool call it asks
+# the Decision API whether the agent's permission allows it. Both paths are absolute, so the agent's folder and PATH
+# choose neither. disableAllHooks false here wins over the project file's value; the project file's own hooks run
+# beside it.
+GATE = (sys.executable, "-I", "-B", str(Path(__file__).resolve().parent / "gate.py"), "agent")
+HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": shlex.join([*GATE, "UserPromptSubmit"]),
+                                          "timeout": 30}]}],
+         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": shlex.join([*GATE, "PreToolUse"]),
+                                                    "timeout": 60, "onFailure": "block"}]}]}
+# Claude Code runs no hook under it, so the agents never get it.
+SAFE_MODE = "CLAUDE_CODE_SAFE_MODE"
 # Spec Kit's and Whetstone's own files, which the agents run or take instructions from. `.specify/feature.json` is
 # left out: `specify` records the spec folder there.
 OWN_FOLDERS = (".git", ".claude", ".specify/scripts", ".specify/extensions", ".specify/workflows", ".specify/presets",
@@ -95,9 +106,9 @@ FREEZE_SIGN = "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/fre
 # Spec Kit's git extension switches branches and commits: preflight refuses it enabled, and its scripts stay shut.
 SHELL_DENY = ("Bash(*../*)", "Bash(bash .specify/extensions/git/*)", "Bash(.specify/extensions/git/*)")
 
-# Where the review is installed too, Spec Kit imports its `decision` step on every workflow run. Without a prefix, Python compiles it next to its
-# source under .specify/, and the next Whetstone review there refuses to start. The prefix the README has the review
-# shell export is used when the shell exports none.
+# Where the review is installed too, Spec Kit imports its `decision` step on every workflow run. Without a prefix,
+# Python compiles it next to its source under .specify/, and the next Whetstone review there refuses to start. The
+# prefix the README has the review shell export is used when the shell exports none.
 PYC_ENV = "PYTHONPYCACHEPREFIX"
 PYC_DEFAULT = Path.home() / ".cache" / "whetstone-pyc"
 OPEN_MARKERS = "Open clarification markers remain"
@@ -130,22 +141,35 @@ def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
                        "--allowedTools", " ".join(tools), "--settings", json.dumps(settings, separators=(",", ":"))])
 
 
-def denied(state) -> list[dict]:
-    """Every tool call a planning agent of the run was refused, by the tool gate or a deny rule, as its answer lists
-    them: {step, tool, input}."""
-    found = []
+def gated(run_tag, before, state) -> list[dict]:
+    """The calls the tool gate denied the agents of one call of specify, from its records under `run_tag`: {agent,
+    tool, input, why}. Exits when an agent step that call completed left the gate no record: its calls went
+    unchecked. `before` is the run's step records before the call."""
+    try:
+        found = gate.records(os.environ, run_tag)
+    except OSError as exc:
+        sys.exit(f"the tool gate's log could not be read: {exc}. Next step: show the person; the run stays where it "
+                 "is.")
+    started = {r.get("agent") for r in found if r.get("event") == "UserPromptSubmit"}
     for step, record in (state.get("step_results") or {}).items():
-        try:
-            envelope = json.loads(record["output"].get("stdout") or "")
-        except (AttributeError, KeyError, TypeError, ValueError):
+        if record == before.get(step) or not isinstance(record, dict) or record.get("status") != "completed":
             continue
-        if isinstance(envelope, dict) and envelope.get("type") == "result":
-            found += [{"step": step, "tool": d.get("tool_name"), "input": d.get("tool_input")}
-                      for d in envelope.get("permission_denials") or [] if isinstance(d, dict)]
-    return found
+        output = record.get("output") if isinstance(record.get("output"), dict) else {}
+        if isinstance(output.get("command"), str):
+            agent = gate.identify("/" + output["command"].replace(".", "-"))  # as Spec Kit invokes the skill
+        elif isinstance(output.get("prompt"), str):
+            agent = gate.identify(output["prompt"])
+        else:
+            continue
+        if agent not in started:
+            sys.exit(f"step `{step}` of run {state.get('run_id')} ran the agent `{agent}`, and the tool gate left no "
+                     f"record of it in {gate.state_dir(os.environ)}: its tool calls went unchecked. Next step: show "
+                     "the person, and resume only once Claude Code runs the gate's hooks and can write that folder.")
+    return [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
+            for r in found if r.get("event") == "PreToolUse" and r.get("allowed") is False]
 
 
-def report(state):
+def report(state, refused=()):
     step = state["current_step_id"]
     out = {"run_id": state["run_id"], "status": state["status"], "step": step}
     # The engine records nothing for a step that raises, and a resumed step keeps its previous
@@ -168,27 +192,29 @@ def report(state):
         out["design"] = spec_folder.design_folder(inputs["feature"])
     elif state["status"] == "completed" and inputs.get("spec_dir"):
         out["sign"] = f"{SIGN} {Path(inputs['spec_dir']).name}"
-    refused = denied(state)
     if refused:
-        out["denied_calls"] = refused
+        out["denied_calls"] = list(refused)
     return out
 
 
 def _specify(args, env):
-    """specify, with the agents' flags built afresh on every call. stdin is closed, so a gate with no verdict pauses
-    instead of prompting on a terminal. Spec Kit's scripts record no feature folder: only the run's own step points
-    `.specify/feature.json` at the intent folder, for grill."""
+    """specify, with the agents' flags built afresh on every call, and the run tag it gives the tool gate. stdin is
+    closed, so a gate with no verdict pauses instead of prompting on a terminal. Spec Kit's scripts record no feature
+    folder: only the run's own step points `.specify/feature.json` at the intent folder, for grill."""
     feature = Path(env.get("SPECIFY_FEATURE_DIRECTORY", "")).name
     try:
         extra = agent_args(is_harness(), plan_config.read_adr_folders(), feature)
     except (OSError, ValueError) as exc:
         sys.exit(f"the planner config could not be read: {exc}. Next step: fix `adr_folders` in "
                  f"{plan_config.CONFIG}, then run this again.")
+    run_tag = uuid.uuid4().hex
     proc = subprocess.run(["specify", "workflow", *args, "--json"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
-                          env={**os.environ, PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
-                               "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", **env})
-    return proc
+                          env={**{k: v for k, v in os.environ.items() if k != SAFE_MODE},
+                               PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
+                               "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", gate.RUN_ENV: run_tag,
+                               **env})
+    return proc, run_tag
 
 
 def _state(run_id):
@@ -206,13 +232,30 @@ def _step_env(workflow, inputs):
     return {"ISSUE": inputs["issue"], "SPECIFY_FEATURE_DIRECTORY": inputs["spec_dir"]}
 
 
+def _version(path):
+    """The `version` a workflow file gives under `workflow:`, or None."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    block = re.search(r"^workflow:[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.MULTILINE)
+    found = re.search(r"^[ \t]+version:[ \t]*[\"']?([^\"'\s#]+)", block[1], re.MULTILINE) if block else None
+    return found[1] if found else None
+
+
 def _run(run_id):
     """The run's state, workflow and inputs; exits naming the next step when there is no such run, or it is too
-    old."""
+    old: one a resume would run on the copy of an older workflow, which Spec Kit saved when it started."""
     if not (RUNS / run_id / "state.json").is_file():
         sys.exit(f"no run {run_id} under {RUNS}. Next step: use the run_id the start printed.")
     state = _state(run_id)
     workflow = state.get("workflow_id") or WORKFLOW
+    saved, installed = _version(RUNS / run_id / "workflow.yml"), _version(RUNS.parent / workflow / "workflow.yml")
+    if saved != installed:
+        again = ("the design again with /speckit-whetstone-plan-design" if workflow == DESIGN else
+                 "the scope again with /speckit-whetstone-plan-scope")
+        sys.exit(f"run {run_id} was started with {workflow} {saved or 'of no version'}, and {installed or 'none'} is "
+                 f"installed; a resume would run the old one. Next step: start {again}.")
     inputs = json.loads((RUNS / run_id / "inputs.json").read_text())["inputs"]
     if workflow == DESIGN:
         if not (isinstance(inputs.get("feature"), str) and spec_folder.FEATURE.fullmatch(inputs["feature"])):
@@ -276,14 +319,14 @@ def _verdict_form(run_id, gate):
 def _start(workflow, inputs, action):
     before = set(RUNS.iterdir()) if RUNS.is_dir() else set()
     flags = [arg for name, value in inputs.items() for arg in ("-i", f"{name}={value}")]
-    proc = _specify(["run", workflow, *flags], _step_env(workflow, inputs))
+    proc, run_tag = _specify(["run", workflow, *flags], _step_env(workflow, inputs))
     new = set(RUNS.iterdir()) - before if RUNS.is_dir() else set()
     if len(new) != 1:
         sys.exit(f"specify started no run:\n{proc.stdout}{proc.stderr}")
     run_id = new.pop().name
     state = _state(run_id)
     _log(run_id, action, state)
-    return state
+    return state, gated(run_tag, {}, state)
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -311,12 +354,13 @@ def design(feature):
 
 
 def _resume(run_id, workflow, inputs, action, given=None, **extra):
-    proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs))
+    before = _state(run_id).get("step_results") or {}
+    proc, run_tag = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs))
     state = _state(run_id)
     _log(run_id, action, state, **extra)
     if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
         sys.exit(f"specify resume failed:\n{proc.stdout}{proc.stderr}")
-    return state
+    return state, gated(run_tag, before, state)
 
 
 def verdict(run_id, gate, value):
@@ -377,14 +421,14 @@ def main():
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.action == "resume":
-        state = resume(args.run_id, args.after_person)
+        state, refused = resume(args.run_id, args.after_person)
     elif args.action == "verdict":
-        state = verdict(args.run_id, args.gate, args.value)
+        state, refused = verdict(args.run_id, args.gate, args.value)
     elif args.action == "design":
-        state = design(args.feature)
+        state, refused = design(args.feature)
     else:
-        state = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
-    print(json.dumps(report(state)))
+        state, refused = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
+    print(json.dumps(report(state, refused)))
 
 
 if __name__ == "__main__":

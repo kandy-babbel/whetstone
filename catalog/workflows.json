@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-03T09:00:33Z",
+ "updated_at": "2026-12-03T12:33:56Z",
  "workflows": {
   "whetstone-canary": {
    "id": "whetstone-canary",
@@ -9,7 +9,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-canary-0.10.0.yml",
-   "sha256": "a611656419598633c66485c25436de938d7728a54edca156e0d1f40ca2f0b265",
+   "sha256": "de2517a23af1b04525b99d2dc73aeee8f197ceb5957519aba5b6a68d20d75f2a",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -87,7 +87,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-claim-check-0.10.0.yml",
-   "sha256": "e063637d41d737b20108b4c4566508c05b611fd19e74dd196e7010860a6f4ccc",
+   "sha256": "c9711a517015520c7f08147f79c45746cf427f9e50d487d8d29908188ab6d334",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -165,7 +165,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-claim-judge-0.10.0.yml",
-   "sha256": "60e97a7c1d62ec474028adacf2457a93a4eaba7d82033f9cee758dce4953d341",
+   "sha256": "f8f1f63b788f3cce871381fdb3be8e456945bcfa64d96dfe10b3c35180a30ae9",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -243,7 +243,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-claim-read-0.10.0.yml",
-   "sha256": "fb693dcdbd2d8df9c2396c696cebee44b5af36cb1e71e5b164297ba84b2c3dd4",
+   "sha256": "6d2c1d4449fd2ce96e0b329e6d8ec269987031f8cef0f0a64991eb3d9c8f160d",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -339,7 +339,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-plan-0.10.0.yml",
-   "sha256": "1a2a04ef8c80fb1b0afb83a1c00fc68829925b689e1bc02c0359deed64e112c8",
+   "sha256": "b0f120304c6d491d8f1e1ea65e74cb1fc5ae6c94f3ea54f6be2f3471897efb29",
    "requires": {
     "speckit_version": ">=1.3.3",
     "integrations": {
@@ -371,7 +371,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-review-0.10.0.yml",
-   "sha256": "5a5df0864f27a19cf563dedaf334a49e200737ba144ada2881c36b62c6976d8a",
+   "sha256": "2da949e2fdf9093d223c6dff5bb184dcb15d6704f4ddd99615ffed8eb8587c1e",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -456,7 +456,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-shim-check-0.10.0.yml",
-   "sha256": "8dec2e147b574ab47ba48989beef4e10704a230e630dccfcb09b232be88cb0d0",
+   "sha256": "4eb5271423305a74620ba466e6f2e28ea001f85982ea0bd871ee40ddb8423c60",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -541,7 +541,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-triage-0.10.0.yml",
-   "sha256": "a9de5122b27b1999a84c5b1f5d73458056b5032454e00b2e8ca611638806dacb",
+   "sha256": "2721a5d1e463110d036ed77d78287dcfebf4f7aae2fce7de32052fde70f0226a",
    "requires": {
     "speckit_version": ">=1.3.3"
    },
@@ -626,7 +626,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-0.10.0.yml",
-   "sha256": "c8ac6dd58d2beca0c06f582bb03b4e4c6872f3b19762958054897474e6c5be6f",
+   "sha256": "48fbd03babff570cc446849793b12ed39effcd5d7b069aed62fe70b6224bac0f",
    "requires": {
     "speckit_version": ">=1.3.3"
    },

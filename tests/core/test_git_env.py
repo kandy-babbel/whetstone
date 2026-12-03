@@ -143,6 +143,31 @@ class ThreeGits(unittest.TestCase):
                     attr = git_("-C", str(repo), "check-attr", "filter", "--", "a.txt")
                     self.assertEqual(attr.strip(), "a.txt: filter: unspecified")
 
+    def test_each_reads_your_ignores_from_the_config_git_config_global_names(self):
+        home = tempdir(self)
+        repo = init(home / "r")
+        commit(repo, "base", {"a.txt": "a\n"})
+        for name in ("yours.log", "seen.log"):
+            (repo / name).write_text("x\n")
+        (home / "my-ignore").write_text("yours.log\n")
+        (home / "elsewhere.gitconfig").write_text("[core]\n\texcludesFile = ~/my-ignore\n")
+        base = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg"),
+                "GIT_CONFIG_GLOBAL": str(home / "elsewhere.gitconfig")}
+        for name, git_ in self.gits(base).items():
+            with self.subTest(git=name):
+                status = git_("-C", str(repo), "status", "--porcelain", "--untracked-files=all")
+                self.assertEqual({line[3:] for line in status.splitlines()}, {"seen.log"}, status)
+
+    def test_a_config_git_cannot_read_stops_the_review_and_the_planner(self):
+        home = tempdir(self)
+        (home / ".gitconfig").write_text("[core\n")
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home / "xdg")}
+        for name, module in (("review", lockdown), ("planner", planner_git())):
+            with self.subTest(name), mock.patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(SystemExit) as stopped:
+                    module.person_excludes()
+                self.assertIn("git could not read your core.excludesFile", str(stopped.exception.code))
+
     def test_a_command_that_reads_a_commit_prints_no_grafts_hint(self):
         # Plain git with GIT_GRAFT_FILE set prints a five-line hint here, which error messages would quote.
         repo = init(tempdir(self) / "r")

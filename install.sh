@@ -125,13 +125,22 @@ else
     command -v bwrap >/dev/null 2>&1 || say "note: bwrap (bubblewrap) is not on PATH; Claude Code's sandbox needs it, and every run starts by checking it"
 fi
 
+# Git's repository variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like) would point
+# every git call below at another repository than the one here: they are cleared.
+unset $(git rev-parse --local-env-vars)
+
 # Git for reading, as Whetstone's own steps run it: no user or system config or attributes,
 # hooks, replace refs or grafts, and none of your GIT_* variables; your own ignore rules
 # stay (core.excludesFile, or git's default per-user ignore file). Cloning and the
 # harness commit keep your config (credentials, identity).
 wgit() (
+    global=${GIT_CONFIG_GLOBAL-}; keep=${GIT_CONFIG_GLOBAL+1}
     for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
-    excl=$(git config --path --get core.excludesFile 2>/dev/null) || excl=
+    # Your ignore rules, from your config (GIT_CONFIG_GLOBAL included); 1 is "not set".
+    [ -z "$keep" ] || export GIT_CONFIG_GLOBAL="$global"
+    rc=0; excl=$(git config --path --get core.excludesFile) || rc=$?
+    unset GIT_CONFIG_GLOBAL
+    [ "$rc" -le 1 ] || die "git could not read your core.excludesFile; fix your git config and run this again"
     if [ -n "$excl" ]; then set -- -c "core.excludesFile=$excl" "$@"; fi
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
         GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null git -c core.hooksPath=/dev/null \
@@ -158,20 +167,22 @@ check_harness() {
         || die "repo/ shares its git directory with $ch_common: $ch_next"
 }
 
-# merge_rules [check] [gate] [ask RULE...] [deny RULE...] [undeny RULE...]: adds the rules
-# missing from permissions.ask and permissions.deny in .claude/settings.json, and takes the
-# undeny rules out of permissions.deny, keeping every other key and entry. With gate, it also
-# adds the tool gate's two hooks for your own sessions to .claude/settings.local.json. It says
-# what it changed. With check it changes nothing and only checks the files. It writes nothing
-# when a file is not a JSON object or those keys have the wrong type.
+# merge_rules [check] [gate] [ask RULE...] [deny RULE...] [localdeny RULE...]: adds the rules
+# missing from permissions.ask and permissions.deny in .claude/settings.json, keeping every
+# other key and entry. With gate, it also sets up .claude/settings.local.json for your own
+# sessions: the tool gate's one hook, by the absolute paths of this python3 and of the gate
+# (an older gate hook is replaced), disableAllHooks false, plansDirectory .whetstone/plans,
+# and the localdeny rules in its permissions.deny. It says what it changed. With check it
+# changes nothing and only checks the files. It writes nothing when a file is not a JSON
+# object or those keys have the wrong type.
 merge_rules() {
     python3 -I - "$@" <<'EOF'
-import json, os, shutil, sys
+import json, os, shlex, shutil, sys
 SHARED, LOCAL = os.path.join(".claude", "settings.json"), os.path.join(".claude", "settings.local.json")
-GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py you'
-HOOKS = {"UserPromptSubmit": {"hooks": [{"type": "command", "command": GATE, "timeout": 30}]},
-         "PreToolUse": {"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
-                                                   "onFailure": "block"}]}}
+GATE_FILE = ".specify/extensions/whetstone-plan/scripts/gate.py"
+GATE = shlex.join([sys.executable, "-I", "-B", os.path.join(os.getcwd(), GATE_FILE), "you", "PreToolUse"])
+ENTRY = {"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60, "onFailure": "block"}]}
+LOCAL_SET = {"disableAllHooks": False, "plansDirectory": ".whetstone/plans"}
 def die(path, why):
     sys.exit(f"install.sh: {path} {why}; fix it and run this again")
 def load(path):
@@ -198,7 +209,24 @@ def save(path, settings):
         os.replace(tmp, path)
     except OSError as e:
         die(path, f"cannot be written ({e})")
-want, kind, check, gate = {"ask": [], "deny": [], "undeny": []}, "ask", False, False
+def add_rules(path, settings, rules):
+    perms = settings.setdefault("permissions", {})
+    if not isinstance(perms, dict):
+        die(path, 'has a "permissions" that is not an object')
+    changed = []
+    for kind, wanted in rules:
+        have = perms.get(kind, [])
+        if not isinstance(have, list) or not all(isinstance(r, str) for r in have):
+            die(path, f'has a "permissions.{kind}" that is not a list of strings')
+        new = [r for r in dict.fromkeys(wanted) if r not in have]
+        if new:
+            perms[kind] = have + new
+        changed += [f"added to permissions.{kind} in {path}: {r}" for r in new]
+    return changed
+def is_gate(entry):
+    return isinstance(entry.get("hooks"), list) and any(
+        isinstance(h, dict) and GATE_FILE in str(h.get("command", "")) for h in entry["hooks"])
+want, kind, check, gate = {"ask": [], "deny": [], "localdeny": []}, "ask", False, False
 for a in sys.argv[1:]:
     if a in want:
         kind = a
@@ -210,45 +238,40 @@ for a in sys.argv[1:]:
         want[kind].append(a)
 
 settings = load(SHARED)
-perms = settings.get("permissions", {})
-if not isinstance(perms, dict):
-    die(SHARED, 'has a "permissions" that is not an object')
-changed = []
-for kind in ("ask", "deny"):
-    have = perms.get(kind, [])
-    if not isinstance(have, list) or not all(isinstance(r, str) for r in have):
-        die(SHARED, f'has a "permissions.{kind}" that is not a list of strings')
-    kept = [r for r in have if kind != "deny" or r not in want["undeny"]]
-    new = [r for r in dict.fromkeys(want[kind]) if r not in kept]
-    if kept != have or new:
-        perms[kind] = kept + new
-    changed += [f"removed from permissions.{kind} in {SHARED}: {r}" for r in dict.fromkeys(have) if r not in kept]
-    changed += [f"added to permissions.{kind} in {SHARED}: {r}" for r in new]
+changed = add_rules(SHARED, settings, (("ask", want["ask"]), ("deny", want["deny"])))
 
 local = load(LOCAL) if gate else {}
-if local.get("disableAllHooks") is True:
-    die(LOCAL, "sets disableAllHooks, which would switch the tool gate off in your sessions")
-hooks = local.get("hooks", {})
+added = add_rules(LOCAL, local, (("deny", want["localdeny"]),)) if gate else []
+hooks = local.setdefault("hooks", {})
 if not isinstance(hooks, dict):
     die(LOCAL, 'has a "hooks" that is not an object')
-added = []
-for event, entry in (HOOKS.items() if gate else ()):
-    have = hooks.get(event, [])
+for event, have in hooks.items():
     if not isinstance(have, list) or not all(isinstance(e, dict) for e in have):
         die(LOCAL, f'has a "hooks.{event}" that is not a list of objects')
-    commands = [h.get("command") for e in have if isinstance(e.get("hooks"), list) for h in e["hooks"]
-                if isinstance(h, dict)]
-    if GATE not in commands:
-        hooks[event] = have + [entry]
-        added.append(f"added the tool gate's {event} hook to {LOCAL}")
+if gate:
+    # One gate hook, as it is written here: any other entry that runs a gate (an older
+    # install's, one for another event, one edited by hand) is taken out.
+    for event in list(hooks):
+        kept = [e for e in hooks[event] if not is_gate(e) or (event == "PreToolUse" and e == ENTRY)]
+        if len(kept) != len(hooks[event]):
+            added.append(f"took an older tool gate hook out of hooks.{event} in {LOCAL}")
+            if kept:
+                hooks[event] = kept
+            else:
+                del hooks[event]
+    if ENTRY not in hooks.get("PreToolUse", []):
+        hooks["PreToolUse"] = hooks.get("PreToolUse", []) + [ENTRY]
+        added.append(f"added the tool gate's hook to {LOCAL}: {GATE}")
+    for key, value in LOCAL_SET.items():
+        if key not in local or local[key] != value or type(local[key]) is not type(value):
+            local[key] = value
+            added.append(f"set {key} to {json.dumps(value)} in {LOCAL}")
 
 if check:
     sys.exit(0)
 if changed:
-    settings["permissions"] = perms
     save(SHARED, settings)
 if added:
-    local["hooks"] = hooks
     save(LOCAL, local)
 for line in changed + added:
     print(line)
@@ -424,9 +447,9 @@ append_line() {
 # 5. Working files stay out of git; no compiled Python under the install.
 touch .gitignore
 for line in '.review/' '.specify/workflows/runs/' '.specify/**/.cache/' '.specify/.*.lock' '__pycache__/' \
-        '.claude/settings.local.json'; do
+        '.claude/settings.local.json' '.whetstone/'; do
     [ "$PLAN" = 1 ] && [ "$line" = .review/ ] && continue
-    [ "$PLAN" = 1 ] || [ "$line" != .claude/settings.local.json ] || continue
+    case $line in .claude/settings.local.json|.whetstone/) [ "$PLAN" = 1 ] || continue ;; esac
     grep -qxF -- "$line" .gitignore || append_line .gitignore "$line"
 done
 for d in .specify .claude; do
@@ -546,12 +569,15 @@ fi
 
 # 7b. Claude Code rules, in the install root's .claude/settings.json, so they hold in your
 # own sessions too. Ask rules make Claude Code ask you before every planning verdict, every
-# workflow resume and freeze sign; no permission mode approves them on its own. Deny rules
+# direct specify workflow resume (drive.py resume is not asked, but refuses a run paused at
+# a gate) and freeze sign; no permission mode approves them on its own. Deny rules
 # keep sessions out of the intent tier and the ADR folders. The path rules are relative to
-# where Claude Code starts: the install root. Before 0.10.0 freeze sign was denied; that rule
-# is taken out. The tool gate's hooks for your own sessions go in .claude/settings.local.json,
-# which is yours and stays out of git: the gate lets a session give a verdict or sign only
-# when your latest message names it. The planning agents keep their own deny rules.
+# where Claude Code starts: the install root. The tool gate for your own sessions goes in
+# .claude/settings.local.json, which is yours and stays out of git: every tool call that may
+# change something goes to the Decision API with your sessions' rules, and a freeze sign runs
+# only when the message you typed to start the turn asks for it. Its deny rules keep the Edit
+# and Write tools off Spec Kit's and Whetstone's own files and Claude Code's settings. The
+# planning agents keep their own deny rules and gate hooks.
 if [ "$PLAN" = 1 ]; then
     if [ "$IN_HARNESS" = 1 ]; then ADR_ROOT=./repo; else ADR_ROOT=.; fi
     set --
@@ -563,16 +589,19 @@ if [ "$PLAN" = 1 ]; then
         "Bash(specify workflow resume *)" \
         "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
         deny "Edit(./specs/intent/**)" "$@" \
-        undeny "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
-        gate
+        gate localdeny "Edit(./.specify/scripts/**)" "Edit(./.specify/extensions/**)" \
+        "Edit(./.specify/workflows/**)" "Edit(./.specify/presets/**)" "Edit(./.specify/templates/**)" \
+        "Edit(./.specify/integrations/**)" "Edit(./.specify/extensions.yml)" \
+        "Edit(./.specify/init-options.json)" "Edit(./.specify/integration.json)" \
+        "Edit(./.claude/**)" "Edit(~/.claude/**)"
 else
     merge_rules ask "Bash(specify workflow resume *)"
 fi
 
 # 7c. In a harness, point agents at the skills. The harness is yours, so AGENTS.md gets a
 # short section and CLAUDE.md imports it (Claude Code reads only CLAUDE.md). A repository's
-# own AGENTS.md and CLAUDE.md are left alone. Neither reaches Whetstone's agents: their
-# flags exclude every CLAUDE.md.
+# own AGENTS.md and CLAUDE.md are left alone. Neither reaches the review's agents, whose
+# flags exclude every CLAUDE.md; the planning agents read them.
 if [ "$IN_HARNESS" = 1 ]; then
     if [ "$PLAN" = 1 ]; then
         if ! grep -qs 'speckit-whetstone-plan-scope' AGENTS.md; then
@@ -639,8 +668,9 @@ if [ "$PLAN" = 1 ]; then
     else
         say "  2. Commit .specify/, .claude/ (with its settings.json) and .gitignore."
     fi
-    say "  3. Set TYPESAFE_API_KEY where you start Claude Code: the tool gate in .claude/settings.local.json denies"
-    say "     every tool call your sessions make here without it."
+    say "  3. Set TYPESAFE_API_KEY where you start Claude Code: without it, the tool gate in .claude/settings.local.json"
+    say "     denies every call your sessions make here but reads. Its hook names this folder by its full path: if you"
+    say "     move the folder, run this again."
     say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
     say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
     exit 0

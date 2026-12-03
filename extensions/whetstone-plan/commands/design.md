@@ -11,8 +11,10 @@ the person each part of the design, make the changes the person asks for in the 
 verdicts with the verdict command. Never do a workflow step's work yourself in its place.
 
 The intent is the person's, and signed: `specs/intent/<feature>/` and the ADR folders are read-only to every agent,
-you included, and you run `freeze.py sign` only when the person's latest message tells you to sign the feature, by
-name. The design is the planner's: `specs/design/<feature>/` holds
+you included. You run `freeze.py sign` only when the message the person typed to start this turn asks you to sign
+the feature, and only as `python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>`, alone,
+from the project root: the tool gate reads that message and refuses the sign otherwise. An answer picked in a question
+dialog is no such message. The design is the planner's: `specs/design/<feature>/` holds
 `requirements.md`, `research.md`, `plan.md` and `tasks.md`, and what Spec Kit adds beside them. When something only
 the intent can settle comes up, say so in the conversation: the person changes the intent and signs it again.
 
@@ -82,9 +84,8 @@ allow, or with the longest timeout they allow: headless steps take up to about t
 
 A verdict is the person's decision. Never pass `approve` without the person saying so in this session. The verdict
 command takes only the gate the run is paused at and one of that gate's options. Claude Code asks the person before
-it runs, and the tool gate lets it run only when the person's latest message names the gate and the answer: if they
-decline, ask them what they want. Never reword the verdict command, never
-run `specify workflow` yourself, and never pass a verdict any other way: `resume` takes no input.
+it runs: if they decline, ask them what they want. Never reword the verdict command, never run `specify workflow`
+yourself, and never pass a verdict any other way: `resume` takes no input.
 
 ## Stops
 

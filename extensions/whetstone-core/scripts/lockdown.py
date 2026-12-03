@@ -13,7 +13,7 @@ people only through `clean_text`. Standard library only, so the claim check can 
 """
 from __future__ import annotations
 
-import json, os, re, shlex, shutil, subprocess, unicodedata
+import json, os, re, shlex, shutil, subprocess, sys, unicodedata
 from pathlib import Path
 
 ENV = "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS"
@@ -21,8 +21,8 @@ EXECUTABLE_ENV = "SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE"
 TMPDIR_MAX = 60  # bytes; the sandbox puts a unix socket under TMPDIR, and a socket path is limited to 108 bytes
 PROTECTED = (".claude", ".specify")  # what agents are launched from; must equal HEAD when a run starts
 # Deny rules hold whatever a merged settings file allows. `Edit(./**)`: the whole working directory (`Edit(**)` does
-# not make the sandbox mount it read-only). `Edit(~/**)`: your home directory, against a write rule or path your own
-# settings add. `WebFetch(domain:*)` puts every host on the sandbox's denied list too, which no allowed domain lifts;
+# not make the sandbox mount it read-only). `Edit(~/**)`: your home directory, against a write rule or path the
+# project's settings file adds. `WebFetch(domain:*)` puts every host on the sandbox's denied list too, which no allowed domain lifts;
 # `WebSearch` is Claude Code's own search.
 REQUIRED_DENY = ("Edit(./**)", "Edit(~/**)", "WebFetch(domain:*)", "WebSearch")
 # The one place the agents' file tools may write: the run's TMPDIR, where readers and judges draft their answers for
@@ -49,8 +49,8 @@ PYC_ENV = "PYTHONPYCACHEPREFIX"  # where Python keeps compiled files: never insi
 # The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so the gate always
 # runs; a failure or a hang of gate.py blocks the call. The project file's own hooks run beside it.
 GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
-HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": GATE, "timeout": 30}]}],
-         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
+HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{GATE} UserPromptSubmit", "timeout": 30}]}],
+         "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{GATE} PreToolUse", "timeout": 60,
                                                     "onFailure": "block"}]}]}
 # pr-review-toolkit, which the reviewer runs, is enabled here, since your own settings, where you enabled it, are not
 # read. Its id names the marketplace you installed it from.
@@ -116,9 +116,13 @@ def _caller_env() -> dict:
 
 def person_excludes() -> tuple[str, ...]:
     """`-c core.excludesFile=<yours>` when your git config sets one; with none set, git's default per-user ignore file
-    applies anyway. `git config` reads configuration and runs nothing."""
+    applies anyway. It is read from your config, GIT_CONFIG_GLOBAL included; `git config` reads configuration and runs
+    nothing. Exits when git cannot read it: without your ignore rules, files you ignore would count as changes."""
     done = subprocess.run(["git", "config", "--path", "--get", "core.excludesFile"], capture_output=True, text=True,
-                          env=_caller_env())
+                          env={**_caller_env(), **{k: v for k, v in os.environ.items() if k == "GIT_CONFIG_GLOBAL"}})
+    if done.returncode not in (0, 1):  # 1: not set
+        sys.exit(f"git could not read your core.excludesFile: {done.stderr.strip()[:300]}. Next step: fix your git "
+                 "config, then run this again.")
     path = done.stdout.strip() if done.returncode == 0 else ""
     return ("-c", f"core.excludesFile={path}") if path else ()
 
@@ -261,7 +265,8 @@ def _leaves(doc: dict, prefix: str):
 
 
 def settings_files() -> list[Path]:
-    """The project's settings file, the one settings file Claude Code merges with the flags' inline settings."""
+    """The project's settings file, the one settings file of those --setting-sources picks that Claude Code merges with
+    the flags' inline settings. Managed settings load too; they are not checked here."""
     return [Path(".claude/settings.json")]
 
 
@@ -364,6 +369,10 @@ def integrity_errors() -> list[str]:
         code, path = entry[:2], entry[3:]
         if code == "!!" and not _compiled(path) and (path.startswith(_IGNORED_OK[0])
                                                     or any(m in path for m in _IGNORED_OK[1:])):
+            continue
+        # Your own sessions' settings, where the planner puts their tool gate: the agents' --setting-sources leaves
+        # them unread.
+        if path == ".claude/settings.local.json":
             continue
         # Claude Code itself creates this folder, empty, in every project it runs in; anything inside it counts.
         if path == ".claude/.cc-writes/" and Path(path).is_dir() and not any(Path(path).iterdir()):

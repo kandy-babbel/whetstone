@@ -148,8 +148,9 @@ class ScopeSkill(unittest.TestCase):
         text = squashed(COMMAND)
         done = text.split("**Done.**", 1)[1].split("## Stops", 1)[0]
         self.assertIn("End with `Intent folder: <SPEC_DIR>`", done)
-        self.assertIn("the report's `sign` command, from the project root. They tell you `sign <FEATURE>` and you run "
-                      "it, or they run it themselves, with `!` in front of it in Claude Code, or in a terminal", done)
+        self.assertIn("the report's `sign` command, from the project root. They type `sign <FEATURE>` as their message "
+                      "and you run it, or they run it themselves, with `!` in front of it in Claude Code, or in a "
+                      "terminal", done)
         self.assertIn("to commit the folder with its FREEZE themselves", done)
         self.assertIn("stage it (`git add <SPEC_DIR>`: `sign` signs what is staged)", done)
         self.assertIn("`/speckit-whetstone-plan-design`", done)
@@ -160,8 +161,9 @@ class ScopeSkill(unittest.TestCase):
         text = squashed(COMMAND)
         self.assertIn("You never write under `specs/intent/` or in an ADR folder: deny rules keep every agent from them",
                       text)
-        self.assertIn("You run `freeze.py sign` only when the person's latest message tells you to sign the feature, by "
-                      "name; the tool gate refuses it otherwise.", text)
+        self.assertIn("You run `freeze.py sign` only when the message the person typed to start this turn asks you to sign "
+                      "the feature, and only as the report's `sign` command, alone, from the project root: the tool gate "
+                      "reads that message and refuses the sign otherwise.", text)
         self.assertNotIn(f"`{SCRIPT_DIR}freeze.py sign", text)
 
     def test_a_completed_run_has_released_what_stands_in_the_way_of_the_next_review(self):
@@ -194,7 +196,7 @@ class ScopeSkill(unittest.TestCase):
 
     def test_names_the_premise_form_the_report_its_recommendation_and_pick_and_the_resume_in_that_order(self):
         text = squashed(COMMAND)
-        order = ["PREMISE form", ".specify/workflows/runs/<run_id>/premise-report.md",
+        order = ["PREMISE form", ".whetstone/runs/<run_id>/premise-report.md",
                  f"`{premise_report.RECOMMENDATION}:`", f"`{premise_report.PICK}:`",
                  f'`{VERDICT} <run_id> premise "<pick>"`', "/speckit-grill-me"]
         positions = [text.find(step) for step in order]

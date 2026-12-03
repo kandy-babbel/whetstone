@@ -53,8 +53,8 @@ import spec_folder  # noqa: E402
 SCHEMA = "whetstone.freeze/1"
 NAME = "FREEZE"
 MOUNT = "repo"
-# As the person runs it, or their own session when their latest message names the feature (an ask rule and the tool
-# gate); a deny rule keeps every planning agent from running it.
+# As the person runs it, or their own session when the message the person typed to start the turn asks for it (the
+# tool gate, then an ask rule); a deny rule keeps every planning agent from running it.
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 CORE = ("schema", "feature", "intent", "adr")
 KEYS = {*CORE, "hash", "signed_by", "signed_at"}

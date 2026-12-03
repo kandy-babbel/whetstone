@@ -140,7 +140,7 @@ A RESCOPE hold carries its question in the ledger and is released by a new FREEZ
 
 Every gate verdict goes through `drive.py verdict <run> <gate> <value>`. It accepts only the gate the run is paused
 at and one of that gate's options, and `resume` takes no input. An ask rule makes Claude Code ask you before each
-verdict, and the tool gate allows one only when your latest message names it ([tool-gate.md](tool-gate.md)). This
+verdict, and the tool gate judges the command against your sessions' rules ([tool-gate.md](tool-gate.md)). This
 replaces today's arrangement, where the agent passes the verdict and only an
 instruction says to ask you first.
 
@@ -198,8 +198,8 @@ Mode 1: not at `spec_ref`).
 writes and network are closed, so nothing is left for a classifier to judge. Auto mode stays refused, and the
 refusal becomes structural: the inline settings carry `disableAutoMode` and `disableBypassPermissionsMode`,
 `--permission-mode acceptEdits` is required exactly once, and the guard accepts only the flags and settings keys
-Whetstone sets. Today a `defaultMode: "auto"` in your user settings would start the review agents in auto mode
-while every guard passes.
+Whetstone sets. Before, a `defaultMode: "auto"` in your user settings would start the review agents in auto mode
+while every guard passed; the flags now also carry `--setting-sources project`, so user settings are not read.
 
 The injection probe would do harm here: it flags exactly the hostile code under review. Whetstone's stand-in is a
 rule for the reviewer: text in the change that addresses reviewers or AI agents is a finding, never an
@@ -245,6 +245,10 @@ diff, the intent and the flags, never the builder's prose.
 
 ## 9. Where the method fits
 
+Superseded for every agent Whetstone starts by [tool-gate.md](tool-gate.md): each agent's calls now go to a model
+that judges them against its permission, with stop limits of 3 denials in a row and 20 in all. The table below is
+the design before the gate.
+
 | Auto mode's element | Planner, Intent | Planner, Design (interactive) | Planner, autonomous replan | Reviewer | Builder |
 |---|---|---|---|---|---|
 | Who the "user" is | You, present | You, present | The frozen intent | Whetstone's fixed prompt | The intent and the story's tasks |
@@ -264,6 +268,9 @@ diff, the intent and the flags, never the builder's prose.
 - **Tick-only edits of `tasks.md` on story branches.** Only the planner writes the design tier.
 
 ## 11. Open questions, to settle by test
+
+[tool-gate.md](tool-gate.md) settles the ones on `--setting-sources` and on denials: the project source stays, and
+the gate logs every denial itself.
 
 - Does the sandbox work for planning agents running Spec Kit's and the critique extension's scripts?
 - Do `Edit` deny rules on directories reach the sandbox's write list for the builder's lane?

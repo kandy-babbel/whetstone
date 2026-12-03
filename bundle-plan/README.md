@@ -17,14 +17,17 @@ or a harness.
 
 | Component | Kind | |
 |---|---|---|
-| `whetstone-plan` | extension | the checks, `drive.py`, `freeze.py`, `lane.py`, `intent.py`, `design.py`, the planner config (`adr_folders`), and the `/speckit-whetstone-plan-scope` and `/speckit-whetstone-plan-design` skills |
+| `whetstone-plan` | extension | the checks, `drive.py`, `freeze.py`, `lane.py`, `intent.py`, `design.py`, the tool gate (`gate.py`), the planner config (`adr_folders`, the gate's stop limits), and the `/speckit-whetstone-plan-scope` and `/speckit-whetstone-plan-design` skills |
 | `whetstone-plan` | workflow | Intent mode: premise → draft → spec → grill → critique → ADR check |
 | `whetstone-design` | workflow | Design mode, once the intent is signed: requirements → plan → tasks, each checked for its trace to the intent |
 | `whetstone-settled-design` | preset | the intent and requirements templates, the spec and plan sections the checks read, and the tasks section for a design folder; applies to every `/speckit-specify`, `/speckit-plan` and `/speckit-tasks` in the project |
 
 `install.sh --plan` also takes `--adr-folder <path>`, repeatable, for the folders
-that hold the repository's ADRs (default `docs/adr`), and adds ask and deny rules to
-`.claude/settings.json` (the repository README's
-[settings section](../README.md#what-whetstone-requires-of-your-own-settings)). The
+that hold the repository's ADRs (default `docs/adr`), adds ask and deny rules to
+`.claude/settings.json`, and writes the tool gate's hook for your own sessions to
+`.claude/settings.local.json`, which git ignores (the repository README's
+[settings section](../README.md#what-whetstone-requires-of-your-own-settings)).
+Every run, and every session there, needs `TYPESAFE_API_KEY`: the gate asks the
+Decision API at api.typesafe.ai about each tool call. The
 planner's Intent mode needs the community `grill` and `critique` extensions, which
 you vet and install yourself. Details: [`extensions/whetstone-plan/README.md`](../extensions/whetstone-plan/README.md).

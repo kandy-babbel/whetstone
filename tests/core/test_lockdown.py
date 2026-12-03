@@ -65,10 +65,10 @@ class Flags(unittest.TestCase):
         s = json.loads(lockdown.SETTINGS_JSON)
         self.assertIs(s["disableAllHooks"], False)
         gate = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
-        self.assertEqual(s["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], gate)
+        self.assertEqual(s["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], f"{gate} UserPromptSubmit")
         [pre] = s["hooks"]["PreToolUse"]
         self.assertEqual((pre["matcher"], pre["hooks"][0]["command"], pre["hooks"][0]["onFailure"]),
-                         ("*", gate, "block"))
+                         ("*", f"{gate} PreToolUse", "block"))
         self.assertIn("--setting-sources project", lockdown.EXTRA_ARGS)
         self.assertRefused(flags(before=FLAGS_ONLY.replace("--setting-sources project ", "")), "--setting-sources")
         self.assertRefused(flags(before=FLAGS_ONLY.replace("project", "user,project")), "--setting-sources")

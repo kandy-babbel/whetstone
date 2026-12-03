@@ -17,7 +17,7 @@ steps:
 - id: read_guard
   type: shell
   output_format: json
-  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix=.review/pyc .specify/extensions/whetstone-core/scripts/whetstone.py guard
+  run: uv run --isolated --no-config --no-project --with jsonschema==4.26.0 --with pyyaml==6.0.2 python3 -I -X pycache_prefix="${PYTHONPYCACHEPREFIX:-$HOME/.cache/whetstone-pyc}" .specify/extensions/whetstone-core/scripts/whetstone.py guard
 - id: read
   type: command
   command: speckit.whetstone-claim-check.read

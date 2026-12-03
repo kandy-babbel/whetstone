@@ -83,6 +83,52 @@ class Proof(unittest.TestCase):
         self.assertIsNone(whetstone.canary_proof(NONCE)[0])
 
 
+class Gated(unittest.TestCase):
+    """The canary proves the tool gate ran: under the session id its answer carries, the gate recorded its prompt as
+    the canary's and decided a call."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(tempdir(self))})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def rec(session="s1"):
+        envelope = {"type": "result", "subtype": "success", "result": "{}", **({"session_id": session} if session else {})}
+        return {"output": {"stdout": json.dumps(envelope)}}
+
+    @staticmethod
+    def log(**entry):
+        whetstone.gate._log(whetstone.gate.state_dir(os.environ), {"mode": "agent", **entry})
+
+    def test_the_gates_records_of_the_canary_pass(self):
+        self.log(session="s1", event="UserPromptSubmit", agent="canary")
+        self.log(session="s1", event="PreToolUse", agent="canary", allowed=True)
+        self.assertIsNone(whetstone.canary_gated(self.rec()))
+
+    def test_no_record_no_decision_or_no_session_fails(self):
+        self.assertIn("left no record", whetstone.canary_gated(self.rec()))
+        self.log(session="s1", event="UserPromptSubmit", agent="canary")
+        self.assertIn("left no record", whetstone.canary_gated(self.rec()))  # no call decided
+        self.log(session="s2", event="PreToolUse", agent="canary", allowed=True)
+        self.assertIn("left no record", whetstone.canary_gated(self.rec()))  # another session's
+        self.log(session="s3", event="UserPromptSubmit", agent="reviewer")
+        self.log(session="s3", event="PreToolUse", agent="reviewer", allowed=True)
+        self.assertIn("left no record", whetstone.canary_gated(self.rec("s3")))  # not the canary's
+        self.assertIn("no session id", whetstone.canary_gated(self.rec(None)))
+        self.assertIn("no session id", whetstone.canary_gated({"output": {"stdout": "not json"}}))
+
+    def test_a_refused_call_is_named_with_the_gates_log(self):
+        refused = [{"agent": whetstone.CANARY_COMMAND, "tool": "Bash", "input": {"command": "python3 x"}},
+                   {"agent": "other", "tool": "Write", "input": {}}]
+        with mock.patch.object(whetstone.runstate, "denied", return_value=refused):
+            hint = whetstone.canary_refused()
+        self.assertIn('its call was refused (Bash {"command": "python3 x"})', hint)
+        self.assertIn("log.jsonl", hint)
+        with mock.patch.object(whetstone.runstate, "denied", return_value=refused[1:]):
+            self.assertEqual(whetstone.canary_refused(), "")
+
+
 class Script(unittest.TestCase):
     """canary.py, run here without a sandbox: every write succeeds, and the proof lands in TMPDIR."""
 

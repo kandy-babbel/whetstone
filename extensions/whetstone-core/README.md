@@ -1,10 +1,11 @@
 # whetstone-core
 
-The deterministic part of Whetstone. The other modules write files under
-`.review/current/`. This extension holds each file's contract, a JSON Schema, and
-`scripts/whetstone.py`, which checks the files, takes the agents' answers from the
-run state, keeps the run's records and writes the report. It calls no model and
-changes nothing in the repository.
+The deterministic part of Whetstone, and its tool gate. The other modules write files
+under `.review/current/`. This extension holds each file's contract, a JSON Schema,
+and `scripts/whetstone.py`, which checks the files, takes the agents' answers from the
+run state, keeps the run's records and writes the report. `whetstone.py` calls no model
+and changes nothing in the repository; `gate.py` asks the Decision API about each tool
+call an agent makes.
 
 ## Contracts
 
@@ -110,14 +111,17 @@ and maps a path an agent wrote with the `repo/` prefix back (`canon`).
 
 ## The tool gate (`scripts/gate.py`)
 
-The two hooks in the agents' flags run `gate.py agent`. On `UserPromptSubmit` it
-records which agent the session is, from the start of the prompt Whetstone wrote; on
-`PreToolUse` it sends the call and that agent's permission to the Decision API at
-api.typesafe.ai and denies the call unless the answer is `allowed`, and on any error.
-It never answers `allow`. An agent denied `gate_denials_in_a_row` calls in a row or
-`gate_denials_in_all` in all is stopped. Session records and the decision log are
-under `$XDG_STATE_HOME/whetstone/gate/`. whetstone-plan ships the same file, which
-also serves your own sessions (`gate.py you`). The repository README's
+The two hooks in the agents' flags run `gate.py agent UserPromptSubmit` and `gate.py
+agent PreToolUse`. On `UserPromptSubmit` it records which agent the session is, from
+the start of the prompt Whetstone wrote; on `PreToolUse` it sends the call and that
+agent's permission to the Decision API at api.typesafe.ai and denies the call unless
+the answer is `allowed`, and on any error, an event it cannot read included. It never
+answers `allow`. An agent denied `gate_denials_in_a_row` calls in a row or
+`gate_denials_in_all` in all is stopped. Session records and the decision log, which
+logs every decision and is rotated at 10 MB, are under `$XDG_STATE_HOME/whetstone/gate/`,
+readable by you alone. `canary-check` passes only when the log shows the gate recorded
+the canary agent and decided its call. whetstone-plan ships the same file, which also
+serves your own sessions (`gate.py you PreToolUse`). The repository README's
 [The tool gate](../../README.md#the-tool-gate) says what is sent.
 
 ## The spec (`scripts/spec.py`)

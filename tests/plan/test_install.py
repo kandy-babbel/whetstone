@@ -8,6 +8,7 @@ install.sh makes none. Git runs without your user and system config, so the harn
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,10 +39,15 @@ REVIEW_ASK = ["Bash(specify workflow resume *)"]
 INTENT = "Edit(./specs/intent/**)"
 FREEZE_SIGN = PLAN_ASK[-1]
 LOCAL = ".claude/settings.local.json"
-GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py you'
-GATE_HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": GATE, "timeout": 30}]}],
-              "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": GATE, "timeout": 60,
-                                                        "onFailure": "block"}]}]}
+# The tool gate's hook as an install before this one wrote it.
+OLD_GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-plan/scripts/gate.py you'
+OLD_HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": OLD_GATE, "timeout": 30}]}],
+             "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": OLD_GATE, "timeout": 60,
+                                                       "onFailure": "block"}]}]}
+LOCAL_DENY = ["Edit(./.specify/scripts/**)", "Edit(./.specify/extensions/**)", "Edit(./.specify/workflows/**)",
+              "Edit(./.specify/presets/**)", "Edit(./.specify/templates/**)", "Edit(./.specify/integrations/**)",
+              "Edit(./.specify/extensions.yml)", "Edit(./.specify/init-options.json)",
+              "Edit(./.specify/integration.json)", "Edit(./.claude/**)", "Edit(~/.claude/**)"]
 
 SPECIFY = '''#!PYTHON
 import json, sys
@@ -168,6 +174,20 @@ def settings(root):
     return json.loads((root / SETTINGS).read_text())
 
 
+def gate_entry(box, root):
+    """The tool gate's hook in your sessions: the python3 install.sh ran and the gate, by their absolute paths."""
+    command = shlex.join([shutil.which("python3", path=box.env["PATH"]), "-I", "-B",
+                          os.path.join(os.path.realpath(root), ".specify/extensions/whetstone-plan/scripts/gate.py"),
+                          "you", "PreToolUse"])
+    return {"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 60, "onFailure": "block"}]}
+
+
+def local_file(box, root, **hooks):
+    return {"permissions": {"deny": LOCAL_DENY}, "hooks": {**hooks, "PreToolUse": [
+        *hooks.get("PreToolUse", []), gate_entry(box, root)]}, "disableAllHooks": False,
+        "plansDirectory": ".whetstone/plans"}
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         self.box = Sandbox(self)
@@ -208,7 +228,8 @@ class PlanInAHarness(Case):
         self.assertNotIn("base_ref", result.stdout)
         self.assertEqual(adr_folders((h / PLAN_CONFIG).read_text()), ["docs/adr"])
         self.assertEqual(settings(h)["permissions"], {"ask": PLAN_ASK, "deny": [INTENT, "Edit(./repo/docs/adr/**)"]})
-        self.assertEqual(json.loads((h / LOCAL).read_text()), {"hooks": GATE_HOOKS})
+        self.assertEqual(json.loads((h / LOCAL).read_text()), local_file(self.box, h))
+        self.assertIn(".whetstone/", (h / ".gitignore").read_text().splitlines())
         self.assertNotIn(LOCAL, self.box.git("-C", str(h), "ls-files").splitlines())
         calls = self.box.specify_calls()
         self.assertIn(["bundle", "install", "whetstone-planner", "--version", VERSION], calls)
@@ -380,7 +401,7 @@ class Settings(Case):
         self.assertEqual(merged["permissions"]["defaultMode"], "default")
         self.assertEqual(merged["permissions"]["ask"], ["Bash(specify workflow resume *)", *PLAN_ASK[:3], FREEZE_SIGN])
         self.assertEqual(merged["permissions"]["deny"], [INTENT, "Edit(./docs/adr/**)"])
-        added = [line for line in result.stdout.splitlines() if line.startswith("added to")]
+        added = [line for line in result.stdout.splitlines() if line.startswith("added to") and SETTINGS + ":" in line]
         self.assertEqual(len(added), 6, result.stdout)
         self.assertFalse([line for line in added if "Bash(specify workflow resume *)" in line])
         self.assertIn(f"added to permissions.deny in {SETTINGS}: {INTENT}", added)
@@ -400,8 +421,8 @@ class Settings(Case):
                 before = (app / SETTINGS).read_bytes(), (app / LOCAL).read_bytes()
                 again = self.box.install(app, *args)
                 self.assertInstalled(again)
-                self.assertNotIn("added to", again.stdout)
-                self.assertNotIn("added the tool gate", again.stdout)
+                self.assertFalse([line for line in again.stdout.splitlines()
+                                  if line.startswith(("added ", "took ", "set "))], again.stdout)
                 self.assertEqual(((app / SETTINGS).read_bytes(), (app / LOCAL).read_bytes()), before)
 
     def test_a_review_install_adds_only_the_resume_rule(self):
@@ -412,39 +433,43 @@ class Settings(Case):
         self.assertIn(f"added to permissions.ask in {SETTINGS}: {REVIEW_ASK[0]}", result.stdout)
         self.assertFalse((app / LOCAL).exists())
         self.assertNotIn(LOCAL, (app / ".gitignore").read_text().splitlines())
+        self.assertNotIn(".whetstone/", (app / ".gitignore").read_text().splitlines())
 
     def test_your_sessions_get_the_gate_in_your_local_file_which_git_ignores(self):
+        """One gate hook, by absolute paths; an older one is replaced, hooks are switched on, plans are kept in the
+        project, and the Edit and Write tools are kept off Whetstone's own files and Claude Code's settings."""
         app = self.box.repository()
         (app / ".claude").mkdir()
-        own = {"type": "command", "command": "my-hook"}
-        (app / LOCAL).write_text(json.dumps({"model": "opus", "hooks": {"PreToolUse": [{"matcher": "Bash",
-                                                                                        "hooks": [own]}]}}))
+        own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-hook"}]}
+        (app / LOCAL).write_text(json.dumps({"model": "opus", "disableAllHooks": True, "hooks": {
+            "PreToolUse": [own, *OLD_HOOKS["PreToolUse"]], "UserPromptSubmit": OLD_HOOKS["UserPromptSubmit"]}}))
         result = self.box.install(app, "--plan")
         self.assertInstalled(result)
-        local = json.loads((app / LOCAL).read_text())
-        self.assertEqual(local["model"], "opus")
-        self.assertEqual(local["hooks"], {"UserPromptSubmit": GATE_HOOKS["UserPromptSubmit"],
-                                          "PreToolUse": [{"matcher": "Bash", "hooks": [own]},
-                                                         *GATE_HOOKS["PreToolUse"]]})
-        self.assertIn(f"added the tool gate's PreToolUse hook to {LOCAL}", result.stdout)
-        self.assertIn(LOCAL, (app / ".gitignore").read_text().splitlines())
+        self.assertEqual(json.loads((app / LOCAL).read_text()),
+                         {"model": "opus", **local_file(self.box, app, PreToolUse=[own])})
+        for line in (f"took an older tool gate hook out of hooks.PreToolUse in {LOCAL}",
+                     f"took an older tool gate hook out of hooks.UserPromptSubmit in {LOCAL}",
+                     f"added the tool gate's hook to {LOCAL}", f"set disableAllHooks to false in {LOCAL}",
+                     f'set plansDirectory to ".whetstone/plans" in {LOCAL}'):
+            self.assertIn(line, result.stdout)
+        for line in (LOCAL, ".whetstone/"):
+            self.assertIn(line, (app / ".gitignore").read_text().splitlines())
         self.assertTrue((REPO / "extensions" / "whetstone-plan" / "scripts" / "gate.py").is_file())
 
-    def test_an_upgrade_moves_freeze_sign_from_deny_to_ask(self):
+    def test_a_gate_hook_edited_by_hand_is_replaced(self):
         app = self.box.repository()
-        (app / ".claude").mkdir()
-        (app / SETTINGS).write_text(json.dumps({"permissions": {"deny": [FREEZE_SIGN, "Bash(rm *)"]}}))
-        result = self.box.install(app, "--plan")
-        self.assertInstalled(result)
-        self.assertEqual(settings(app)["permissions"]["deny"], ["Bash(rm *)", INTENT, "Edit(./docs/adr/**)"])
-        self.assertIn(FREEZE_SIGN, settings(app)["permissions"]["ask"])
-        self.assertIn(f"removed from permissions.deny in {SETTINGS}: {FREEZE_SIGN}", result.stdout)
+        self.assertInstalled(self.box.install(app, "--plan"))
+        local = json.loads((app / LOCAL).read_text())
+        local["hooks"]["PreToolUse"][-1]["hooks"][0]["timeout"] = 1
+        (app / LOCAL).write_text(json.dumps(local))
+        self.assertInstalled(self.box.install(app, "--plan"))
+        self.assertEqual(json.loads((app / LOCAL).read_text()), local_file(self.box, app))
 
     def test_refuses_a_local_file_it_cannot_add_the_gate_to_and_leaves_it_as_it_is(self):
         app = self.box.repository()
         (app / ".claude").mkdir()
         for text in ("[]", '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}', '{"hooks": {"PreToolUse": [1]}}',
-                     '{"disableAllHooks": true}'):
+                     '{"permissions": {"deny": "x"}}'):
             with self.subTest(text=text):
                 (app / LOCAL).write_text(text)
                 self.assertRefused(self.box.install(app, "--plan"), LOCAL, "fix it and run this again")

@@ -47,7 +47,7 @@ one does not install it.
 
 | Component | Kind | Contract |
 |---|---|---|
-| `whetstone-core` | extension | `schemas/*.schema.json` (JSON Schema 2020-12) and `scripts/whetstone.py`, which checks the lockdown, validates every module's file, applies fallbacks and writes the report; `lockdown.py`, `runstate.py`, `repo.py` and `spec.py` hold the rules |
+| `whetstone-core` | extension | `schemas/*.schema.json` (JSON Schema 2020-12) and `scripts/whetstone.py`, which checks the lockdown, validates every module's file, applies fallbacks and writes the report; `lockdown.py`, `runstate.py`, `repo.py` and `spec.py` hold the rules; `gate.py` is the tool gate the agents' hooks run |
 | `whetstone-review` + workflow `whetstone-review` | extension, workflow | writes `.review/current/findings.json` (`findings.schema.json`, cc-review Findings) |
 | `whetstone-triage` + workflow `whetstone-triage` | extension, workflow | reads findings; writes `triage.json` (`triage.schema.json`); input `threshold` |
 | `whetstone-shim-check` + workflow `whetstone-shim-check` | extension, workflow | reads findings, summary, the change's files and diff; writes `shim-check.json` (`shim-check.schema.json`) |
