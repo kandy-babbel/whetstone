@@ -246,7 +246,8 @@ diff, the intent and the flags, never the builder's prose.
 ## 9. Where the method fits
 
 Superseded for every agent Whetstone starts by [tool-gate.md](tool-gate.md): each agent's calls now go to a model
-that judges them against its permission, with stop limits of 3 denials in a row and 20 in all. The table below is
+that judges them against its permission, but for a file-tool write outside the agent's folder, which the gate denies
+without asking, with stop limits of 3 denials in a row and 20 in all. The table below is
 the design before the gate.
 
 | Auto mode's element | Planner, Intent | Planner, Design (interactive) | Planner, autonomous replan | Reviewer | Builder |

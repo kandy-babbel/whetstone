@@ -4,8 +4,8 @@ The deterministic part of Whetstone, and its tool gate. The other modules write 
 under `.review/current/`. This extension holds each file's contract, a JSON Schema,
 and `scripts/whetstone.py`, which checks the files, takes the agents' answers from the
 run state, keeps the run's records and writes the report. `whetstone.py` calls no model
-and changes nothing in the repository; `gate.py` asks the Decision API about each tool
-call an agent makes.
+and changes nothing in the repository; `gate.py` keeps each agent's file-tool writes to
+its own folder and asks the Decision API about every other tool call an agent makes.
 
 ## Contracts
 
@@ -109,11 +109,13 @@ and maps a path an agent wrote with the `repo/` prefix back (`canon`).
 
 The two hooks in the agents' flags run `gate.py agent UserPromptSubmit` and `gate.py
 agent PreToolUse`. On `UserPromptSubmit` it records which agent the session is, from
-the start of the prompt Whetstone wrote; on `PreToolUse` it sends the call and that
-agent's permission to the Decision API at api.typesafe.ai, and answers `allow` when
-the answer is `allowed`, and `deny` otherwise and on any error, an event it cannot read
-included. Nothing else grants an agent a call: the flags set default mode and no allow
-rule. An agent denied `gate_denials_in_a_row` calls in a row or
+the start of the prompt Whetstone wrote. On `PreToolUse` it denies, without asking, a
+Write, Edit, MultiEdit or NotebookEdit outside the agent's folder (its `TMPDIR`, the
+feature's design folder, or none), and sends every other call with that agent's
+permission to the Decision API at api.typesafe.ai; it answers `allow` when the answer
+is `allowed`, and `deny` otherwise and on any error, an event it cannot read included.
+Nothing else grants an agent a call while its hooks run: the flags set default mode
+and no allow rule. `runstate.py` takes no answer from an agent the gate did not record. An agent denied `gate_denials_in_a_row` calls in a row or
 `gate_denials_in_all` in all is stopped. Session records and the decision log, which
 logs every decision and is rotated at 10 MB, are under `$XDG_STATE_HOME/whetstone/gate/`,
 readable by you alone. whetstone-plan ships the same file, which also

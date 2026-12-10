@@ -40,6 +40,15 @@ class Answer(unittest.TestCase):
                 self.assertIsNone(doc)
                 self.assertIn("the tool gate has no record of this agent", why)
 
+    def test_a_gate_that_failed_at_the_prompt_is_named_with_its_error(self):
+        """Claude Code answers a prompt its hook blocked with a success whose result is the hook's error."""
+        blocked = ("UserPromptSubmit operation blocked by hook: [python3 -I -B " + "/x" * 120 + "/gate.py agent "
+                   "UserPromptSubmit]: Whetstone's tool gate it failed: PermissionError: [Errno 13] Permission denied")
+        doc, why = runstate.answer(step(envelope("s2", result=blocked)), "x")
+        self.assertIsNone(doc)
+        self.assertIn("or the gate failed at its prompt", why)
+        self.assertIn("PermissionError: [Errno 13] Permission denied", why)
+
     def test_an_answer_that_is_not_claude_codes_json_result_is_not_taken(self):
         for stdout in ('{"ok": true}', "ok", json.dumps({"type": "other", "session_id": "s1"})):
             with self.subTest(stdout=stdout):

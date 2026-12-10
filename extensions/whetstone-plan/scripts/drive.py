@@ -27,7 +27,8 @@ The planning agents' flags allow nothing on their own: the tool gate grants or d
 hooks do not run gets only what Claude Code allows without them: reads in the project, and what the project's shared
 settings or a skill it runs allow. Each call of specify tags the gate's records with a run tag of its own,
 and the calls the gate denied the call's agents are listed in the report (`denied_calls`), or, when the gate's log
-cannot be read, why (`gate_log`).
+cannot be read, why (`gate_log`). Once specify has run, the report is always printed: when specify itself failed,
+with its output under `specify_error`, and the call exits 1.
 
 Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
@@ -77,8 +78,9 @@ MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-ad
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
-# The tool gate, as hooks: at the agent's prompt gate.py records who the agent is, and before every tool call it asks
-# the Decision API whether the agent's permission allows it, and grants or denies the call. These flags replace any
+# The tool gate, as hooks: at the agent's prompt gate.py records who the agent is, and before every tool call it denies
+# a file-tool write outside the agent's folder, asks the Decision API whether the agent's permission allows any other
+# call, and grants or denies it. These flags replace any
 # review lockdown the shell exports: planning agents may write the feature's design folder, which a Whetstone review's
 # agents may never do. Both paths are absolute, so the agent's folder and PATH choose neither. disableAllHooks false
 # here wins over the project file's value; the project file's own hooks run beside it.
@@ -342,9 +344,10 @@ def _resume(run_id, workflow, inputs, action, given=None, **extra):
     proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs), run_tag)
     state = _state(run_id)
     _log(run_id, action, state, **extra)
-    if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
-        sys.exit(f"specify resume failed:\n{proc.stdout}{proc.stderr}")
-    return state, gate_fields(run_tag)
+    found = gate_fields(run_tag)
+    if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):  # specify failed, not the run's step
+        found["specify_error"] = f"specify resume failed:\n{proc.stdout}{proc.stderr}"
+    return state, found
 
 
 def verdict(run_id, gate, value):
@@ -412,7 +415,10 @@ def main():
         state, found = design(args.feature)
     else:
         state, found = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
-    print(json.dumps(report(state, found)))
+    out = report(state, found)
+    print(json.dumps(out))
+    if "specify_error" in out:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

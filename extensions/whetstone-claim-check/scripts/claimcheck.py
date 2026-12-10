@@ -20,10 +20,11 @@ with python3.
   check-verdict <id> <file>    a judge's self-check of its draft answer
   settle                       take every verdict from the run state and write .review/current/claim-check.json
 
-Agents write no file: each answers on standard output, and Spec Kit keeps the answer in the run state, where accept
-and settle find it (whetstone-core's runstate.py). A reader that did not answer leaves its files unread; a judge that
-did not answer leaves its claim unjudged. Both go to a person, like a WRONG claim. .review/current/claims/ holds the
-prompts and the answers taken; .review/claim-cache.json keeps reads and reusable CORRECT verdicts.
+Agents write nothing that is kept: each drafts its answer in its TMPDIR and answers on standard output, and Spec Kit
+keeps the answer in the run state, where accept and settle find it (whetstone-core's runstate.py). A reader that did not
+answer leaves its files unread; a judge that did not answer leaves its claim unjudged. Both go to a person, like a WRONG
+claim. .review/current/claims/ holds the prompts and the answers taken; .review/claim-cache.json keeps reads and
+reusable CORRECT verdicts.
 Every subcommand prints one JSON object and exits 1 when the check cannot go on.
 """
 from __future__ import annotations

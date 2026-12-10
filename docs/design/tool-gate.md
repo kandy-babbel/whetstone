@@ -7,7 +7,8 @@ for the Decision API; not yet in a real run against api.typesafe.ai.
 
 Every agent Whetstone starts, and your own Claude Code session where the planner is installed, has a written
 permission: what it may and may not do. Before each tool call, a separate model, the Decision API, reads the
-permission and the call, and answers allowed or not allowed. A call that is not allowed does not run.
+permission and the call, and answers allowed or not allowed; an agent's file-tool write outside its own folder is
+denied without asking. A call that is not allowed does not run.
 
 ## The rule that keeps it safe
 
@@ -24,9 +25,9 @@ without asking. Claude Code's deny rules win over the gate's `allow`: every agen
 Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the review's agents the whole working directory
 and your home. A deterministic check then compares what changed: before every review step and before the report the
 tree must still be the one the run recorded, and after every planning step the lane check stops a run whose step
-changed a file outside its lane. The folders and the deny rules hold for file tools only. A shell command the gate
-wrongly lets through runs with your rights: the checks see what it changed in the tree, but not in `.review/`, a
-run's state or outside the project.
+changed a file outside its lane. The folders and the path deny rules (`Edit(…)`) hold for file tools only. A shell
+command the gate wrongly lets through runs with your rights: the checks see what it changed in the tree, but not in
+`.review/`, a run's state or outside the project.
 
 **In your own session, the gate only adds a "no".** It answers `deny`, or nothing, and your own permissions decide the
 rest.
@@ -107,9 +108,9 @@ What it does not stop:
 - **Hooks in the shared settings file.** A branch's `.claude/settings.json` cannot change the gate's hook or rules,
   but its own hooks run in your session beside the gate: a `PermissionRequest` hook can answer an ask rule, and any
   hook can rewrite your local file. This is how Claude Code trusts a project's settings.
-- **The install, run again on a changed branch.** The install copies the project's `gate.py`. An upgrade first lays
-  down the release's own, but run again on the same version, on a branch that changed `gate.py`, it copies that
-  branch's.
+- **The install, run again on a changed branch.** The install loads and copies the project's `gate.py`. An upgrade
+  first lays down the release's own, but run again on the same version, on a branch that changed `gate.py`, it runs
+  and copies that branch's.
 - **You.** A process of yours outside Claude Code can write the transcript or the gate's files. The gate guards
   against a session that an issue's text misled, or that made a mistake.
 
@@ -132,8 +133,8 @@ Your session's one hook runs the same script from your local settings file, as `
 ([Your own session](#your-own-session)).
 
 The session records and the decision log are kept under `$XDG_STATE_HOME/whetstone/gate/` (default
-`~/.local/state/`), readable by you alone. No agent's file tools reach it: the gate keeps them to the agent's own
-folder.
+`~/.local/state/`), readable by you alone. No agent's file tools can write it: the gate keeps their writes to the
+agent's own folder. Whether an agent may read it, like any file outside the project, is the gate's call.
 
 ### What is sent, and what comes back
 
@@ -235,7 +236,8 @@ hand first, as the refusal already says.
   tested it are gone. What a command an agent runs could reach is
   the gate's to judge; keeping secrets off the network is the job of the CI that runs Whetstone.
 - **The planning agents' list of allowed tools.** Their permission says what they may run, and the gate grants it.
-  The gate keeps their file tools to the design folder, as the list did.
+  The gate now keeps their file tools to the design folder; the list allowed Write and Edit wherever the deny rules
+  left open.
 - **Most of the settings-file checks.** `lockdown.py` stops checking your `~/.claude/settings.json` and the local
   file, since Claude Code no longer reads them, and the sandbox settings of the project's file.
 - **The worktree finding.** It disappears: the local file it was about is no longer read.
@@ -258,9 +260,10 @@ hook a settings file defines, the gate's included. An agent started so gets what
 can read in the project, do what the project's settings file allows, and use what a skill it runs grants itself in
 its `allowed-tools`; pr-review-toolkit's review skill grants Bash. The review takes no answer from such an agent: an
 answer counts only when the gate recorded the agent's session, and the check before the report sees what it changed
-in the tree. The planner's agents run Spec Kit's own skills, which grant nothing; a community extension whose skill
-declares `allowed-tools` would give a planning agent those tools when hooks do not run. Your own session in bare mode
-is not gated.
+in the tree. This catches hooks left off by mistake, not an agent that sets out to fake it: one that has Bash without
+hooks could write the gate's record of itself. The planner's agents run Spec Kit's plan and tasks skills and the
+community critique extension's; as published, none declares `allowed-tools`, but a critique version that did would
+give that agent those tools when hooks do not run. Your own session in bare mode is not gated.
 
 ## Verified, and still to verify
 

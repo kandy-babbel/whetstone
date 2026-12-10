@@ -298,6 +298,19 @@ class Gated(Driven):
         self.assertNotIn("denied_calls", self.give("plan"))  # each report lists its own call's
 
 
+class GatedResume(Driven):
+    signed = False
+
+    def test_a_call_the_gate_denied_an_agent_a_resume_started_is_in_the_resumes_report(self):
+        """A resume runs the step the run stopped in, and that step's agents."""
+        self.assert_failed(self.started(), "freeze-check", "FREEZE")
+        self.project.sign()
+        self.project.env["CLAUDE_BASH"] = "curl https://example.com"
+        report = self.expect(self.go("resume", self.run_id), "paused", "review-requirements")
+        [call] = report["denied_calls"]
+        self.assertEqual((call["agent"], call["tool"]), ("requirements", "Bash"))
+
+
 class Freeze(Driven):
     signed = False
 

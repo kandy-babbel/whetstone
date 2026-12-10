@@ -6,6 +6,7 @@ dismissing a goal-alignment finding, and the report carries the binding. Needs P
 part: run under the uv test command."""
 import hashlib
 import json
+import shutil
 import os
 import subprocess
 import sys
@@ -542,6 +543,32 @@ class Run(Case):
         state.parent.mkdir(parents=True)
         state.write_text(json.dumps({"execution": {"sequence": {"nodes": [node]}}}))
         return self.whetstone(project, "summarize", env)
+
+    def reviewed(self):
+        """A project set up and reviewed, with the drafts the agents leave in TMPDIR."""
+        project, env = self.project(), self.env()
+        self.whetstone(project, "setup", env)
+        self.review(project, env)
+        (Path(env["TMPDIR"]) / "findings-draft.json").write_text("{}")
+        return project, env
+
+    def test_the_agents_drafts_in_tmpdir_do_not_stop_the_report(self):
+        """The guard's checks, not setup's: TMPDIR is fresh at setup, and the agents write it after."""
+        project, env = self.reviewed()
+        self.whetstone(project, "report", env)
+        self.assertTrue((project / ".review" / "report.json").exists())
+
+    def test_the_report_refuses_what_the_last_agent_left_that_only_the_integrity_check_sees(self):
+        """Compiled Python beside Whetstone's own scripts is ignored, so the tree of the change does not show it; the
+        integrity check, which the guard runs before every agent step, catches it after the last one."""
+        project, env = self.reviewed()
+        planted = project / ".specify" / "extensions" / "whetstone-core" / "scripts" / "__pycache__"
+        planted.mkdir()
+        (planted / "whetstone.cpython-313.pyc").write_bytes(b"\0")
+        self.whetstone(project, "report", env, code=1)
+        self.assertFalse((project / ".review" / "report.json").exists())
+        shutil.rmtree(planted)  # without it, the same report goes out: the refusal was the plant's
+        self.whetstone(project, "report", env)
 
     def test_setup_binds_and_the_report_carries_it(self):
         project = self.project()

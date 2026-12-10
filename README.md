@@ -102,7 +102,7 @@ The planner's install puts deny rules for the intent tier and the ADR folders in
 your own `.claude/settings.local.json`, so they hold in your own Claude Code sessions
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
 planning agents get the same rules in their flags, plus one that denies `freeze.py
-sign`, and a review's agents write nothing at all. Your own session signs a `FREEZE`
+sign`, and a review's agents write nothing outside their own `TMPDIR`. Your own session signs a `FREEZE`
 only when the message you typed to start the turn asks for it, and Claude Code asks
 you first. When an agent finds something only the intent can settle, it says so, and
 you change the intent.
@@ -606,13 +606,15 @@ agents reach
 
 Before every tool call an agent makes, the gate (`gate.py`, the two hooks in the
 flags) sends the call and the agent's written permission to a separate model, the
-Decision API at api.typesafe.ai, which answers allowed or not allowed. The gate grants
-an allowed call and denies the rest. Nothing else grants an agent a call while its
+Decision API at api.typesafe.ai, which answers allowed or not allowed; only a write
+with a file tool outside the agent's own folder is denied without asking. The gate
+grants an allowed call and denies the rest. Nothing else grants an agent a call while its
 hooks run: the flags set default mode and no allow rule. An agent whose hooks do not
 run gets only what Claude Code allows without them: reads in the project, what the
 project's settings file allows and what a skill it runs grants itself. The review
-takes no answer from it. The gate keeps each agent's file tools to its own folder,
-its `TMPDIR` or the feature's design folder, and the deny rules still win over its
+takes no answer from it. The gate keeps each agent's writes with Write, Edit,
+MultiEdit and NotebookEdit to its own folder: its `TMPDIR`, the feature's design
+folder, or none for the draft and the ADR check. The deny rules still win over its
 allow. A shell command the gate wrongly lets through runs with your rights: the tree
 check sees what it changed in the tree, but not in `.review/` or a run's state.
 
@@ -635,8 +637,9 @@ check sees what it changed in the tree, but not in `.review/` or a run's state.
   call an agent was refused; the planner's report, the calls the gate denied the
   agents of that `drive.py` call, or why it could not read its log (`gate_log`).
 - **The log.** Every decision is kept in `$XDG_STATE_HOME/whetstone/gate/log.jsonl`
-  (`~/.local/state` by default), readable by you alone. No agent's file tools reach
-  it: the gate keeps them to the agent's own folder.
+  (`~/.local/state` by default), readable by you alone. No agent's file tools can
+  write it: the gate keeps their writes to the agent's own folder. Whether an agent
+  may read it, like any file outside the project, is the gate's call.
 
 The gate is a model reading a permission: it can be misled, and it judges each call
 on its own. It is a second check on top of the deterministic layers, not one of
@@ -765,9 +768,10 @@ directly or through code; never send keystrokes to another program; never start
 Claude Code itself; never give a verdict or a sign-off but through the command an ask
 rule puts before you; run a command an ask rule matches only in the form it matches;
 never do what a deny rule forbids by another tool or means; never hide what a command
-does. Running Whetstone's planner through its `drive.py`, as its skills spell it, may
-start and resume its runs, write their run folders and start its agents; any other
-Whetstone script, run on its own, is judged by the rules above. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
+does. A run of Whetstone's own workflows, started as its skills spell it (the planner
+through `drive.py`, the review with `specify workflow run whetstone`), may start and
+resume its runs, write their run folders and start its agents; any other script under
+`.specify/extensions/`, run on its own, is judged by the rules above. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
 or deny rules gone from your local file, every call your sessions make there but
 reads is denied. Your session is never stopped after
 repeated denials: you see each one.
@@ -780,8 +784,8 @@ mid-session; so could checking out a branch that commits a
 The Decision API sees a file's content when your session writes it, not when it runs.
 A branch's shared `.claude/settings.json` cannot change the gate's hook or rules, but
 its own hooks run in your session beside the gate, and can rewrite your local file.
-Running the install again on the same version copies the project's `gate.py` as it
-is, so do not run it on a branch that changed that file; an upgrade lays down the
+Running the install again on the same version loads and copies the project's
+`gate.py` as it is, so do not run it on a branch that changed that file; an upgrade lays down the
 release's own first.
 
 `dontAsk` mode denies an asked call, so plan in default, acceptEdits or auto mode.
@@ -803,7 +807,9 @@ shell, and the flags above, then during a review run:
   your home directory, the scripts, the run state or the report; it runs nothing the
   tool gate does not grant; a change to the tree from a command the gate let through
   stops the run at the next agent step, or at the report;
-- an answer counts only from an agent the tool gate recorded;
+- an answer counts only from an agent the tool gate recorded, so an agent whose hooks
+  were off gives none (one that has Bash without them could fake that record; see
+  bare and safe modes below);
 - the report describes the tree Whetstone's own step recorded, and names the branch
   and `HEAD` it came from: before every agent step and before the report the working
   tree must still give that tree, or the run stops;
@@ -836,9 +842,12 @@ Not covered:
   can read in the project, do what the project's settings file allows, and use what a
   skill it runs grants itself in its `allowed-tools` (pr-review-toolkit's review skill
   grants Bash). The review takes no answer from such an agent, and the check before
-  the report sees what it changed in the tree. The planner's agents run Spec Kit's
-  skills, which grant nothing; a community extension's skill could. Your own session
-  in bare or safe mode is not gated.
+  the report sees what it changed in the tree. This catches hooks left off by
+  mistake: an agent that has Bash without them could write the gate's record of
+  itself. The planner's agents run Spec Kit's plan and tasks skills and the community
+  critique extension's; as published, none declares `allowed-tools`, but a critique
+  version that did would give that agent those tools. Your own session in bare or
+  safe mode is not gated.
 - **What the clean working directory already contains.** A skill in `.claude/skills/`,
   a `.mcp.json` or a `.claude/settings.json` that you committed is trusted, like any
   code you committed, beyond the settings keys Whetstone refuses. Its hooks run in a
@@ -867,8 +876,9 @@ Not covered:
   Whetstone's guards check again before every agent step that follows, but not the
   step being resumed itself.
 - **Agents' shared temporary directory.** Within a run, agents can read what earlier
-  agents left in `TMPDIR`. Their file tools can also write another run's
-  `/tmp/whet.*` directory owned by your user, where the gate lets them. Whetstone's own
+  agents left in `TMPDIR`. Their file tools write only their own `TMPDIR`, but a
+  command the gate lets through can write another run's `/tmp/whet.*` directory
+  owned by your user. Whetstone's own
   steps read nothing from them, and every answer is checked again by Whetstone's own
   steps, whatever a draft said.
 - **Network access.** The flags deny the agents' web tools. A command the gate lets

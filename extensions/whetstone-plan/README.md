@@ -242,8 +242,9 @@ What holds:
   and no allow rule is set, so only the tool gate grants a call.
 - The tool gate grants or denies every tool call against the agent's permission
   (repository README, *The tool gate*). It denies a file-tool write outside the
-  feature's design folder without asking. The permission lets the agents write
-  there, and run Spec Kit's scripts
+  feature's design folder without asking, and any file-tool write of the draft and
+  the ADR check, which answer on standard output. The permission lets the other
+  agents write that folder, and run Spec Kit's scripts
   (`.specify/scripts/bash/` and `.specify/extensions/*/scripts/bash/`) and `ls`,
   `cat`, `mkdir` and `date`. The project file's own hooks run beside it.
 - Deny rules keep the file tools off `.git/`, `.claude/`, the intent tier
@@ -268,9 +269,11 @@ What it does not cover:
   allow rules grant a call when the gate's hooks do not run, and only the deny rules
   outrank them. Managed settings load too.
 - An agent whose hooks do not run (bare or safe mode) can also use what a skill it
-  runs grants itself (`allowed-tools`). Spec Kit's skills grant nothing; a community
-  extension's skill could. Unlike the review, the planner does not check that the
-  gate saw each agent.
+  runs grants itself (`allowed-tools`). The plan and tasks skills are Spec Kit's and
+  the critique skill is the community critique extension's; as published, none
+  declares `allowed-tools`, but a critique version that did would give that agent
+  those tools. Unlike the review, the planner does not check that the gate saw each
+  agent.
 - The agents read the project's `CLAUDE.md`, which a branch can edit.
 - A Bash rule matches a command as it is written, not every way to run a program.
 - The session you drive the run from is yours, with your rights. The tool gate there
@@ -343,7 +346,9 @@ number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
 that call ran, read from the gate's log, or, when it cannot read the log, why
-(`gate_log`); the report goes out either way, with the run's id and status.
+(`gate_log`). Once specify has run, the report always goes out, with the run's id
+and status; when specify itself failed, its output is under `specify_error`, and
+`drive.py` exits 1.
 
 **FREEZE** is your sign-off. From the project root:
 

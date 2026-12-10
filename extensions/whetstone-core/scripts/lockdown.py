@@ -4,13 +4,14 @@ Whetstone only reads a repository. Its agents run in Claude Code's default permi
 Whetstone's and deny rules on the whole working directory and your home directory (the flags in
 SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag and no settings key but the
 ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run state. Before every tool call,
-the tool gate (gate.py, a hook in the flags) asks the Decision API whether the agent's permission allows it, and grants
-or denies the call. Of the settings files `--setting-sources` picks from, Claude Code reads only the project's
-.claude/settings.json, whose hooks run beside the gate (managed settings, which your organization may set, load too,
-unchecked); `settings_source_errors` refuses the keys in it that would widen what agents reach. The deterministic steps execute
-nothing from the repository: they run with Python isolated (`python3 -I`, `uv run --isolated --no-config
---no-project`), call git apart from your environment (`git_cmd`, `git_env`: see GIT_ENV), and show agent text to
-people only through `clean_text`. Standard library only, so the claim check can import it under plain python3.
+the tool gate (gate.py, a hook in the flags) denies a file-tool write outside the agent's folder, asks the Decision API
+whether the agent's permission allows any other call, and grants or denies it. Of the settings files
+`--setting-sources` picks from, Claude Code reads only the project's .claude/settings.json, whose hooks run beside the
+gate (managed settings, which your organization may set, load too, unchecked); `settings_source_errors` refuses the keys
+in it that would widen what agents reach. The deterministic steps execute nothing from the repository: they run with
+Python isolated (`python3 -I`, `uv run --isolated --no-config --no-project`), call git apart from your environment
+(`git_cmd`, `git_env`: see GIT_ENV), and show agent text to people only through `clean_text`. Standard library only, so
+the claim check can import it under plain python3.
 """
 from __future__ import annotations
 
@@ -46,7 +47,8 @@ DISABLE = "disable"
 PYC_ENV = "PYTHONPYCACHEPREFIX"  # where Python keeps compiled files: never inside the tree it imports from
 # The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so that file cannot
 # turn the gate off; a failure or a hang of gate.py blocks the call. A mode that skips hooks (bare, safe) leaves an
-# agent without the gate: runstate takes no answer from an agent the gate did not record. The project file's own hooks
+# agent without the gate: runstate takes no answer from an agent the gate did not record (one that has Bash without
+# hooks could fake that record). The project file's own hooks
 # run beside it; a deny from any hook wins over the gate's allow.
 GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
 HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{GATE} UserPromptSubmit", "timeout": 30}]}],

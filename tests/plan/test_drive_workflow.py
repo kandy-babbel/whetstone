@@ -8,6 +8,8 @@ each call, so a test can show that no step made one. The person's edits are the 
 The grill and critique extensions are not installed; the project's extension registry lists their commands, which is
 what the preflight step reads.
 """
+import contextlib
+import io
 import json
 import os
 import re
@@ -947,11 +949,44 @@ class Gated(unittest.TestCase):
         """By then specify has moved the run, so the report, with the run's id and status, must reach the person."""
         state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
             "write-spec": {"status": "paused", "output": {}}}}
-        with mock.patch.object(drive.gate, "records", side_effect=PermissionError("denied")):
-            found = drive.gate_fields("t1")
-        out = drive.report(state, found)
+        (drive.gate.state_dir(os.environ) / "log.jsonl").mkdir(parents=True)  # a log it cannot read as a file
+        out = drive.report(state, drive.gate_fields("t1"))
         self.assertEqual((out["run_id"], out["status"]), ("r1", "paused"))
-        self.assertIn("the tool gate's log could not be read: denied", out["gate_log"])
+        self.assertIn("the tool gate's log could not be read", out["gate_log"])
+
+    def test_a_resume_specify_fails_still_prints_the_report_then_exits_1(self):
+        """specify moved the run and failed itself, leaving the run neither failed nor aborted (stopped midway)."""
+        project = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, project)
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(project)
+        run = drive.RUNS / "r1"
+        run.mkdir(parents=True)
+        (drive.RUNS.parent / drive.WORKFLOW).mkdir()
+        for path in (run / "workflow.yml", drive.RUNS.parent / drive.WORKFLOW / "workflow.yml"):
+            path.write_text("workflow:\n  version: 1\n")
+        (run / "inputs.json").write_text(json.dumps({"inputs": {"issue": ISSUE, "spec_dir": NEW, "kind": "new"}}))
+
+        def state(status):
+            (run / "state.json").write_text(json.dumps({"run_id": "r1", "workflow_id": drive.WORKFLOW, "status": status,
+                                                        "current_step_id": "critique", "step_results": {}}))
+        state("failed")
+
+        def specify(args, env, run_tag):
+            state("running")
+            self.log(run_tag, "PreToolUse", "critique", tool="Bash", input="{}", allowed=False, why="no")
+            return subprocess.CompletedProcess(args, 1, "", "OSError: disk full\n")
+        out = io.StringIO()
+        argv = ["drive.py", "resume", "r1"]
+        with mock.patch.object(drive, "_specify", specify), mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            drive.main()
+        self.assertEqual(stop.exception.code, 1)
+        report = json.loads(out.getvalue())
+        self.assertEqual((report["run_id"], report["status"]), ("r1", "running"))
+        self.assertIn("OSError: disk full", report["specify_error"])
+        self.assertEqual([c["agent"] for c in report["denied_calls"]], ["critique"])
 
 
 class Flags(unittest.TestCase):

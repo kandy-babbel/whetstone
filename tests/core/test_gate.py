@@ -188,7 +188,7 @@ class Gate(unittest.TestCase):
         StandIn.sent = []
         for session, path in (("s1", project / ".claude" / "settings.json"), ("s1", Path.home() / ".bashrc"),
                               ("s1", design / ".." / "7-other" / "plan.md"), ("s1", design / "link" / "x"),
-                              ("s1", f"{design}-x/plan.md"), ("s1", "specs/design/7-new/plan.md"),
+                              ("s1", f"{design}-x/plan.md"),
                               ("s2", design / "plan.md"), ("s3", project / "x")):
             with self.subTest(session=session, path=str(path)):
                 self.assertTrue(denied(write(path, session)))
@@ -196,6 +196,54 @@ class Gate(unittest.TestCase):
         self.assertTrue(denied(write(design / "plan.md")))
         self.assertEqual(StandIn.sent, [])
         self.assertTrue(granted(self.call(tool="Read", data={"file_path": str(Path.home() / ".bashrc")})))
+
+    def write(self, path, session="s1", tool="Write", key="file_path"):
+        return self.call(session=session, tool=tool, data={key: str(path), "content": "x"})
+
+    def test_each_file_tool_is_read_by_the_input_claude_code_names_its_file_with(self):
+        """The keys are Claude Code's tool schema, not the gate's own table: a wrong one denies every such write."""
+        project = tempdir(self)
+        design = project / "specs" / "design" / "7-new"
+        design.mkdir(parents=True)
+        self.env.update(CLAUDE_PROJECT_DIR=str(project))
+        self.start("/speckit-plan Plan")
+        for tool, key in (("Write", "file_path"), ("Edit", "file_path"), ("MultiEdit", "file_path"),
+                          ("NotebookEdit", "notebook_path")):
+            with self.subTest(tool=tool):
+                self.assertTrue(granted(self.write(design / "x", tool=tool, key=key)))
+                self.assertTrue(denied(self.write(project / ".claude" / "x", tool=tool, key=key)))
+
+    def test_a_folder_reached_through_a_link_is_the_folder_it_leads_to(self):
+        """CLAUDE_PROJECT_DIR or TMPDIR may go through a link (on macOS /tmp is one, and TMPDIR must be
+        /tmp/whet.XXXXXX): a write in the agent's own folder is not denied for it."""
+        real, scratch = tempdir(self), tempdir(self)
+        (real / "specs" / "design" / "7-new").mkdir(parents=True)
+        project, tmp = tempdir(self) / "project", tempdir(self) / "tmp"
+        project.symlink_to(real, target_is_directory=True)
+        tmp.symlink_to(scratch, target_is_directory=True)
+        self.env.update(CLAUDE_PROJECT_DIR=str(project), TMPDIR=str(tmp))
+        self.start("/speckit-plan Plan")
+        self.start("/pr-review-toolkit:review-pr", session="s3")
+        for root in (project, real):
+            with self.subTest(root=str(root)):
+                self.assertTrue(granted(self.write(root / "specs" / "design" / "7-new" / "plan.md")))
+        for root in (tmp, scratch):
+            with self.subTest(root=str(root)):
+                self.assertTrue(granted(self.write(root / "draft.json", session="s3")))
+
+    def test_a_relative_path_or_no_project_folder_is_refused_whatever_the_hooks_folder(self):
+        """Claude Code runs the hook in the session's folder, the project: that must not be what places a write."""
+        project = tempdir(self)
+        (project / "specs" / "design" / "7-new").mkdir(parents=True)
+        self.env.update(CLAUDE_PROJECT_DIR=str(project))
+        self.start("/speckit-plan Plan")
+        here = os.getcwd()
+        os.chdir(project)
+        self.addCleanup(os.chdir, here)
+        self.assertTrue(denied(self.write("specs/design/7-new/plan.md")))
+        del self.env["CLAUDE_PROJECT_DIR"]
+        self.assertTrue(denied(self.write(project / "specs" / "design" / "7-new" / "plan.md")))
+        self.assertEqual(StandIn.sent, [])
 
     def test_the_gate_keeps_the_feature_and_config_it_shares(self):
         self.assertEqual(gate.FEATURE.pattern, spec.FEATURE.pattern)

@@ -12,10 +12,10 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   API at api.typesafe.ai. It answers `allow` when the answer is `allowed`, and `deny`
   otherwise and on any error. Nothing else grants an agent a call while its hooks
   run: the flags set default mode and no allow rule. The gate keeps each agent's file
-  tools to its own folder, its `TMPDIR` or the feature's design folder, and denies a
-  write anywhere else without asking. Deny rules still win over the gate's `allow`. It
-  is always on. The agent is told by the start of the
-  prompt Whetstone wrote; the planner's three prompt steps now start with the line
+  tools to its own folder, its `TMPDIR` or the feature's design folder (none for the
+  draft and the ADR check), and denies a write anywhere else without asking. Deny
+  rules still win over the gate's `allow`. It is always on. The agent is told by the
+  start of the prompt Whetstone wrote; the planner's three prompt steps now start with the line
   `Whetstone agent: <name>`. An agent denied `gate_denials_in_a_row` calls in a row (3)
   or `gate_denials_in_all` in all (20) is stopped; both are set in the workflow's
   config. The review report lists every refused call under `denied_calls`; the
@@ -32,8 +32,10 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   bare or safe mode Claude Code runs no hook, and an agent gets what Claude Code allows
   without them: reads in the project, the project's allow rules, and what a skill it
   runs grants itself (pr-review-toolkit's review skill grants Bash). An answer now
-  counts only when the gate recorded the agent's session. The planner's agents run
-  Spec Kit's skills, which grant nothing; a community extension's skill could.
+  counts only when the gate recorded the agent's session. This catches hooks left off
+  by mistake; an agent that has Bash without them could write that record itself. The
+  planner's agents run Spec Kit's plan and tasks skills and the community critique
+  extension's; as published, none declares `allowed-tools`.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
