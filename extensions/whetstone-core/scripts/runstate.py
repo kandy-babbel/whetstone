@@ -1,14 +1,17 @@
 """Agents' answers, read from Spec Kit's run state.
 
 An agent step runs `claude -p ... --output-format json` with `capture: true`; Spec Kit stores the process's standard
-output in `.specify/workflows/runs/<run id>/state.json`, a folder agents cannot write. The file holds every step of
-the run, nested workflows and fan-out items included, in its `execution` tree. A step is found by what Spec Kit
-recorded from the workflow definition: a command step by its command and argument, a prompt step by the start of its
-prompt. Standard library only."""
+output in `.specify/workflows/runs/<run id>/state.json`, which the agents' file tools may not write. The file holds
+every step of the run, nested workflows and fan-out items included, in its `execution` tree. A step is found by what
+Spec Kit recorded from the workflow definition: a command step by its command and argument, a prompt step by the start
+of its prompt. An answer is taken only from an agent the tool gate recorded, so one whose hooks did not run, whose
+calls no one judged, counts for nothing. Standard library only."""
 from __future__ import annotations
 
 import json, os, re
 from pathlib import Path
+
+import gate  # beside this file, on the path of each script that imports this one
 
 RUN_ID_ENV = "WHETSTONE_RUN_ID"
 _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -60,6 +63,25 @@ def records(state: dict | None = None) -> list[dict]:
     return found
 
 
+def denied(state: dict | None = None) -> list[dict]:
+    """Every tool call an agent of the run was refused, by the tool gate or a deny rule, as its answer lists them:
+    {agent: its command or the start of its prompt, tool, input}."""
+    found = []
+    for rec in records(state):
+        o = rec["output"]
+        try:
+            envelope = json.loads(o.get("stdout") or "")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(envelope, dict) or envelope.get("type") != "result":
+            continue
+        who = o.get("command") or str(o.get("prompt") or "")[:60]
+        for d in envelope.get("permission_denials") or []:
+            if isinstance(d, dict):
+                found.append({"agent": who, "tool": d.get("tool_name"), "input": d.get("tool_input")})
+    return found
+
+
 def find(*, command: str | None = None, args: str | None = None, prompt: str | None = None,
          state: dict | None = None) -> tuple[dict | None, str | None]:
     """The one agent step that ran `command` with `args`, or whose prompt starts with `prompt`."""
@@ -91,17 +113,21 @@ def answer(rec: dict, label: str) -> tuple[dict | list | None, str | None]:
     stdout = o.get("stdout")
     if not isinstance(stdout, str) or not stdout.strip():
         return None, f"{label}: the agent wrote nothing"
-    text = stdout
     try:
-        envelope = json.loads(text)
+        envelope = json.loads(stdout)
     except ValueError:
         envelope = None
-    if isinstance(envelope, dict) and envelope.get("type") == "result":
-        if envelope.get("is_error") or envelope.get("subtype") != "success":
-            return None, f"{label}: the agent ended with {envelope.get('subtype')}: {str(envelope.get('result') or '')[:200]}"
-        text = envelope.get("result")
-        if not isinstance(text, str):
-            return None, f"{label}: the agent's result is not text"
+    if not (isinstance(envelope, dict) and envelope.get("type") == "result"):
+        return None, f"{label}: the agent's output is not Claude Code's JSON result (--output-format json)"
+    # No record: hooks off, or the gate failed at the prompt, when Claude Code's result carries the gate's error.
+    if not gate.ran(os.environ, envelope.get("session_id")):
+        return None, (f"{label}: the tool gate has no record of this agent: its hooks did not run, or the gate failed "
+                      f"at its prompt. Claude Code's result ends: {str(envelope.get('result') or '')[-300:]}")
+    if envelope.get("is_error") or envelope.get("subtype") != "success":
+        return None, f"{label}: the agent ended with {envelope.get('subtype')}: {str(envelope.get('result') or '')[:200]}"
+    text = envelope.get("result")
+    if not isinstance(text, str):
+        return None, f"{label}: the agent's result is not text"
     doc = _parse(text)
     if doc is None:
         return None, f"{label}: the agent's answer is not one JSON document"
