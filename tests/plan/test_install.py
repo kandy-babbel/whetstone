@@ -490,6 +490,14 @@ class Settings(Case):
         (app / LOCAL).write_text(json.dumps(local))
         self.assertIn("holds no ask rules", why())
 
+    def test_running_the_install_again_writes_the_gates_copy_again(self):
+        """The copy's name comes from its content, so a copy changed since keeps its name: the install rewrites it."""
+        app = self.box.repository()
+        self.assertInstalled(self.box.install(app, "--plan"))
+        gate_copy(self.box).write_text("changed since")
+        self.assertInstalled(self.box.install(app, "--plan"))
+        self.assertEqual(gate_copy(self.box).read_bytes(), GATE.read_bytes())
+
     def test_a_gate_hook_edited_by_hand_is_replaced(self):
         app = self.box.repository()
         self.assertInstalled(self.box.install(app, "--plan"))

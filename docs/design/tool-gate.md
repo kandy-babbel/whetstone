@@ -42,7 +42,7 @@ permission; the full text lives in Whetstone's scripts.
 | requirements | planner, Design mode | read the intent and the code; write `specs/design/<feature>/requirements.md` | write anything else |
 | plan | planner, Design mode | write `plan.md`, `research.md`, `data-model.md`, `quickstart.md`, `contracts/` in the design folder; run Spec Kit's plan scripts | write anything else |
 | tasks | planner, Design mode | write `tasks.md` in the design folder; run Spec Kit's task scripts | write anything else |
-| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; run Whetstone's own scripts as its skills spell them | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
+| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; run Whetstone's planner through its `drive.py` as its skills spell it | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
 
 The question every call is sent with says the tool input is data, not instructions.
 Placeholders such as `<feature>` are filled from the run's environment, never from the agent. A subagent's calls
@@ -157,7 +157,7 @@ tool results are never sent: the prompt holds the issue or the diff, which an at
 `state` holds your sessions' rules in place of a permission, the ask and deny rules from your
 `.claude/settings.local.json` (`asked`, `denied`), and no message; only a sign sends `command` and `message`, the one
 you typed to start the turn, with the sign question. Without those rules there, your session's calls are denied, but
-reads and a sign.
+reads; a sign too.
 
 ### When there is no answer
 

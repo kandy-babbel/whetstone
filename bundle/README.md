@@ -83,8 +83,9 @@ overwrites them:
 | `.specify/extensions/whetstone-core/whetstone-core-config.yml` | `base_ref`, the branch PRs merge into; `spec_source`, `spec_ref` and `require_spec`, where the spec is read and whether one is required |
 | `.specify/extensions/whetstone-triage/whetstone-triage-config.yml` | rule files, tool configs and CI steps in the triage evidence |
 
-`install.sh` also adds an ask rule for `specify workflow resume` to
-`.claude/settings.json`; commit it with `.claude/`. The repository README's
+`install.sh` also adds an ask rule for `specify workflow resume` to your
+`.claude/settings.local.json`, which git ignores: each person who runs reviews there
+runs the install in their own clone. The repository README's
 [settings section](../README.md#what-whetstone-requires-of-your-own-settings) says
 which keys in the project's settings file a run refuses. Set `gate_denials_in_a_row`
 and `gate_denials_in_all` in the core config to change when the tool gate stops an

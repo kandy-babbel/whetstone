@@ -317,6 +317,7 @@ class Gate(unittest.TestCase):
                      json.dumps({"permissions": {"ask": ASKED}}), json.dumps({"permissions": {"deny": DENIED}}),
                      json.dumps({"permissions": {"ask": [], "deny": DENIED}}),
                      json.dumps({"permissions": {"ask": "x", "deny": DENIED}}),
+                     json.dumps({"permissions": {"ask": ASKED, "deny": []}}),
                      json.dumps({"permissions": {"ask": ASKED, "deny": [1]}})):
             with self.subTest(text):
                 path.unlink(missing_ok=True)

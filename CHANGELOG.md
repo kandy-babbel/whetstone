@@ -44,7 +44,7 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   its hook to `.claude/settings.local.json`, by the full paths of `python3`, the copy
   and the project, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"`
   and deny rules that keep the Edit and Write tools off `.specify/`'s own files,
-  `.claude/` and `~/.claude/`; it adds `.whetstone/` to `.gitignore`. Run the install
+  `.claude/`, `~/.claude/` and the gate's own folder; it adds `.whetstone/` to `.gitignore`. Run the install
   again after an upgrade. Tools that only read pass. Every other call, whichever tool
   makes it, goes to the Decision API with your sessions' rules, which name what is
   protected by what it is, not by its name, and with the ask and deny rules in that

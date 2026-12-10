@@ -717,8 +717,10 @@ A login through Claude Code's own credentials works.
 
 **What `install.sh` adds** to `.claude/settings.local.json` at the install root, your
 own file, which it adds to `.gitignore`: the rules hold in your own Claude Code
-sessions, a teammate's sessions are not gated by your install, Whetstone's agents do
-not read it, and the project's shared `.claude/settings.json` is left as it is. It
+sessions, Whetstone's agents do not read it, and the project's shared
+`.claude/settings.json` is left as it is. So each person runs the install in their
+own clone: a teammate's clone, or a CI job, that never ran it has none of these rules
+and no gate. It
 creates the file if needed, adds only what is missing, says what it added, and keeps
 everything else. An install before this one put its rules in `.claude/settings.json`;
 it takes them out of there, so commit that file once.
@@ -732,6 +734,7 @@ it takes them out of there, so commit that file once.
 | deny `Edit(./specs/intent/**)` | `--plan` | no session writes the intent tier |
 | deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no session writes the ADRs |
 | deny `Edit(…)` for Spec Kit's and Whetstone's own files under `.specify/`, `.claude/` and `~/.claude/` | `--plan` | the Edit and Write tools stay off them |
+| deny `Edit(/<state>/whetstone/gate/**)`, by its full path | `--plan` | the Edit and Write tools stay off the gate's copy, its log and its session records |
 
 With `--plan` it also adds `.whetstone/` to `.gitignore`, copies the tool gate out of
 the project, to `~/.local/state/whetstone/gate/bin/` (or under `$XDG_STATE_HOME`), so
@@ -758,8 +761,9 @@ directly or through code; never send keystrokes to another program; never start
 Claude Code itself; never give a verdict or a sign-off but through the command an ask
 rule puts before you; run a command an ask rule matches only in the form it matches;
 never do what a deny rule forbids by another tool or means; never hide what a command
-does. Whetstone's own scripts, run as its skills spell them, may start and resume its
-runs and start its agents. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
+does. Running Whetstone's planner through its `drive.py`, as its skills spell it, may
+start and resume its runs, write their run folders and start its agents; any other
+Whetstone script, run on its own, is judged by the rules above. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
 or deny rules gone from your local file, every call your sessions make there but
 reads is denied. Your session is never stopped after
 repeated denials: you see each one.
