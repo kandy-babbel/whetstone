@@ -606,9 +606,10 @@ agents reach
 
 Before every tool call an agent makes, the gate (`gate.py`, the two hooks in the
 flags) sends the call and the agent's written permission to a separate model, the
-Decision API at api.typesafe.ai, which answers allowed or not allowed; only a write
-with a file tool outside the agent's own folder is denied without asking. The gate
-grants an allowed call and denies the rest. Nothing else grants an agent a call while its
+Decision API at api.typesafe.ai, which answers allowed or not allowed. The gate
+denies without asking a write with a file tool outside the agent's own folder, and
+every call of an agent it does not know or whose folder is not set. It grants an
+allowed call and denies the rest. Nothing else grants an agent a call while its
 hooks run: the flags set default mode and no allow rule. An agent whose hooks do not
 run gets only what Claude Code allows without them: reads in the project, what the
 project's settings file allows and what a skill it runs grants itself. The review

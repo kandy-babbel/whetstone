@@ -5,7 +5,7 @@ Whetstone's and deny rules on the whole working directory and your home director
 SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag and no settings key but the
 ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run state. Before every tool call,
 the tool gate (gate.py, a hook in the flags) denies a file-tool write outside the agent's folder, asks the Decision API
-whether the agent's permission allows any other call, and grants or denies it. Of the settings files
+whether the permission of an agent it knows allows any other call, and grants or denies it. Of the settings files
 `--setting-sources` picks from, Claude Code reads only the project's .claude/settings.json, whose hooks run beside the
 gate (managed settings, which your organization may set, load too, unchecked); `settings_source_errors` refuses the keys
 in it that would widen what agents reach. The deterministic steps execute nothing from the repository: they run with

@@ -5,7 +5,8 @@ under `.review/current/`. This extension holds each file's contract, a JSON Sche
 and `scripts/whetstone.py`, which checks the files, takes the agents' answers from the
 run state, keeps the run's records and writes the report. `whetstone.py` calls no model
 and changes nothing in the repository; `gate.py` keeps each agent's file-tool writes to
-its own folder and asks the Decision API about every other tool call an agent makes.
+its own folder and asks the Decision API about every other tool call of an agent it
+knows.
 
 ## Contracts
 
@@ -111,9 +112,10 @@ The two hooks in the agents' flags run `gate.py agent UserPromptSubmit` and `gat
 agent PreToolUse`. On `UserPromptSubmit` it records which agent the session is, from
 the start of the prompt Whetstone wrote. On `PreToolUse` it denies, without asking, a
 Write, Edit, MultiEdit or NotebookEdit outside the agent's folder (its `TMPDIR`, the
-feature's design folder, or none), and sends every other call with that agent's
-permission to the Decision API at api.typesafe.ai; it answers `allow` when the answer
-is `allowed`, and `deny` otherwise and on any error, an event it cannot read included.
+feature's design folder, or none), and sends every other call of an agent it knows,
+with its permission, to the Decision API at api.typesafe.ai; it answers `allow` when
+the answer is `allowed`, and `deny` otherwise and on any error, an event it cannot read
+included. An agent it does not know, or whose folder is not set, is denied every call.
 Nothing else grants an agent a call while its hooks run: the flags set default mode
 and no allow rule. `runstate.py` takes no answer from an agent the gate did not record. An agent denied `gate_denials_in_a_row` calls in a row or
 `gate_denials_in_all` in all is stopped. Session records and the decision log, which

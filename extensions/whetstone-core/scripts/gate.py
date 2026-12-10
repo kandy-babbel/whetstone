@@ -472,8 +472,8 @@ def handle(mode: str, kind: str, event: dict, env) -> dict | None:
             if record.exists():  # the agent's own prompt is its first; nothing later changes who it is
                 return None
             agent = identify(prompt)
-            _write(record, {"agent": agent, "in_a_row": 0, "in_all": 0})
             _log(folder, {"mode": mode, "session": session, "event": kind, "agent": agent, **_tag(env)})
+            _write(record, {"agent": agent, "in_a_row": 0, "in_all": 0})  # last: a record means the prompt went in
         return None
     call = {"tool": event.get("tool_name"), "input": event.get("tool_input")}
     if mode == "you":

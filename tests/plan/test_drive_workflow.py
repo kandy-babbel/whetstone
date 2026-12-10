@@ -954,40 +954,61 @@ class Gated(unittest.TestCase):
         self.assertEqual((out["run_id"], out["status"]), ("r1", "paused"))
         self.assertIn("the tool gate's log could not be read", out["gate_log"])
 
-    def test_a_resume_specify_fails_still_prints_the_report_then_exits_1(self):
-        """specify moved the run and failed itself, leaving the run neither failed nor aborted (stopped midway)."""
+    def drive(self, argv, status, specify_does):
+        """drive.py `argv` in a project whose run r1, if `status` names one, stopped so, with specify doing
+        `specify_does(run, run_tag)` and then failing itself, as it reports that with --json: on stdout."""
         project = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, project)
         cwd = os.getcwd()
         self.addCleanup(os.chdir, cwd)
         os.chdir(project)
         run = drive.RUNS / "r1"
-        run.mkdir(parents=True)
-        (drive.RUNS.parent / drive.WORKFLOW).mkdir()
-        for path in (run / "workflow.yml", drive.RUNS.parent / drive.WORKFLOW / "workflow.yml"):
-            path.write_text("workflow:\n  version: 1\n")
-        (run / "inputs.json").write_text(json.dumps({"inputs": {"issue": ISSUE, "spec_dir": NEW, "kind": "new"}}))
-
-        def state(status):
-            (run / "state.json").write_text(json.dumps({"run_id": "r1", "workflow_id": drive.WORKFLOW, "status": status,
-                                                        "current_step_id": "critique", "step_results": {}}))
-        state("failed")
+        if status:
+            run.mkdir(parents=True)
+            (drive.RUNS.parent / drive.WORKFLOW).mkdir()
+            for path in (run / "workflow.yml", drive.RUNS.parent / drive.WORKFLOW / "workflow.yml"):
+                path.write_text("workflow:\n  version: 1\n")
+            (run / "inputs.json").write_text(json.dumps({"inputs": {"issue": ISSUE, "spec_dir": NEW, "kind": "new"}}))
+            self.state(run, status)
 
         def specify(args, env, run_tag):
-            state("running")
-            self.log(run_tag, "PreToolUse", "critique", tool="Bash", input="{}", allowed=False, why="no")
-            return subprocess.CompletedProcess(args, 1, "", "OSError: disk full\n")
+            specify_does(run, run_tag)
+            return subprocess.CompletedProcess(args, 1, json.dumps({"error": "OSError: disk full"}) + "\n", "")
         out = io.StringIO()
-        argv = ["drive.py", "resume", "r1"]
-        with mock.patch.object(drive, "_specify", specify), mock.patch.object(sys, "argv", argv), \
+        with mock.patch.object(drive, "_specify", specify), mock.patch.object(sys, "argv", ["drive.py", *argv]), \
                 contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
             drive.main()
-        self.assertEqual(stop.exception.code, 1)
-        report = json.loads(out.getvalue())
+        return stop.exception.code, json.loads(out.getvalue())
+
+    @staticmethod
+    def state(run, status, step="critique"):
+        run.mkdir(parents=True, exist_ok=True)
+        failed = {"error": "the step's old failure"} if status == "failed" else {}
+        (run / "state.json").write_text(json.dumps({"run_id": "r1", "workflow_id": drive.WORKFLOW, "status": status,
+                                                    "current_step_id": step, "step_results": {}, **failed}))
+
+    def test_a_resume_specify_fails_still_prints_the_report_then_exits_1(self):
+        """specify moved the run and failed itself, leaving the run neither failed nor aborted (stopped midway)."""
+        def does(run, run_tag):
+            self.state(run, "running")
+            self.log(run_tag, "PreToolUse", "critique", tool="Bash", input="{}", allowed=False, why="no")
+        code, report = self.drive(["resume", "r1"], "failed", does)
+        self.assertEqual(code, 1)
         self.assertEqual((report["run_id"], report["status"]), ("r1", "running"))
         self.assertIn("OSError: disk full", report["specify_error"])
         self.assertEqual([c["agent"] for c in report["denied_calls"]], ["critique"])
 
+    def test_a_resume_specify_refuses_before_it_moves_the_failed_run_is_its_failure_not_the_old_one(self):
+        code, report = self.drive(["resume", "r1"], "failed", lambda run, run_tag: None)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("OSError: disk full", report["specify_error"])
+
+    def test_a_start_specify_fails_after_making_the_run_prints_the_report_then_exits_1(self):
+        code, report = self.drive(["design", "7-new"], None, lambda run, run_tag: self.state(run, "running"))
+        self.assertEqual(code, 1)
+        self.assertEqual((report["run_id"], report["status"]), ("r1", "running"))
+        self.assertIn("OSError: disk full", report["specify_error"])
 
 class Flags(unittest.TestCase):
     """The planning agents' flags: the tool gate's hooks on; MCP servers, auto and bypass mode off; no allow rule, so

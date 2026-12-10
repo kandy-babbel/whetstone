@@ -119,7 +119,8 @@ def answer(rec: dict, label: str) -> tuple[dict | list | None, str | None]:
         envelope = None
     if not (isinstance(envelope, dict) and envelope.get("type") == "result"):
         return None, f"{label}: the agent's output is not Claude Code's JSON result (--output-format json)"
-    if not gate.ran(os.environ, envelope.get("session_id")):  # Claude Code's result then carries a gate's error
+    # No record: hooks off, or the gate failed at the prompt, when Claude Code's result carries the gate's error.
+    if not gate.ran(os.environ, envelope.get("session_id")):
         return None, (f"{label}: the tool gate has no record of this agent: its hooks did not run, or the gate failed "
                       f"at its prompt. Claude Code's result ends: {str(envelope.get('result') or '')[-300:]}")
     if envelope.get("is_error") or envelope.get("subtype") != "success":

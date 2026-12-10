@@ -540,6 +540,14 @@ class Gate(unittest.TestCase):
         out = self.call()
         self.assertIn("could not log", out["hookSpecificOutput"]["permissionDecisionReason"])
 
+    def test_a_prompt_that_cannot_be_logged_is_blocked_and_leaves_no_record_of_the_agent(self):
+        """Its answer is then refused as one from an agent the gate has no record of, naming the gate's error."""
+        (self.state / "whetstone" / "gate" / "log.jsonl").mkdir(parents=True)
+        done = self.run_gate("agent", "UserPromptSubmit", json.dumps(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "s9", "prompt": "/speckit-whetstone-shim-check-run"}))
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertFalse(gate.ran(self.env, "s9"))
+
     def run_gate(self, mode, kind, event, **env):
         root = [str(self.root)] if mode == "you" else []
         return subprocess.run([*PY, str(SCRIPTS / "gate.py"), mode, kind, *root], input=event, capture_output=True,

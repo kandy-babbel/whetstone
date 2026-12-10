@@ -346,8 +346,8 @@ number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
 that call ran, read from the gate's log, or, when it cannot read the log, why
-(`gate_log`). Once specify has run, the report always goes out, with the run's id
-and status; when specify itself failed, its output is under `specify_error`, and
+(`gate_log`). Once specify has made a run, the report always goes out, with the run's
+id and status; when specify itself failed, its output is under `specify_error`, and
 `drive.py` exits 1.
 
 **FREEZE** is your sign-off. From the project root:

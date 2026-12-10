@@ -27,8 +27,8 @@ The planning agents' flags allow nothing on their own: the tool gate grants or d
 hooks do not run gets only what Claude Code allows without them: reads in the project, and what the project's shared
 settings or a skill it runs allow. Each call of specify tags the gate's records with a run tag of its own,
 and the calls the gate denied the call's agents are listed in the report (`denied_calls`), or, when the gate's log
-cannot be read, why (`gate_log`). Once specify has run, the report is always printed: when specify itself failed,
-with its output under `specify_error`, and the call exits 1.
+cannot be read, why (`gate_log`). Once specify has made a run, the report is always printed: when specify itself
+failed, with its output under `specify_error`, and the call exits 1.
 
 Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
@@ -79,8 +79,8 @@ SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
 # The tool gate, as hooks: at the agent's prompt gate.py records who the agent is, and before every tool call it denies
-# a file-tool write outside the agent's folder, asks the Decision API whether the agent's permission allows any other
-# call, and grants or denies it. These flags replace any
+# a file-tool write outside the agent's folder, asks the Decision API whether the permission of an agent it knows
+# allows any other call, and grants or denies it. These flags replace any
 # review lockdown the shell exports: planning agents may write the feature's design folder, which a Whetstone review's
 # agents may never do. Both paths are absolute, so the agent's folder and PATH choose neither. disableAllHooks false
 # here wins over the project file's value; the project file's own hooks run beside it.
@@ -312,7 +312,17 @@ def _start(workflow, inputs, action):
     run_id = new.pop().name
     state = _state(run_id)
     _log(run_id, action, state)
-    return state, gate_fields(run_tag)
+    return state, _found(proc, run_tag, None, state)
+
+
+def _found(proc, run_tag, before, state):
+    """The report's fields from this call: the gate's, and specify's own failure. specify exits non-zero when a step
+    fails the run as well; it failed itself when it did so and the call left the run neither failed nor aborted, or
+    did not move it at all."""
+    found = gate_fields(run_tag)
+    if proc.returncode != 0 and (state == before or state["status"] not in ("failed", "aborted")):
+        found["specify_error"] = f"specify failed:\n{proc.stdout}{proc.stderr}"
+    return found
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -339,15 +349,12 @@ def design(feature):
     return _start(DESIGN, {"feature": feature}, "design")
 
 
-def _resume(run_id, workflow, inputs, action, given=None, **extra):
+def _resume(run_id, before, workflow, inputs, action, given=None, **extra):
     run_tag = uuid.uuid4().hex
     proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs), run_tag)
     state = _state(run_id)
     _log(run_id, action, state, **extra)
-    found = gate_fields(run_tag)
-    if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):  # specify failed, not the run's step
-        found["specify_error"] = f"specify resume failed:\n{proc.stdout}{proc.stderr}"
-    return state, found
+    return state, _found(proc, run_tag, before, state)
 
 
 def verdict(run_id, gate, value):
@@ -366,7 +373,7 @@ def verdict(run_id, gate, value):
     if value not in options:
         sys.exit(f"`{value}` is not a {gate} verdict; the {gate} gate takes {', '.join(f'`{o}`' for o in options)}. "
                  "Next step: ask the person which one they give.")
-    return _resume(run_id, workflow, inputs, "verdict", f"{key}={value}", gate=gate, value=value)
+    return _resume(run_id, state, workflow, inputs, "verdict", f"{key}={value}", gate=gate, value=value)
 
 
 def resume(run_id, after_person):
@@ -381,7 +388,7 @@ def resume(run_id, after_person):
             sys.exit(f"stopped: {why}; hand this to the person. This guards against a loop, not against tampering. "
                      "Next step: show the person the last report; only once they say so, "
                      f"`{RESUME} {run_id} --after-person`.")
-    return _resume(run_id, workflow, inputs, "resume", after_person=after_person)
+    return _resume(run_id, state, workflow, inputs, "resume", after_person=after_person)
 
 
 def main():

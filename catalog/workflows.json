@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-10T14:18:35Z",
+ "updated_at": "2026-12-10T14:54:56Z",
  "workflows": {
   "whetstone-claim-check": {
    "id": "whetstone-claim-check",
