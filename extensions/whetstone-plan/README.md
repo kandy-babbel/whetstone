@@ -143,7 +143,8 @@ else; you read each part before the next is written.
 5. The run checks FREEZE again, so the design is of the staged intent you signed,
    and ends. An edit you have not staged is not caught.
 
-The agents' file tools may write only the design folder. After each headless step,
+The tool gate keeps the agents' file tools to the design folder: a write anywhere
+else is denied without asking. After each headless step,
 the lane check allows only that step's files: the requirements step
 `requirements.md`, the plan `plan.md`, `research.md`, `data-model.md`,
 `quickstart.md` and `contracts/`, the tasks `tasks.md`. Then `design.py written` checks the design so far, and you read it at
@@ -240,8 +241,9 @@ What holds:
 - MCP servers, auto mode and bypass mode are off, the permission mode is `default`,
   and no allow rule is set, so only the tool gate grants a call.
 - The tool gate grants or denies every tool call against the agent's permission
-  (repository README, *The tool gate*). The permission lets the agents write only
-  the feature's design folder, and run Spec Kit's scripts
+  (repository README, *The tool gate*). It denies a file-tool write outside the
+  feature's design folder without asking. The permission lets the agents write
+  there, and run Spec Kit's scripts
   (`.specify/scripts/bash/` and `.specify/extensions/*/scripts/bash/`) and `ls`,
   `cat`, `mkdir` and `date`. The project file's own hooks run beside it.
 - Deny rules keep the file tools off `.git/`, `.claude/`, the intent tier
@@ -258,14 +260,17 @@ What holds:
 - After every agent step the lane check stops the run if the step changed a file
   outside its lane.
 
-What does not hold yet:
+What it does not cover:
 
-- There is no sandbox. A command the gate lets through runs with your rights, and
-  can reach the network.
-- The project's `.claude/settings.json` still loads (`--setting-sources project`):
-  its allow rules grant a call when the gate's hooks do not run, and only the deny
-  rules outrank them.
-  Managed settings load too.
+- There is no sandbox. A command the gate lets through runs with your rights: it
+  can reach the network, write outside the project or rewrite a run's state.
+- The project's `.claude/settings.json` loads (`--setting-sources project`): its
+  allow rules grant a call when the gate's hooks do not run, and only the deny rules
+  outrank them. Managed settings load too.
+- An agent whose hooks do not run (bare or safe mode) can also use what a skill it
+  runs grants itself (`allowed-tools`). Spec Kit's skills grant nothing; a community
+  extension's skill could. Unlike the review, the planner does not check that the
+  gate saw each agent.
 - The agents read the project's `CLAUDE.md`, which a branch can edit.
 - A Bash rule matches a command as it is written, not every way to run a program.
 - The session you drive the run from is yours, with your rights. The tool gate there
@@ -337,7 +342,8 @@ it; commit it. The same file sets when the tool gate stops a planning agent:
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
-that call ran, read from the gate's log.
+that call ran, read from the gate's log, or, when it cannot read the log, why
+(`gate_log`); the report goes out either way, with the run's id and status.
 
 **FREEZE** is your sign-off. From the project root:
 

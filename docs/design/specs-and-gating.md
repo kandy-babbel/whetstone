@@ -70,8 +70,8 @@ consent with a model.
 **The write barrier.** Every agent, the planner's included, may read the intent tier and never write it. Deny
 rules for `specs/intent/**` and every ADR folder are in the planning agents' flags and in your own
 `.claude/settings.local.json` at the install root, so they hold in your own sessions too; the planning agents' flags also deny `freeze
-sign`, and the review's agents cannot write the working directory at all. When an agent finds something only the
-intent can settle, it raises it: in the conversation when you are there, or as a RESCOPE in the ledger when you
+sign`, and the review's agents' file tools cannot write the working directory at all. When an agent finds something
+only the intent can settle, it raises it: in the conversation when you are there, or as a RESCOPE in the ledger when you
 are not. You fold it into `criticise.md`, `spec.md` or a new ADR. A new ADR goes into the repository through its
 own pull-request process, in both modes.
 
@@ -177,8 +177,8 @@ and the frozen intent is an anchor a person signed.
   change stay within the scenarios, success criteria, non-goals and ADRs? Its answer is a verdict and a reason,
   validated in code.
 - **On a denial** the planner gets the reason and proposes again. **3 denials in a row or 20 in the run** stop
-  the replan with an ESCALATE hold. Whetstone's driver keeps the counter in the run state, which agents cannot
-  write.
+  the replan with an ESCALATE hold. Whetstone's driver keeps the counter in the run state, which no agent's file
+  tools may write.
 - **When the replan needs the intent changed** the planner says so as its answer, and Whetstone records a RESCOPE
   with that question.
 - **An accepted replan** is committed by Whetstone's own step as a commit of its own, never by the agent: in Mode
@@ -259,7 +259,7 @@ the design before the gate.
 ## 10. What Whetstone does not copy from the reference
 
 - **GitHub Apps, the `ledger` branch, rulesets, check runs and attestation.** They need write access to the
-  repository, which Mode 1 cannot have. Whetstone's ledger stays in `.review/`, which agents cannot write.
+  repository, which Mode 1 cannot have. Whetstone's ledger stays in `.review/`, which no agent's file tools may write.
 - **The orchestrator and the project board.** The `whetstone-build` driver runs the loop; you start it, push, and
   merge.
 - **Story issues and sub-issues.** Stories live in `plan.md`; the branch name carries the story.
@@ -272,8 +272,5 @@ the design before the gate.
 [tool-gate.md](tool-gate.md) settles the ones on `--setting-sources` and on denials: the project source stays, and
 the gate logs every denial itself.
 
-- Does `--setting-sources ""` keep the skills and the `pr-review-toolkit` plugin the review and the builder need?
 - Do the steps of a Spec Kit workflow loop well enough for the `whetstone-build` driver, or does it need a script
   like `drive.py`?
-- Does the `--output-format json` envelope carry `permission_denials`? If it does, a denial aimed at the boundary
-  can go in front of you at the gate.

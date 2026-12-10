@@ -37,15 +37,17 @@ FLAGS = {"--permission-mode": True, "--no-session-persistence": False, "--strict
 SETTING_SOURCES = "project"
 REQUIRED_FLAGS = ("--no-session-persistence", "--strict-mcp-config")
 FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
-# The only permission mode: in it, a call nothing allows is denied, so the gate's `allow` is what lets a call run.
+# The only permission mode: in it, Claude Code denies an agent's call that nothing allows, a read in the project aside,
+# so the gate's `allow` is what lets a call run.
 # disableAutoMode and disableBypassPermissionsMode make Claude Code itself refuse both other modes, whatever a settings
 # file sets as the default mode.
 MODE = "default"
 DISABLE = "disable"
 PYC_ENV = "PYTHONPYCACHEPREFIX"  # where Python keeps compiled files: never inside the tree it imports from
-# The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so the gate always
-# runs; a failure or a hang of gate.py blocks the call. The project file's own hooks run beside it; a deny from any
-# hook wins over the gate's allow.
+# The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so that file cannot
+# turn the gate off; a failure or a hang of gate.py blocks the call. A mode that skips hooks (bare, safe) leaves an
+# agent without the gate: runstate takes no answer from an agent the gate did not record. The project file's own hooks
+# run beside it; a deny from any hook wins over the gate's allow.
 GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
 HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{GATE} UserPromptSubmit", "timeout": 30}]}],
          "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{GATE} PreToolUse", "timeout": 60,

@@ -162,6 +162,41 @@ class Gate(unittest.TestCase):
             with self.subTest(agent):
                 self.assertNotIn("{", gate.permission(agent, self.env))
 
+    def test_each_agents_folder_is_the_one_its_permission_names(self):
+        for agent, text in gate.PERMISSIONS.items():
+            with self.subTest(agent):
+                self.assertIn(gate.WRITES[agent] if agent in gate.WRITES else "here: none.", text)
+
+    def test_a_file_tool_write_outside_the_agents_folder_is_denied_without_asking(self):
+        project, scratch = tempdir(self), tempdir(self)
+        design = project / "specs" / "design" / "7-new"
+        design.mkdir(parents=True)
+        (design / "link").symlink_to(project / ".claude", target_is_directory=True)
+        self.env.update(CLAUDE_PROJECT_DIR=str(project), TMPDIR=str(scratch))
+        self.start("/speckit-plan Plan")
+        self.start("Whetstone agent: draft\n\nDraft", session="s2")
+        self.start("/pr-review-toolkit:review-pr", session="s3")
+
+        def write(path, session="s1", tool="Write"):
+            return self.call(session=session, tool=tool, data={gate.EDIT_TOOLS[tool]: str(path), "content": "x"})
+        for tool, path in (("Write", design / "plan.md"), ("Edit", design / "contracts" / "api.md"),
+                           ("MultiEdit", design / "tasks.md"), ("NotebookEdit", design / "n.ipynb")):
+            with self.subTest(tool=tool):
+                self.assertTrue(granted(write(path, tool=tool)))
+        self.assertTrue(granted(write(scratch / "draft.json", session="s3")))
+        self.assertEqual(len(StandIn.sent), 5)
+        StandIn.sent = []
+        for session, path in (("s1", project / ".claude" / "settings.json"), ("s1", Path.home() / ".bashrc"),
+                              ("s1", design / ".." / "7-other" / "plan.md"), ("s1", design / "link" / "x"),
+                              ("s1", f"{design}-x/plan.md"), ("s1", "specs/design/7-new/plan.md"),
+                              ("s2", design / "plan.md"), ("s3", project / "x")):
+            with self.subTest(session=session, path=str(path)):
+                self.assertTrue(denied(write(path, session)))
+        del self.env["CLAUDE_PROJECT_DIR"]
+        self.assertTrue(denied(write(design / "plan.md")))
+        self.assertEqual(StandIn.sent, [])
+        self.assertTrue(granted(self.call(tool="Read", data={"file_path": str(Path.home() / ".bashrc")})))
+
     def test_the_gate_keeps_the_feature_and_config_it_shares(self):
         self.assertEqual(gate.FEATURE.pattern, spec.FEATURE.pattern)
         self.assertEqual(gate.__dict__["EXT"] / "whetstone-core-config.yml", whetstone.CONFIG)
@@ -178,6 +213,11 @@ class Gate(unittest.TestCase):
                          ("shim-check", "Bash", {"command": "git diff"}))
         self.assertNotIn("SECRET-ISSUE-TEXT", json.dumps(body))
         self.assertNotIn("message", body["state"])
+
+    def test_every_answer_names_its_event(self):
+        """Claude Code's schema for a PreToolUse hook's output requires it."""
+        for out in (gate.allow(), gate.deny("x"), gate.deny("x", "stop")):
+            self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
 
     def test_a_call_not_allowed_is_denied_and_never_allowed(self):
         self.start("/speckit-whetstone-shim-check-run")
@@ -334,9 +374,12 @@ class Gate(unittest.TestCase):
         with self.assertRaises(OSError):  # the shared file, which a checkout can change, is not read
             self.call("git status", mode="you")
 
-    def test_your_rules_lift_nothing_for_whetstones_scripts_but_a_planner_run_through_drive(self):
-        """A script that writes the intent tier, run on its own, is judged like any other code the session runs."""
-        self.assertIn("running Whetstone's planner through its drive.py", gate.YOU)
+    def test_your_rules_lift_nothing_for_whetstones_scripts_but_its_own_workflow_runs(self):
+        """A script that writes the intent tier, run on its own, is judged like any other code the session runs; the
+        planner's and the review's runs, started as the skills spell them, may start their agents."""
+        self.assertIn("a run of Whetstone's own workflows, started as Whetstone's skills spell it", gate.YOU)
+        for start in ("through its drive.py", "`specify workflow run whetstone`"):
+            self.assertIn(start, gate.YOU)
         self.assertIn("No other script under .specify/extensions/ gets it", gate.YOU)
         self.assertNotIn("may do what they do", gate.YOU)
 
@@ -431,6 +474,14 @@ class Gate(unittest.TestCase):
         self.start("/speckit-whetstone-shim-check-run")
         with (self.state / "whetstone" / "gate" / "log.jsonl").open("a") as log:
             log.write('{"run": "r1", "event": "PreTo')
+        self.call()
+        self.assertEqual([e["event"] for e in gate.records(self.env, "r1")], ["UserPromptSubmit", "PreToolUse"])
+
+    def test_a_byte_that_is_not_utf8_spoils_only_its_own_line(self):
+        self.env[gate.RUN_ENV] = "r1"
+        self.start("/speckit-whetstone-shim-check-run")
+        with (self.state / "whetstone" / "gate" / "log.jsonl").open("ab") as log:
+            log.write(b'{"run": "r1", "event": "x"\xff}\n')
         self.call()
         self.assertEqual([e["event"] for e in gate.records(self.env, "r1")], ["UserPromptSubmit", "PreToolUse"])
 

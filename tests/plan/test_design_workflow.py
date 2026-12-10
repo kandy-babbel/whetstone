@@ -256,7 +256,7 @@ class Completed(Driven):
         self.assertTrue(prompts[1].startswith("/speckit-plan "), prompts[1])
         self.assertTrue(prompts[2].startswith("/speckit-tasks "), prompts[2])
         self.assertEqual({call["feature_dir"] for call in calls}, {DESIGN_DIR})
-        expected = shlex.split(drive.agent_args(False, ["docs/adr"], FEATURE))
+        expected = shlex.split(drive.agent_args(False, ["docs/adr"]))
         for call in calls:
             self.assertEqual(call["argv"][2:2 + len(expected)], expected)
 
@@ -285,15 +285,17 @@ class Completed(Driven):
 class Gated(Driven):
     """Every agent the run starts goes through the tool gate's hooks, from the start on."""
 
-    def test_a_call_the_gate_denied_an_agent_is_in_the_report(self):
+    def test_a_call_the_gate_denied_an_agent_is_in_the_report_of_the_call_that_started_it(self):
         self.project.env["CLAUDE_BASH"] = "curl https://example.com"
         report = self.started()
         [call] = report["denied_calls"]
         self.assertEqual((call["agent"], call["tool"]), ("requirements", "Bash"))
         self.assertIn("curl https://example.com", call["input"])
         self.assertIn("TYPESAFE_API_KEY is not set", call["why"])
+        [call] = self.give("requirements")["denied_calls"]  # a verdict's agents too
+        self.assertEqual((call["agent"], call["tool"]), ("plan", "Bash"))
         del self.project.env["CLAUDE_BASH"]
-        self.assertNotIn("denied_calls", self.give("requirements"))  # each report lists its own call's
+        self.assertNotIn("denied_calls", self.give("plan"))  # each report lists its own call's
 
 
 class Freeze(Driven):

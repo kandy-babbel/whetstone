@@ -451,7 +451,7 @@ def broken(verdict: dict) -> dict:
 # --- prompts ---------------------------------------------------------------------------------------------
 
 # How an agent makes its draft. The shell refuses JSON in a heredoc (a brace next to a quote reads as expansion
-# obfuscation), and the agents' file tools may write only under TMPDIR (lockdown.REQUIRED_ALLOW).
+# obfuscation), and the agents' file tools may write only under TMPDIR (the tool gate's folder for them, gate.WRITES).
 _DRAFT_HOW = ("Learn your temporary directory with `echo $TMPDIR`, then write your draft to `{name}` in it with the "
               "Write tool, giving the full path. Do not write it with the shell: a heredoc holding JSON is refused. "
               "Correct the draft with the Edit or Write tool.")

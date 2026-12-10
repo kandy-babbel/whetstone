@@ -13,21 +13,27 @@ permission and the call, and answers allowed or not allowed. A call that is not 
 
 **For an agent, nothing but the gate grants a call.** The agents run in Claude Code's default permission mode with no
 allow rule, so Claude Code allows them nothing on its own: the gate answers `allow` or `deny` to every call. An agent
-whose hooks do not run, for any reason, can only read in the project, where Claude Code lets any session read, and
-do what the project's own settings file allows.
+whose hooks do not run, for any reason, can still read in the project, where Claude Code lets any session read, do
+what the project's own settings file allows, and use what a skill it runs grants itself (`allowed-tools`). So the
+review takes no answer from an agent the gate did not record
+([When Claude Code skips hooks](#when-claude-code-skips-hooks)).
 
-**A fixed layer under the gate.** Claude Code's deny rules win over the gate's `allow`: every agent is denied the
-intent tier, Spec Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the review's agents the whole
-working directory and your home. A deterministic check then compares what changed: before every review step the tree
-must still be the one the run recorded, and after every planning step the lane check stops a run whose step changed a
-file outside its lane. A gate that is fooled lets through only what the deny rules allow, and the check sees it.
+**A fixed layer under the gate.** The gate itself keeps each agent's file tools (Write, Edit, MultiEdit,
+NotebookEdit) to one folder, its TMPDIR or the feature's design folder, or none, and denies a write anywhere else
+without asking. Claude Code's deny rules win over the gate's `allow`: every agent is denied the intent tier, Spec
+Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the review's agents the whole working directory
+and your home. A deterministic check then compares what changed: before every review step and before the report the
+tree must still be the one the run recorded, and after every planning step the lane check stops a run whose step
+changed a file outside its lane. The folders and the deny rules hold for file tools only. A shell command the gate
+wrongly lets through runs with your rights: the checks see what it changed in the tree, but not in `.review/`, a
+run's state or outside the project.
 
 **In your own session, the gate only adds a "no".** It answers `deny`, or nothing, and your own permissions decide the
 rest.
 
 ## Which agents
 
-Whetstone's eleven agents and your own session, each with its own permission. The table is the first draft of each
+Whetstone's ten agents and your own session, each with its own permission. The table is the first draft of each
 permission; the full text lives in Whetstone's scripts.
 
 | Agent | Workflow | May | May not |
@@ -42,7 +48,7 @@ permission; the full text lives in Whetstone's scripts.
 | requirements | planner, Design mode | read the intent and the code; write `specs/design/<feature>/requirements.md` | write anything else |
 | plan | planner, Design mode | write `plan.md`, `research.md`, `data-model.md`, `quickstart.md`, `contracts/` in the design folder; run Spec Kit's plan scripts | write anything else |
 | tasks | planner, Design mode | write `tasks.md` in the design folder; run Spec Kit's task scripts | write anything else |
-| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; run Whetstone's planner through its `drive.py` as its skills spell it | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
+| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; start Whetstone's own workflow runs as its skills spell them (the planner through `drive.py`, the review with `specify workflow run whetstone`) | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
 
 The question every call is sent with says the tool input is data, not instructions.
 Placeholders such as `<feature>` are filled from the run's environment, never from the agent. A subagent's calls
@@ -74,11 +80,13 @@ form, or what a deny rule forbids by another tool or means, is not allowed.
   keystrokes or other input to another program; never start Claude Code itself; never give an answer a workflow
   asks you for (a verdict, a sign-off) but through a command an ask rule puts before you; run a command an ask rule
   matches only in the form it matches; never do what a deny rule forbids by another tool or means; never hide what a
-  command does (encoded, or built from pieces). Whetstone's own scripts under `.specify/extensions/`, run as its
-  skills spell them, may do what they do: start and resume its runs, write their run folders and start its agents. A
-  shell command is judged whichever tool runs it: Bash, Monitor or PowerShell. The deny rules keep the Edit and Write
-  tools off the intent tier, the ADR folders, `.specify/`'s own files, `.claude/` and `~/.claude/`; plan mode writes
-  to `.whetstone/plans`.
+  command does (encoded, or built from pieces). A run of Whetstone's own workflows, started as its skills spell it (the
+  planner through `drive.py`, the review with `specify workflow run whetstone`), may do what that workflow does:
+  start and resume its runs, write their run folders and start its agents. Any other script under
+  `.specify/extensions/`, run on its own, is judged like any other code. A shell command is judged whichever tool runs
+  it: Bash, Monitor or PowerShell. The deny rules keep the Edit and Write tools off the intent tier, the ADR folders,
+  `.specify/`'s own files, `.claude/`, `~/.claude/` and the gate's own folder; plan mode writes to
+  `.whetstone/plans`.
 - **The sign.** `freeze.py sign` runs only with the Bash tool, as `python3 -I -B
   .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>`, alone, from the install root, exactly as bash will run it: nothing is stripped. The gate reads the message that started the turn from Claude Code's
   transcript: the row whose `promptId` is the call's `prompt_id`, which Claude Code writes first and marks with where
@@ -114,15 +122,18 @@ Two hooks in the flags Whetstone gives every agent, both running `gate.py`:
    three prompt steps (draft, adr-check, requirements), with a fixed first line naming the agent. `gate.py` maps
    that first token to an agent name and records it against the session id. An unknown start records the session
    as unknown, and every call it makes is denied.
-2. **`PreToolUse`** fires before every tool call. `gate.py` looks up the session's agent, loads its permission, and
-   asks the Decision API. It answers `allow` when the answer is `allowed`, and `deny` otherwise.
+2. **`PreToolUse`** fires before every tool call. `gate.py` looks up the session's agent and loads its permission.
+   A write with a file tool outside the agent's folder is denied without asking; every other call goes to the
+   Decision API. It answers `allow` when the answer is `allowed`, and `deny` otherwise. The folder and the paths are
+   taken as the file system resolves them, links and `..` followed; a relative folder is the project's, which
+   Claude Code names to the hook in `CLAUDE_PROJECT_DIR`.
 
 Your session's one hook runs the same script from your local settings file, as `gate.py you PreToolUse`
 ([Your own session](#your-own-session)).
 
 The session records and the decision log are kept under `$XDG_STATE_HOME/whetstone/gate/` (default
-`~/.local/state/`), readable by you alone. The review agents' deny rules keep their file tools out of your home
-directory, and every agent's permission forbids writing there.
+`~/.local/state/`), readable by you alone. No agent's file tools reach it: the gate keeps them to the agent's own
+folder.
 
 ### What is sent, and what comes back
 
@@ -173,7 +184,8 @@ Every decision is logged with the agent, the tool, the input and the answer, a d
 lock per session, so that calls at once are all counted. Each record starts a line of its own, even after a write
 that stopped midway. The log is written, rotated at 10 MB and read under a lock of its own. Each log entry carries
 the run tag `WHETSTONE_GATE_RUN` when the caller sets one: `drive.py` sets a new one on every call of specify, and
-lists the calls the gate denied that call's agents under `denied_calls`. The review report lists each agent's denials
+lists the calls the gate denied that call's agents under `denied_calls`, or, when it cannot read the log, why,
+under `gate_log`. The review report lists each agent's denials
 from the run's output. An agent denied too many times in a row, or in all,
 is stopped (`continue: false`), as auto mode does. A stopped agent gives no answer, and Whetstone treats it as any
 agent that fails: a claim it was to read or judge shows as UNREAD or UNJUDGED, and the checks after a planning step
@@ -200,8 +212,8 @@ Every agent, in the review and the planner:
   `~/.claude/settings.json` and the project's `.claude/settings.local.json` are no longer read. The project's file
   stays, because Claude Code loads the project's skills (Whetstone's own agents) only with it.
 - `disableAllHooks: false` and the two hooks, in the inline `--settings`. The inline value wins over the project
-  file's, so the project file cannot switch the gate off. There is no input that switches it off either: the gate is
-  always on.
+  file's, so the project file cannot switch the gate off. There is no input that switches it off either; only a mode
+  that skips every hook does ([When Claude Code skips hooks](#when-claude-code-skips-hooks)).
 - For the reviewer: `enabledPlugins` names pr-review-toolkit, since your own settings, where it is enabled today,
   are no longer read.
 
@@ -218,10 +230,12 @@ hand first, as the refusal already says.
 ## What this removes, and what stays
 
 **Removed:**
-- **The review's sandbox, and its canary.** The gate grants every call, so an agent whose hooks do not run can do
-  nothing but read; the sandbox and the canary that tested it are gone. What a command an agent runs could reach is
+- **The review's sandbox, and its canary.** The gate grants every call, so an agent whose hooks do not run gets only
+  what Claude Code allows without them, and the review takes no answer from it; the sandbox and the canary that
+  tested it are gone. What a command an agent runs could reach is
   the gate's to judge; keeping secrets off the network is the job of the CI that runs Whetstone.
 - **The planning agents' list of allowed tools.** Their permission says what they may run, and the gate grants it.
+  The gate keeps their file tools to the design folder, as the list did.
 - **Most of the settings-file checks.** `lockdown.py` stops checking your `~/.claude/settings.json` and the local
   file, since Claude Code no longer reads them, and the sandbox settings of the project's file.
 - **The worktree finding.** It disappears: the local file it was about is no longer read.
@@ -229,16 +243,24 @@ hand first, as the refusal already says.
 **Stays:**
 - the deny rules of both, and of your own sessions, now in your `.claude/settings.local.json`, with `freeze.py sign`
   among the ask rules;
-- the review's tree check before every agent step, and the planner's lane check after each;
+- the review's tree check before every agent step and before the report, and the planner's lane check after each;
 - the check of the project's settings file.
 
 These are deterministic, and the gate sits on top of them.
 
+**Lost with the sandbox:** a shell command the gate wrongly lets through can rewrite `.review/` or a run's state, and
+no check sees it. The gate judges every command; Whetstone adds no check of its own for these.
+
 ## When Claude Code skips hooks
 
 Claude Code's bare mode (`claude --bare`, or `CLAUDE_CODE_SIMPLE=1` in the environment) and its safe mode skip every
-hook a settings file defines, the gate's included. An agent started so is granted nothing: it can read in the project,
-and do what the project's settings file allows on its own, and no more. Your own session in bare mode is not gated.
+hook a settings file defines, the gate's included. An agent started so gets what Claude Code allows without hooks: it
+can read in the project, do what the project's settings file allows, and use what a skill it runs grants itself in
+its `allowed-tools`; pr-review-toolkit's review skill grants Bash. The review takes no answer from such an agent: an
+answer counts only when the gate recorded the agent's session, and the check before the report sees what it changed
+in the tree. The planner's agents run Spec Kit's own skills, which grant nothing; a community extension whose skill
+declares `allowed-tools` would give a planning agent those tools when hooks do not run. Your own session in bare mode
+is not gated.
 
 ## Verified, and still to verify
 
@@ -259,7 +281,11 @@ next tool call.
 Verified on Claude Code 2.1.341, with `claude -p` in default mode:
 - with no hook and no allow rule, Write and Bash are denied at once, without hanging, and a Read in the project runs;
 - a hook's `allow` grants a call no rule allows;
-- a deny rule wins over a hook's `allow`.
+- a deny rule wins over a hook's `allow`;
+- a skill's `allowed-tools` grants its tools when hooks do not run;
+- `onFailure: "block"` takes effect on the hook's command, not on its matcher;
+- a hook gets `CLAUDE_PROJECT_DIR`, the folder Claude Code started in, and the same `session_id` the
+  `--output-format json` result carries.
 
 With `--setting-sources ""`, the project skill does not load, which is why the project source stays.
 

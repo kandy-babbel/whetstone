@@ -18,17 +18,17 @@ Repository settings: whetstone-core-config.yml next to this extension (base_ref;
                              commit, the tree of the change, its diff and its files, and the repository's conventions
                              at the base commit; bind the spec (spec.py); start the ledger
   guard                      before every agent step: the lockdown, the integrity check, the repository and the tree
-                             of the change again
+                             of the change again; report makes the same checks after the last one
   fetch <file> --command C [--args A] | --prompt P
                              after an agent step: its answer, taken from the run state into .review/current/<file>
   validate <schema> <file>   validate one file against one schema
   summarize                  validate findings (+ triage if present), check they describe this change, count
                              actionable findings
-  report                     write .review/report.json, with every tool call an agent was refused; say whether a
-                             person must look (WRONG, unread, unjudged claims)
+  report                     the guard's checks, then write .review/report.json, with every tool call an agent was
+                             refused; say whether a person must look (WRONG, unread, unjudged claims)
   finish                     record the gate's answer, if there was one
 """
-import datetime, json, os, re, shutil, stat, subprocess, sys, time
+import datetime, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 import yaml
@@ -126,8 +126,14 @@ def lockdown_errors(*, fresh_tmpdir=False):
             + lockdown.settings_source_errors() + lockdown.integrity_errors())
 
 
+def guard_errors():
+    """The checks around every agent step: the lockdown, the integrity check, the repository and the tree of the
+    change, as setup recorded them."""
+    return lockdown_errors() + repo.errors()
+
+
 def guard():
-    errors = lockdown_errors() + repo.errors()
+    errors = guard_errors()
     if errors:
         fail("agents would not run locked down: " + "; ".join(errors))
     out({"valid": True})
@@ -382,7 +388,11 @@ def summarize():
 
 
 def report():
-    """Everything a person needs from this run, in .review/report.json; and the gate's text, if a person must look."""
+    """Everything a person needs from this run, in .review/report.json; and the gate's text, if a person must look.
+    The guard's checks run first, as before every agent step, so the last agent step is checked too."""
+    errors = guard_errors()
+    if errors:
+        fail("after the last agent step, the guard's checks fail, so no report is written: " + "; ".join(errors))
     runstate.bound_run_id()
     n = round_no()
     clean = lockdown.clean_text

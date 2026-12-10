@@ -36,11 +36,11 @@ environment variable `WHETSTONE_RUN_ID` set to `{{ context.run_id }}`.
 | Command | Does |
 |---|---|
 | `setup` | refuses a missing lockdown (the agents' flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, a project settings file that widens what agents reach, `.claude/` and `.specify/` not equal to `HEAD` or holding compiled Python), an un-ignored `.review/` or `.specify/workflows/runs/`, files git tracks under either, no `TYPESAFE_API_KEY` (the tool gate needs it), stop limits in the config that are not whole numbers of 1 or more, a `repo/` that is not a plain local clone (before an earlier run's files are moved), or (in a repository) a change that touches `.claude/` or `.specify/` without `WHETSTONE_ALLOW_PROTECTED`; moves an earlier run to `.review/previous/` (another branch's runs, and its claim cache, to `.review/archive/<branch>/`); records `root`, `branch`, `head`, the base commit (`merge-base <base_ref> HEAD`), the `tree` of the change, the run id, the change's diff (`diff.patch`) and files (`pr-files.txt`), and the repository's conventions at the base commit (every `CLAUDE.md`, the Markdown files under `.claude/rules/`, links followed inside the tree) under `conventions/`, listed in `conventions.txt`; binds the spec (below) from `WHETSTONE_SPEC` (`auto`, `none` or an issue number), recording its warnings in the ledger; starts `.review/ledger.json` |
-| `guard` | before every agent step: the flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, the project's settings file, the integrity check and the repository (`repo/` unchanged, `HEAD` unchanged, the working tree still giving the recorded `tree`) again |
+| `guard` | before every agent step: the flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, the project's settings file, the integrity check and the repository (`repo/` unchanged, `HEAD` unchanged, the working tree still giving the recorded `tree`) again; `report` makes the same checks after the last agent step |
 | `fetch <file> --command C [--args A]` / `--prompt P` | after an agent step: the answer of the step that ran command `C` (with argument `A`), or whose prompt starts with `P`, taken from the run state into `.review/current/<file>` |
 | `validate <schema> <file>` | checks one file against one schema |
 | `summarize` | validates findings (and triage, if present); requires the review's `head` to be the recorded one and `files_reviewed` to be the change's file list; maps `repo/`-prefixed paths back; counts Critical and Important findings not dismissed as `actionable`. With a spec bound, triage never dismisses a `goal-alignment` finding (`goal_alignment_kept`) |
-| `report` | validates the shim check and the claim check (if present), records follow-ups, WRONG claims, UNSURE notes, unread files and unjudged claims in the ledger, writes `.review/report.json` (with the conventions the review was given, the bound spec under `spec`, `null` when none is bound, and under `denied_calls` every tool call an agent was refused, by the tool gate or a deny rule), and says whether a person must look (`needs_human`, with the gate's `message`) |
+| `report` | makes the guard's checks, and writes nothing when one fails; validates the shim check and the claim check (if present), records follow-ups, WRONG claims, UNSURE notes, unread files and unjudged claims in the ledger, writes `.review/report.json` (with the conventions the review was given, the bound spec under `spec`, `null` when none is bound, and under `denied_calls` every tool call an agent was refused, by the tool gate or a deny rule), and says whether a person must look (`needs_human`, with the gate's `message`) |
 | `finish` | records the gate's answer (`WHETSTONE_GATE`) in the ledger and the report |
 
 `python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags` prints the
@@ -70,13 +70,14 @@ files.
   file the agents read (`--setting-sources project`), may not set
   `permissions.additionalDirectories`. Claude Code merges that file with the inline
   settings, so the flags cannot take it back.
-- `tmpdir_errors`: `TMPDIR` set, a directory `/tmp/whet.*` (where the agents'
-  permission lets them write), not a link, and empty at `setup`.
+- `tmpdir_errors`: `TMPDIR` set, a directory `/tmp/whet.*` (the one folder the tool
+  gate lets the agents' file tools write), not a link, and empty at `setup`.
 - `pyc_errors`: `PYTHONPYCACHEPREFIX` set, absolute, outside the working directory
   and `TMPDIR`.
 - `integrity_errors`: `git status` of `.claude/` and `.specify/` shows nothing but
-  Spec Kit's run state, caches and lock files, and Claude Code's empty
-  `.claude/.cc-writes/`; no compiled Python there, tracked or not.
+  Spec Kit's run state, caches and lock files, your own `.claude/settings.local.json`
+  (which the agents do not read) and Claude Code's empty `.claude/.cc-writes/`; no
+  compiled Python there, tracked or not.
 - `git`, `git_cmd`, `git_env`: git with `GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE=/dev/null`,
   `core.hooksPath=/dev/null` and `core.fsmonitor=false`, for every git call Whetstone
@@ -86,8 +87,9 @@ files.
 `scripts/runstate.py` reads the agents' answers: it walks the run's `execution`
 tree in `state.json`, finds a step by the command and argument, or the prompt, that
 Spec Kit recorded from the workflow definition, requires exit code 0, no truncation,
-and a successful `--output-format json` envelope, and parses the one JSON document
-in the answer.
+and a successful `--output-format json` envelope whose `session_id` the tool gate
+recorded (so an agent whose hooks did not run gives no answer), and parses the one
+JSON document in the answer.
 
 `scripts/repo.py` is the repository under review as the steps see it: the working
 directory, or the clone under `repo/` when that directory exists (the harness

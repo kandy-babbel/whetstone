@@ -13,7 +13,7 @@ reads a repository and reports:
 A review **changes nothing**: it never edits the repository, runs its tests or
 commits. The report in `.review/report.json` is for the person, or the separate agent,
 who fixes the change; run Whetstone again on the result. That split is what makes the
-lockdown below hold: the agents that judge a change can only read it.
+lockdown below hold: the agents that judge a change may only read it.
 
 Whetstone can also sharpen a change before it is written. **Planning** scopes a GitHub
 issue's intent with you. It first asks whether the issue is worth a spec at all. Then an
@@ -577,7 +577,7 @@ what it prints rather than a fixed value. Spec Kit adds these flags to every
 | `claudeMdExcludes` | A `CLAUDE.md` in the repository is not loaded as instructions: the change under review could have edited it. The repository's conventions reach the agents another way, see [The repository's conventions](#the-repositorys-conventions). |
 | `--strict-mcp-config` | A `.mcp.json` in the repository does not start a server. |
 | `--output-format json` | The agent's answer comes back as structured output, with its error state. |
-| `--permission-mode default`, and no allow rule | Required, exactly once. In default mode a `claude -p` agent is allowed nothing on its own: a call runs only when the gate answers `allow`, so an agent whose hooks do not run can only read in the project. Auto mode is refused: in `claude -p` its limit of 3 blocks in a row or 20 in all does not stop the run, and it cannot judge whether an answer is genuine. `bypassPermissions` and `acceptEdits` are refused too. |
+| `--permission-mode default`, and no allow rule | Required, exactly once. In default mode a `claude -p` agent is allowed nothing on its own: a call runs only when the gate answers `allow`, so an agent whose hooks do not run gets only what Claude Code allows without them (see [The tool gate](#the-tool-gate)). Auto mode is refused: in `claude -p` its limit of 3 blocks in a row or 20 in all does not stop the run, and it cannot judge whether an answer is genuine. `bypassPermissions` and `acceptEdits` are refused too. |
 | `PYTHONPYCACHEPREFIX` | Python keeps compiled files there, outside the working directory and `TMPDIR`, and never reads a `.pyc` planted next to a script. Whetstone's own steps also pass `-X pycache_prefix`. |
 
 The guard accepts no other flag and no other settings key: not `--add-dir`,
@@ -607,11 +607,14 @@ agents reach
 Before every tool call an agent makes, the gate (`gate.py`, the two hooks in the
 flags) sends the call and the agent's written permission to a separate model, the
 Decision API at api.typesafe.ai, which answers allowed or not allowed. The gate grants
-an allowed call and denies the rest. Nothing else grants an agent a call: the flags
-set default mode and no allow rule, so an agent whose hooks do not run can only read
-in the project. The deny rules still win over the gate's allow, so a gate that is
-fooled lets through only what they allow, and the tree check sees what a command
-changed.
+an allowed call and denies the rest. Nothing else grants an agent a call while its
+hooks run: the flags set default mode and no allow rule. An agent whose hooks do not
+run gets only what Claude Code allows without them: reads in the project, what the
+project's settings file allows and what a skill it runs grants itself. The review
+takes no answer from it. The gate keeps each agent's file tools to its own folder,
+its `TMPDIR` or the feature's design folder, and the deny rules still win over its
+allow. A shell command the gate wrongly lets through runs with your rights: the tree
+check sees what it changed in the tree, but not in `.review/` or a run's state.
 
 - **Always on.** No input switches it off. `setup` refuses to start without
   `TYPESAFE_API_KEY`, and on any error (no key, no answer, a malformed one) the gate
@@ -630,11 +633,10 @@ changed.
   planner. A stopped agent gives no answer, and Whetstone treats
   it as any agent that fails. The review's report lists under `denied_calls` every
   call an agent was refused; the planner's report, the calls the gate denied the
-  agents of that `drive.py` call.
+  agents of that `drive.py` call, or why it could not read its log (`gate_log`).
 - **The log.** Every decision is kept in `$XDG_STATE_HOME/whetstone/gate/log.jsonl`
-  (`~/.local/state` by default), readable by you alone. The review agents' deny rules
-  keep their file tools out of your home directory, and every agent's permission
-  forbids writing there.
+  (`~/.local/state` by default), readable by you alone. No agent's file tools reach
+  it: the gate keeps them to the agent's own folder.
 
 The gate is a model reading a permission: it can be misled, and it judges each call
 on its own. It is a second check on top of the deterministic layers, not one of
@@ -690,8 +692,10 @@ files, and needs no copy of them in the harness.
   under `.review/`, not in the repository's `.git` and not in `TMPDIR`. The diff the
   agents review comes from that tree, so no agent has to compute it.
 - Agents answer on standard output. Whetstone reads each answer from the run state
-  under `.specify/workflows/runs/`, which agents cannot write, and finds a step by
-  what Spec Kit recorded from the workflow, never by what the agent wrote.
+  under `.specify/workflows/runs/`, which the agents' file tools may not write, and
+  finds a step by what Spec Kit recorded from the workflow, never by what the agent
+  wrote. An answer counts only from an agent the tool gate recorded, so one whose
+  hooks did not run counts for nothing.
 - Every agent-written text shown to you (the gate, the report) has control, format
   and separator characters removed and is capped in length, so it cannot imitate the
   gate or hide a line.
@@ -734,7 +738,7 @@ it takes them out of there, so commit that file once.
 | deny `Edit(./specs/intent/**)` | `--plan` | no session writes the intent tier |
 | deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no session writes the ADRs |
 | deny `Edit(…)` for Spec Kit's and Whetstone's own files under `.specify/`, `.claude/` and `~/.claude/` | `--plan` | the Edit and Write tools stay off them |
-| deny `Edit(/<state>/whetstone/gate/**)`, by its full path | `--plan` | the Edit and Write tools stay off the gate's copy, its log and its session records |
+| deny the gate's folder by its full path, after Claude Code's `//`: `Edit(//home/you/.local/state/whetstone/gate/**)`, or under `$XDG_STATE_HOME` | `--plan` | the Edit and Write tools stay off the gate's copy, its log and its session records |
 
 With `--plan` it also adds `.whetstone/` to `.gitignore`, copies the tool gate out of
 the project, to `~/.local/state/whetstone/gate/bin/` (or under `$XDG_STATE_HOME`), so
@@ -795,13 +799,14 @@ you drop an ADR folder, remove its rule by hand.
 
 Given a working directory whose `.claude/` and `.specify/` equal `HEAD`, a trusted
 shell, and the flags above, then during a review run:
-- an agent's file tools cannot write the repository, its `.git`, your home directory,
-  the scripts, the run state or the report, and it runs nothing the tool gate does not
-  grant; a change to the tree from a command the gate let through stops the run at the
-  next agent step;
+- an agent's file tools write only its own `TMPDIR`: not the repository, its `.git`,
+  your home directory, the scripts, the run state or the report; it runs nothing the
+  tool gate does not grant; a change to the tree from a command the gate let through
+  stops the run at the next agent step, or at the report;
+- an answer counts only from an agent the tool gate recorded;
 - the report describes the tree Whetstone's own step recorded, and names the branch
-  and `HEAD` it came from: before every agent step the working tree must still give
-  that tree, or the run stops;
+  and `HEAD` it came from: before every agent step and before the report the working
+  tree must still give that tree, or the run stops;
 - Whetstone's own git ignores replace refs and grafts in the repository under review;
 - the spec a change is graded against is read from a commit, the merge-base or
   `spec_ref`, and matches the `FREEZE` signed for it, which pins the intent and the
@@ -822,13 +827,18 @@ Not covered:
   sign`. A `FREEZE` is as trustworthy as the commit that lands it. In a repository,
   the spec's own reviewed merge is the approval; in a harness, you alone approve.
 - **The tool gate's judgement.** It is a model reading a permission and a call, and
-  can be misled or wrong. What it lets through is what the deny rules allow, and the
-  tree and lane checks see what changed.
-- **Claude Code's bare mode.** `claude --bare`, or `CLAUDE_CODE_SIMPLE=1` in the
-  shell that starts a run, makes Claude Code skip every hook, the gate's included.
-  An agent started so is granted nothing: it can read in the project and do what the
-  project's settings file allows, no more. Your own session in bare mode is not
-  gated.
+  can be misled or wrong. A shell command it wrongly lets through runs with your
+  rights: the tree and lane checks see what it changed in the tree, but not in
+  `.review/`, a run's state or outside the project.
+- **Claude Code's bare and safe modes.** `claude --bare`, `CLAUDE_CODE_SIMPLE=1` in
+  the shell that starts a run, or safe mode makes Claude Code skip every hook, the
+  gate's included. An agent started so gets what Claude Code allows without hooks: it
+  can read in the project, do what the project's settings file allows, and use what a
+  skill it runs grants itself in its `allowed-tools` (pr-review-toolkit's review skill
+  grants Bash). The review takes no answer from such an agent, and the check before
+  the report sees what it changed in the tree. The planner's agents run Spec Kit's
+  skills, which grant nothing; a community extension's skill could. Your own session
+  in bare or safe mode is not gated.
 - **What the clean working directory already contains.** A skill in `.claude/skills/`,
   a `.mcp.json` or a `.claude/settings.json` that you committed is trusted, like any
   code you committed, beyond the settings keys Whetstone refuses. Its hooks run in a
@@ -908,7 +918,7 @@ see Spec Kit's authentication guide (`~/.specify/auth.json`).
 install.sh                the installer, for a repository or a harness
 extensions/<id>/          one Spec Kit extension each (manifest, README, prompts, scripts)
 presets/<id>/             one Spec Kit preset each (templates and command additions)
-workflows/                the module workflows, whetstone and whetstone-plan
+workflows/                the module workflows: whetstone, whetstone-plan and whetstone-design
 bundle/                   the whetstone bundle (review): manifest and README
 bundle-plan/              the whetstone-planner bundle (planning): manifest and README
 catalog/                  the catalogs Spec Kit reads (generated, except steps.json)

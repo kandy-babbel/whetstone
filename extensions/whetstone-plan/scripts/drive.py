@@ -24,8 +24,10 @@ A run's inputs are fixed when it starts. After that, `verdict` passes one gate's
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
 
 The planning agents' flags allow nothing on their own: the tool gate grants or denies each call, so an agent whose
-hooks do not run can only read in the project. Each call of specify tags the gate's records with a run tag of its own,
-and the calls the gate denied the call's agents are listed in the report (`denied_calls`).
+hooks do not run gets only what Claude Code allows without them: reads in the project, and what the project's shared
+settings or a skill it runs allow. Each call of specify tags the gate's records with a run tag of its own,
+and the calls the gate denied the call's agents are listed in the report (`denied_calls`), or, when the gate's log
+cannot be read, why (`gate_log`).
 
 Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
@@ -118,10 +120,10 @@ def is_harness() -> bool:
     return MOUNT.exists() or MOUNT.is_symlink()
 
 
-def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
-    """The planning agents' flags: default mode and no allow rule, so only the tool gate grants a call, and deny rules,
-    which win over the gate's allow and over any allow rule the project's settings merge in. Their permission lets them
-    write the feature's design folder alone; a run whose folder names no feature gets no permission, and its own first
+def agent_args(harness: bool, adr_folders: list[str]) -> str:
+    """The planning agents' flags: default mode and no allow rule, so the tool gate grants each call, and deny rules,
+    which win over the gate's allow and over any allow rule the project's settings merge in. The gate keeps their file
+    tools to the feature's design folder; a run whose folder names no feature gets no permission, and its own first
     check refuses it before any agent runs."""
     code = "./repo/" if harness else "./"
     deny = [*(f"Edit(./{p}/**)" for p in OWN_FOLDERS), *(f"Edit(./{p})" for p in OWN_FILES),
@@ -133,18 +135,20 @@ def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
                        "--settings", json.dumps(settings, separators=(",", ":"))])
 
 
-def denied_calls(run_tag):
-    """The calls the gate denied this call's agents: {agent, tool, input, why}."""
+def gate_fields(run_tag):
+    """What the report says of the tool gate: the calls it denied this call's agents (`denied_calls`: agent, tool,
+    input, why), or why its log could not be read (`gate_log`). By now specify has moved the run, so the report goes
+    out either way."""
     try:
         found = gate.records(os.environ, run_tag)
     except OSError as exc:
-        sys.exit(f"the tool gate's log could not be read: {exc}. Next step: show the person; the run stays where it "
-                 "is.")
-    return [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
-            for r in found if r.get("event") == "PreToolUse" and r.get("allowed") is False]
+        return {"gate_log": f"the tool gate's log could not be read: {exc}"}
+    refused = [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
+               for r in found if r.get("event") == "PreToolUse" and r.get("allowed") is False]
+    return {"denied_calls": refused} if refused else {}
 
 
-def report(state, refused=()):
+def report(state, gate_found=None):
     step = state["current_step_id"]
     out = {"run_id": state["run_id"], "status": state["status"], "step": step}
     # The engine records nothing for a step that raises, and a resumed step keeps its previous
@@ -167,8 +171,7 @@ def report(state, refused=()):
         out["design"] = spec_folder.design_folder(inputs["feature"])
     elif state["status"] == "completed" and inputs.get("spec_dir"):
         out["sign"] = f"{SIGN} {Path(inputs['spec_dir']).name}"
-    if refused:
-        out["denied_calls"] = list(refused)
+    out.update(gate_found or {})
     return out
 
 
@@ -176,9 +179,8 @@ def _specify(args, env, run_tag):
     """specify, with the agents' flags built afresh on every call, and `run_tag` for the tool gate's records. stdin is
     closed, so a gate with no verdict pauses instead of prompting on a terminal. Spec Kit's scripts record no feature
     folder: only the run's own step points `.specify/feature.json` at the intent folder, for grill."""
-    feature = Path(env.get("SPECIFY_FEATURE_DIRECTORY", "")).name
     try:
-        extra = agent_args(is_harness(), plan_config.read_adr_folders(), feature)
+        extra = agent_args(is_harness(), plan_config.read_adr_folders())
     except (OSError, ValueError) as exc:
         sys.exit(f"the planner config could not be read: {exc}. Next step: fix `adr_folders` in "
                  f"{plan_config.CONFIG}, then run this again.")
@@ -308,7 +310,7 @@ def _start(workflow, inputs, action):
     run_id = new.pop().name
     state = _state(run_id)
     _log(run_id, action, state)
-    return state, denied_calls(run_tag)
+    return state, gate_fields(run_tag)
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -342,7 +344,7 @@ def _resume(run_id, workflow, inputs, action, given=None, **extra):
     _log(run_id, action, state, **extra)
     if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
         sys.exit(f"specify resume failed:\n{proc.stdout}{proc.stderr}")
-    return state, denied_calls(run_tag)
+    return state, gate_fields(run_tag)
 
 
 def verdict(run_id, gate, value):
@@ -403,14 +405,14 @@ def main():
     if extra:
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     if args.action == "resume":
-        state, refused = resume(args.run_id, args.after_person)
+        state, found = resume(args.run_id, args.after_person)
     elif args.action == "verdict":
-        state, refused = verdict(args.run_id, args.gate, args.value)
+        state, found = verdict(args.run_id, args.gate, args.value)
     elif args.action == "design":
-        state, refused = design(args.feature)
+        state, found = design(args.feature)
     else:
-        state, refused = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
-    print(json.dumps(report(state, refused)))
+        state, found = start(KIND[args.action], args.spec_file, args.issue, args.spec_dir)
+    print(json.dumps(report(state, found)))
 
 
 if __name__ == "__main__":

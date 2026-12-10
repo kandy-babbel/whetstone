@@ -110,8 +110,8 @@ rm -rf "$TMPDIR"
 ```
 
 The run refuses to start without the flags, without `TMPDIR`, without
-`TYPESAFE_API_KEY`, with a project settings file that widens what agents may write or
-reach, with a
+`TYPESAFE_API_KEY`, with a project settings file that gives the agents directories
+outside the working directory, with a
 `TMPDIR` that is not empty, when `.claude/` or `.specify/` differ from `HEAD`, when
 `repo/` is not a plain local clone, when the spec's `FREEZE` is missing or does not
 match, when the spec is not yet approved, in a repository when the change edits

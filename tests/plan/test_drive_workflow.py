@@ -878,7 +878,7 @@ class Installed(unittest.TestCase):
             drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW}, "t1")
         kwargs = run.call_args.kwargs
         self.assertEqual(kwargs["env"]["SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS"],
-                         drive.agent_args(False, ["docs/adr"], "7-new"))
+                         drive.agent_args(False, ["docs/adr"]))
         self.assertEqual(kwargs["env"]["SPECIFY_FEATURE_NO_PERSIST"], "1")
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("PLANNER_ROOT", kwargs["env"])
@@ -936,10 +936,22 @@ class Gated(unittest.TestCase):
         self.log("t0", "PreToolUse", "draft", tool="Bash", input="{}", allowed=False, why="another call")
         state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
             "write-spec": {"status": "paused", "output": {}}}}
-        refused = drive.denied_calls("t1")
-        self.assertEqual(refused, [{"agent": "draft", "tool": "Write", "input": '{"file_path": "x"}', "why": "no"}])
-        self.assertEqual(drive.report(state, refused)["denied_calls"], refused)
-        self.assertNotIn("denied_calls", drive.report(state, []))
+        found = drive.gate_fields("t1")
+        self.assertEqual(found, {"denied_calls": [
+            {"agent": "draft", "tool": "Write", "input": '{"file_path": "x"}', "why": "no"}]})
+        self.assertEqual(drive.report(state, found)["denied_calls"], found["denied_calls"])
+        self.assertEqual(drive.gate_fields("t2"), {})
+        self.assertNotIn("denied_calls", drive.report(state, {}))
+
+    def test_a_gate_log_it_cannot_read_is_named_in_the_report_which_goes_out_anyway(self):
+        """By then specify has moved the run, so the report, with the run's id and status, must reach the person."""
+        state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
+            "write-spec": {"status": "paused", "output": {}}}}
+        with mock.patch.object(drive.gate, "records", side_effect=PermissionError("denied")):
+            found = drive.gate_fields("t1")
+        out = drive.report(state, found)
+        self.assertEqual((out["run_id"], out["status"]), ("r1", "paused"))
+        self.assertIn("the tool gate's log could not be read: denied", out["gate_log"])
 
 
 class Flags(unittest.TestCase):
@@ -948,7 +960,7 @@ class Flags(unittest.TestCase):
     freeze sign."""
 
     def test_the_gate_is_on_mcp_auto_and_bypass_are_off_and_the_mode_is_default(self):
-        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
+        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"])))
         self.assertIn("--strict-mcp-config", tokens)
         self.assertEqual(tokens.count("--permission-mode"), 1)
         self.assertEqual(tokens[tokens.index("--permission-mode") + 1], "default")
@@ -965,7 +977,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(settings["permissions"]["disableBypassPermissionsMode"], "disable")
 
     def test_the_deny_rules_keep_the_agents_off_their_own_files_the_intent_and_the_network(self):
-        _, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"], "7-new")))
+        _, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"])))
         deny = settings["permissions"]["deny"]
         for rule in (*OWN, "Edit(./specs/intent/**)", "Edit(./docs/adr/**)", "Edit(./arch/decisions/**)",
                      FREEZE_SIGN, "Bash(*../*)", "WebFetch", "WebSearch"):
@@ -975,7 +987,7 @@ class Flags(unittest.TestCase):
         self.assertFalse([r for r in deny if "repo/" in r], deny)
 
     def test_in_a_harness_the_clone_and_its_adr_folders_are_denied(self):
-        _, settings = flags(shlex.split(drive.agent_args(True, ["docs/adr"], "7-new")))
+        _, settings = flags(shlex.split(drive.agent_args(True, ["docs/adr"])))
         deny = settings["permissions"]["deny"]
         for rule in ("Edit(./repo/**)", "Edit(./repo/docs/adr/**)", "Edit(./specs/intent/**)", FREEZE_SIGN):
             self.assertIn(rule, deny)
@@ -983,7 +995,7 @@ class Flags(unittest.TestCase):
 
     def test_no_allow_rule_so_only_the_gate_grants_a_call(self):
         """Default mode allows an agent nothing on its own: a call runs only when the gate's hook answers allow."""
-        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
+        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"])))
         self.assertFalse([t for t in tokens if t.lower().startswith(("--allowedtools", "--allowed-tools"))], tokens)
         self.assertNotIn("allow", settings["permissions"])
         self.assertIn("Edit(./.specify/scripts/**)", settings["permissions"]["deny"])
@@ -1008,7 +1020,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(report["step"], "review-critique", report)
         _, report = project.verdict(run_id, "critique", "approve")
         self.assertEqual(report["step"], "review-adrs", report)
-        expected = shlex.split(drive.agent_args(False, list(drive.plan_config.DEFAULT_ADR_FOLDERS), "7-new"))
+        expected = shlex.split(drive.agent_args(False, list(drive.plan_config.DEFAULT_ADR_FOLDERS)))
         calls = project.calls()
         self.assertEqual(len(calls), 3)
         for argv in calls:

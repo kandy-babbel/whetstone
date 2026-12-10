@@ -71,7 +71,7 @@ into a command line.
 failed step also `error`, `stderr` and `open_markers`; paused at a gate that shows a file also `show`, that file's
 path; completed after `not worth doing` also `close`, the close to make and its reason; completed with an intent also
 `sign`, the command the person signs it with; when the tool gate denied an agent's calls, also `denied_calls`: show
-them to the person. Run every `DRIVE` call, the verdict command included, in the
+them to the person; when the gate's log could not be read, also `gate_log`, why: show it to the person. Run every `DRIVE` call, the verdict command included, in the
 background if your tools allow, or with the longest timeout they allow: headless steps take up to about ten minutes
 each.
 

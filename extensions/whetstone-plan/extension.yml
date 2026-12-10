@@ -27,8 +27,9 @@ provides:
     - python
   - name: gate
     file: scripts/gate.py
-    description: the tool gate, run by the planning agents' hooks and by your own sessions' hook; asks the Decision API
-      whether each tool call (in your sessions, each but those that only read) is allowed, and denies it otherwise
+    description: the tool gate, run by the planning agents' hooks and by your own sessions' hook; for an agent, denies a
+      file-tool write outside its folder and asks the Decision API about each other call, granting it if allowed; in
+      your sessions, asks about each call but those that only read, and denies what is not allowed
     runtimes: *id001
   - name: preflight
     file: scripts/preflight.py

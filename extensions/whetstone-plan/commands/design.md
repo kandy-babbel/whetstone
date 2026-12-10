@@ -54,7 +54,7 @@ Anything else: tell the person the two forms and stop. The design folder is `spe
 `DRIVE` passes the feature to `specify workflow`, and prints one JSON report: `run_id`, `status`, `step`; on a
 failed step also `error`, `stderr` and `open_markers`; paused at a gate also `show`, the file the gate shows;
 completed also `design`, the design folder; when the tool gate denied an agent's calls, also `denied_calls`: show them
-to the person. Run every `DRIVE` call, the verdict command included, in the background if your tools
+to the person; when the gate's log could not be read, also `gate_log`, why: show it to the person. Run every `DRIVE` call, the verdict command included, in the background if your tools
 allow, or with the longest timeout they allow: headless steps take up to about ten minutes each.
 
 1. **Start.** `python3 -I -B DRIVE design <FEATURE>`. Note the `run_id`. The run checks the intent's FREEZE first,

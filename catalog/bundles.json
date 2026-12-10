@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-10T11:03:11Z",
+ "updated_at": "2026-12-10T13:25:59Z",
  "bundles": {
   "whetstone": {
    "id": "whetstone",
@@ -11,7 +11,7 @@
    "author": "Kirill Andriychuk",
    "license": "MIT",
    "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-0.10.0.zip",
-   "sha256": "da5c455a736c9938d36bf524caf01a6089a53dd36892554e94c2df7a7be79433",
+   "sha256": "70388686ae2f77b4ce2e4876dc4f5140ffd70bc9f6bbc0cdbe25bf8f058d9180",
    "requires": {
     "speckit_version": ">=1.3.3"
    },

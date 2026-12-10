@@ -192,12 +192,10 @@ check_harness() {
 # It says what it changed. With check it changes nothing and only checks the files. It
 # writes nothing when a file is not a JSON object or those keys have the wrong type.
 merge_rules() {
-    python3 -I - "$@" <<'EOF'
-import hashlib, json, os, shlex, shutil, sys
+    python3 -I -B - "$@" <<'EOF'
+import hashlib, importlib.util, json, os, shlex, shutil, sys
 SHARED, LOCAL = os.path.join(".claude", "settings.json"), os.path.join(".claude", "settings.local.json")
 GATE_FILE = ".specify/extensions/whetstone-plan/scripts/gate.py"
-BIN = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
-                   "whetstone", "gate", "bin")
 GATES = (GATE_FILE, os.path.join("whetstone", "gate", "bin", "gate-"))  # what an older gate hook runs
 LOCAL_SET = {"disableAllHooks": False, "plansDirectory": ".whetstone/plans"}
 def die(path, why):
@@ -245,8 +243,13 @@ for a in sys.argv[1:]:
         gate = True
     else:
         want[kind].append(a)
-if gate:
-    want["deny"].append(f"Edit(/{os.path.abspath(os.path.dirname(BIN))}/**)")
+if gate:  # the gate's folder as the gate itself names it, so the copy and the rule go where it keeps its state
+    spec = importlib.util.spec_from_file_location("whetstone_gate", GATE_FILE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    STATE = os.path.abspath(module.state_dir(os.environ))
+    BIN = os.path.join(STATE, "bin")
+    want["deny"].append(f"Edit(/{STATE}/**)")
 
 shared, local = load(SHARED), load(LOCAL)
 moved, added = [], []
@@ -612,12 +615,12 @@ fi
 # (drive.py resume is not asked, but refuses a run paused at a gate) and, with --plan, every
 # planning verdict, every direct specify workflow run of a planning workflow and freeze sign;
 # no permission mode approves them on its own. With --plan, deny rules keep the Edit and
-# Write tools off the intent tier, the ADR folders, Spec Kit's and Whetstone's own files and
-# Claude Code's settings, and the tool gate's hook sends every tool call that may change
-# something to the Decision API, with your sessions' rules and these ask and deny rules; a
-# freeze sign runs only when the message you typed to start the turn asks for it. The path
-# rules are relative to where Claude Code starts: the install root. The planning agents keep
-# their own deny rules and gate hooks.
+# Write tools off the intent tier, the ADR folders, Spec Kit's and Whetstone's own files,
+# Claude Code's settings and the tool gate's own folder, and the tool gate's hook sends every
+# tool call that may change something to the Decision API, with your sessions' rules and
+# these ask and deny rules; a freeze sign runs only when the message you typed to start the
+# turn asks for it. The path rules are relative to where Claude Code starts: the install
+# root. The planning agents keep their own deny rules and gate hooks.
 if [ "$PLAN" = 1 ]; then
     if [ "$IN_HARNESS" = 1 ]; then ADR_ROOT=./repo; else ADR_ROOT=.; fi
     set --

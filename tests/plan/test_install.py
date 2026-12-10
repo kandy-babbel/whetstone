@@ -490,6 +490,32 @@ class Settings(Case):
         (app / LOCAL).write_text(json.dumps(local))
         self.assertIn("holds no ask rules", why())
 
+    def test_a_local_file_that_cannot_be_written_leaves_the_rules_in_the_shared_one(self):
+        """Your file is saved first: if that fails, the rules an earlier install put in the shared file stay there."""
+        app = self.box.repository()
+        (app / ".claude").mkdir()
+        (app / SETTINGS).write_text(json.dumps({"permissions": {"deny": [INTENT]}}))
+        (app / (LOCAL + ".whetstone-new")).mkdir()  # the local file's temporary name: its save fails
+        result = self.box.install(app, "--plan")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(INTENT, json.loads((app / SETTINGS).read_text())["permissions"]["deny"])
+
+    def test_the_deny_rule_and_the_copy_are_in_the_folder_the_gate_writes(self):
+        """The install takes the folder from the gate itself; here with XDG_STATE_HOME unset, so ~/.local/state."""
+        app = self.box.repository()
+        del self.box.env["XDG_STATE_HOME"]
+        self.assertInstalled(self.box.install(app, "--plan"))
+        [rule] = [r for r in settings(app)["permissions"]["deny"] if r.startswith("Edit(//")]
+        folder = Path(rule[len("Edit(/"):-len("/**)")])
+        self.assertEqual(folder, self.box.dir / "home" / ".local" / "state" / "whetstone" / "gate")
+        [hook] = settings(app)["hooks"]["PreToolUse"][-1]["hooks"]
+        self.assertEqual(Path(shlex.split(hook["command"])[3]).parent, folder / "bin")
+        event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash",
+                            "tool_input": {"command": "git status"}, "cwd": str(app)})
+        subprocess.run(hook["command"], shell=True, input=event, capture_output=True, text=True, cwd=self.box.dir,
+                       env={**self.box.env, "TYPESAFE_API_KEY": ""}, check=True)
+        self.assertTrue((folder / "log.jsonl").is_file())
+
     def test_running_the_install_again_writes_the_gates_copy_again(self):
         """The copy's name comes from its content, so a copy changed since keeps its name: the install rewrites it."""
         app = self.box.repository()

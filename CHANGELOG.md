@@ -10,22 +10,30 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
 - **New: the tool gate, for every agent Whetstone starts.** Before each tool call, a
   hook (`gate.py`) sends the call and the agent's written permission to the Decision
   API at api.typesafe.ai. It answers `allow` when the answer is `allowed`, and `deny`
-  otherwise and on any error. Nothing else grants an agent a call: the flags set
-  default mode and no allow rule, so an agent whose hooks do not run can only read in
-  the project. Deny rules still win over the gate's `allow`. It is always on. The agent is told by the start of the
+  otherwise and on any error. Nothing else grants an agent a call while its hooks
+  run: the flags set default mode and no allow rule. The gate keeps each agent's file
+  tools to its own folder, its `TMPDIR` or the feature's design folder, and denies a
+  write anywhere else without asking. Deny rules still win over the gate's `allow`. It
+  is always on. The agent is told by the start of the
   prompt Whetstone wrote; the planner's three prompt steps now start with the line
   `Whetstone agent: <name>`. An agent denied `gate_denials_in_a_row` calls in a row (3)
   or `gate_denials_in_all` in all (20) is stopped; both are set in the workflow's
   config. The review report lists every refused call under `denied_calls`; the
   planner's step report lists those the gate denied, read from the gate's log, whose
-  records carry a run tag. The gate's log is yours alone (0600) and is rotated at
-  10 MB.
+  records carry a run tag, or why it could not read the log (`gate_log`). The gate's
+  log is yours alone (0600) and is rotated at 10 MB.
 - **Breaking: the review's agents run without a sandbox, and the canary is gone.**
   The gate grants every call, so the sandbox, the canary that tested it, the
   `whetstone-canary` workflow and the `speckit.whetstone-core.canary` command are
   removed, and bubblewrap is no longer required. A command the gate lets through can
   reach the network: keeping secrets off it is the job of the CI or machine that runs
   Whetstone.
+- **Security: the review takes no answer from an agent the gate did not record.** In
+  bare or safe mode Claude Code runs no hook, and an agent gets what Claude Code allows
+  without them: reads in the project, the project's allow rules, and what a skill it
+  runs grants itself (pr-review-toolkit's review skill grants Bash). An answer now
+  counts only when the gate recorded the agent's session. The planner's agents run
+  Spec Kit's skills, which grant nothing; a community extension's skill could.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
@@ -55,7 +63,10 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   the turn asks for it: Claude Code's transcript marks a typed message, and the gate
   sends that message and the command to the Decision API. Before, ask rules matched
   one spelling of a command: `drive.py verdict` without `-I -B` was not asked, and a
-  session could edit a paused run's state and resume it. What a script, `make` or a
+  session could edit a paused run's state and resume it. A run of Whetstone's own
+  workflows, started as its skills spell it (the planner through `drive.py`, the
+  review with `specify workflow run whetstone`), may start its agents; no other script
+  under `.specify/extensions/` gets that. What a script, `make` or a
   workflow file does once your session runs it is not seen by the gate.
 - **The premise report moves to `.whetstone/runs/<run_id>/premise-report.md`,** out of
   `.specify/`, which your session's file tools may no longer write.
@@ -69,9 +80,10 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   `.specify/workflows/runs/`.** Ignored is not untracked: a branch could commit a
   compiled script under `.review/pyc`, which ran in place of Whetstone's own, or a
   claim cache or ledger that Whetstone trusted as its own.
-- **Planning agents may write only their design folder:** their permission names it,
-  and the gate grants no other write. The lane check after each step still names
-  anything else they changed, but misses writes git ignores.
+- **Planning agents' file tools write only their design folder:** the gate denies a
+  write anywhere else, outside the project too, without asking. The lane check after
+  each step still names anything else a command changed, but misses writes git
+  ignores.
 
 - **Breaking: export the review flags again.** `SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS`
   now carries `disableAutoMode` and `permissions.disableBypassPermissionsMode`, both
@@ -177,8 +189,8 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   off. All three gits drop the caller's `GIT_*` variables, such as `GIT_DIR` or
   `GIT_CONFIG_PARAMETERS`, and git attributes outside the repository, and keep your own
   ignore rules. A moved `base_ref` is still not detected.
-- **The working tree is frozen during a run.** Before every agent step, the guard
-  builds the tree of the change again and stops the run when it differs from the one
+- **The working tree is frozen during a run.** Before every agent step, and before the
+  report, the guard builds the tree of the change again and stops the run when it differs from the one
   `setup` recorded. Before, only `HEAD` was checked, while the agents read the files as
   they are.
 - **`setup` checks `repo/` before it moves an earlier run.** A `repo/` that was not a

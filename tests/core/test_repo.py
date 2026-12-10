@@ -133,7 +133,7 @@ class Setup(unittest.TestCase):
                 after = sorted(str(p.relative_to(harness / ".review")) for p in (harness / ".review").rglob("*"))
                 self.assertEqual(after, before)
 
-    def test_the_guard_refuses_a_working_tree_that_changed(self):
+    def test_the_guard_and_the_report_refuse_a_working_tree_that_changed(self):
         project = init(tempdir(self) / "project")
         commit(project, "base", {"a.py": "a = 1\n"})
         self.install(project)
@@ -149,6 +149,10 @@ class Setup(unittest.TestCase):
         done = self.whetstone(project, "guard", env)
         self.assertEqual(done.returncode, 1)
         self.assertIn("the working tree changed during the run", done.stderr)
+        done = self.whetstone(project, "report", env)  # after the last agent step, as before every other
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the working tree changed during the run", done.stderr)
+        self.assertFalse((project / ".review" / "report.json").exists())
 
     def test_setup_refuses_files_a_branch_commits_under_whetstones_state(self):
         """Ignored is not untracked: a compiled script, a claim cache or a ledger a branch commits there would be

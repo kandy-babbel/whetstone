@@ -43,7 +43,7 @@ provides:
     - python
   - name: gate
     file: scripts/gate.py
-    description: the tool gate, run by the agents' hooks; asks the Decision API whether each tool call is allowed by the agent's permission, grants it if so and denies it otherwise, and stops an agent denied too often
+    description: the tool gate, run by the agents' hooks; denies a file-tool write outside the agent's folder, asks the Decision API whether each other tool call is allowed by the agent's permission, grants it if so and denies it otherwise, and stops an agent denied too often
     runtimes:
     - python
   commands:

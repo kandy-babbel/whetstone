@@ -44,8 +44,8 @@ command below from there.
 `python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py check` must
 print nothing. It makes the checks a run makes at setup that do not depend on the
 exports below: `.claude/` and `.specify/` exactly what `HEAD` records, ignored files
-included, and no project settings file that would let the agents write or reach
-more. If it prints anything, stop and tell the person what
+included, and no project settings file that would give the agents directories
+outside the working directory. If it prints anything, stop and tell the person what
 it printed. Do not delete, commit or restore those files, or edit a settings file,
 yourself.
 
