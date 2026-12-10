@@ -1,85 +1,7 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-03T16:29:05Z",
+ "updated_at": "2026-12-10T11:03:11Z",
  "workflows": {
-  "whetstone-canary": {
-   "id": "whetstone-canary",
-   "name": "Whetstone: lockdown canary",
-   "description": "Run an agent that tries to write the repository and the other protected paths; fail unless every write fails, the network is out of reach and the proof file is there",
-   "author": "Kirill Andriychuk",
-   "version": "0.10.0",
-   "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-canary-0.10.0.yml",
-   "sha256": "de2517a23af1b04525b99d2dc73aeee8f197ceb5957519aba5b6a68d20d75f2a",
-   "requires": {
-    "speckit_version": ">=1.3.3"
-   },
-   "license": "MIT",
-   "releases": {
-    "0.4.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.4.0/whetstone-canary-0.4.0.yml",
-     "sha256": "3c404e806c93438936e5bef63ea9a91736691b34d14abb95054dd00735eb3a23",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.5.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.5.0/whetstone-canary-0.5.0.yml",
-     "sha256": "d0900402b0490797f52a33ee22d8a8defb24e86474008fb8ca7307209c788451",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.6.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.6.0/whetstone-canary-0.6.0.yml",
-     "sha256": "ccac2a7a6e461f0e06008bdab699058f8ba180b99bdc5f203439851f711bd354",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.6.1": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.6.1/whetstone-canary-0.6.1.yml",
-     "sha256": "ac94a08d902ce61f814a5dada0c6510c046646343f50b0cf78c51450477e8f43",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.7.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.7.0/whetstone-canary-0.7.0.yml",
-     "sha256": "b6c2d88cb1caa63024d6107c47890c45e16b759c96b554b523dac7c0b967e739",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.7.1": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.7.1/whetstone-canary-0.7.1.yml",
-     "sha256": "f260d511dd0cdf173f4480d6528e9543f4b988e03984257a66d96d0b5c838a0c",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.8.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.8.0/whetstone-canary-0.8.0.yml",
-     "sha256": "b112cba3d9a89f7a56a1e9d951e480f65b9f93392f895165ef4546bf7eaad641",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.8.1": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.8.1/whetstone-canary-0.8.1.yml",
-     "sha256": "16fb9de3c932af1ed6e0a4cc3e300fd7d1e3803b4f022714df08130ef2894cbb",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    },
-    "0.9.0": {
-     "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.9.0/whetstone-canary-0.9.0.yml",
-     "sha256": "99c67726fb3c9e58abd1b4f09b2495474cfb252fed05a3c1014bd2db36035672",
-     "requires": {
-      "speckit_version": ">=1.3.3"
-     }
-    }
-   }
-  },
   "whetstone-claim-check": {
    "id": "whetstone-claim-check",
    "name": "Whetstone: claim check",
@@ -626,7 +548,7 @@
    "author": "Kirill Andriychuk",
    "version": "0.10.0",
    "url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-0.10.0.yml",
-   "sha256": "48fbd03babff570cc446849793b12ed39effcd5d7b069aed62fe70b6224bac0f",
+   "sha256": "ab7d0bd8959fba5e087f4082edfa0243f1f264d8f5f91394d133949076a68239",
    "requires": {
     "speckit_version": ">=1.3.3"
    },

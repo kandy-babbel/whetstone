@@ -173,10 +173,10 @@ class Setup(unittest.TestCase):
         project = init(tempdir(self) / "project")
         self.install(project)
         commit(project, "settings", {".claude/settings.json": json.dumps(
-            {"sandbox": {"filesystem": {"allowWrite": ["/"]}}})})
+            {"permissions": {"additionalDirectories": ["/"]}})})
         done = self.whetstone(project, "setup", self.env())
         self.assertEqual(done.returncode, 1)
-        self.assertIn(".claude/settings.json sets sandbox.filesystem.allowWrite", done.stderr)
+        self.assertIn(".claude/settings.json sets permissions.additionalDirectories", done.stderr)
         self.assertFalse((project / ".review").exists())
 
     def test_setup_needs_the_gates_key_and_readable_stop_limits(self):
@@ -196,7 +196,7 @@ class Setup(unittest.TestCase):
         project = init(tempdir(self) / "project")
         self.install(project)
         env = self.env()
-        env[lockdown.ENV] = env[lockdown.ENV].replace(',"Edit(~/**)","WebFetch(domain:*)","WebSearch"', "")
+        env[lockdown.ENV] = env[lockdown.ENV].replace(',"Edit(~/**)","WebFetch","WebSearch"', "")
         done = self.whetstone(project, "setup", env)
         self.assertEqual(done.returncode, 1)
         self.assertIn("lockdown.py flags", done.stderr)

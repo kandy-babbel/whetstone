@@ -19,7 +19,7 @@ Claude Code documentation is quoted as read on 2026-12-02, for Claude Code 2.1.3
   builder. REDESIGN goes to the planner, which replans the design tier on its own. RESCOPE and ESCALATE go to a
   person. Whetstone's own steps record every verdict and hold in the ledger; agents never write it.
 - **Whetstone ships a builder**, ported from the reference's `builder`: its build and root-cause skills, its
-  sandboxed lane, and its rule that the model never pushes.
+  lane, and its rule that the model never pushes.
 - **Two repository modes.** Mode 1: an organisation repository you cannot commit specs to; specs live in a
   harness. Mode 2: a repository you can change; specs live in it.
 - **Auto mode's method is applied where it fits.** It fits fully in one place: the planner's autonomous replan,
@@ -194,10 +194,10 @@ the design tier on its own, the design never overrides the intent. The review re
 check, in Mode 2 when the change edits any intent alongside other files, or when the spec is not yet approved (Mode 2: not at the merge-base;
 Mode 1: not at `spec_ref`).
 
-**Its gate stays hard.** The review agents' intent is Whetstone's own prompt, fixed before the run, and their
-writes and network are closed, so nothing is left for a classifier to judge. Auto mode stays refused, and the
-refusal becomes structural: the inline settings carry `disableAutoMode` and `disableBypassPermissionsMode`,
-`--permission-mode acceptEdits` is required exactly once, and the guard accepts only the flags and settings keys
+**Its gate stays hard.** The review agents' intent is Whetstone's own prompt, fixed before the run; their writes
+are denied, and the tool gate grants each of their calls against a written permission. Auto mode stays refused, and
+the refusal becomes structural: the inline settings carry `disableAutoMode` and `disableBypassPermissionsMode`,
+`--permission-mode default` is required exactly once, and the guard accepts only the flags and settings keys
 Whetstone sets. Before, a `defaultMode: "auto"` in your user settings would start the review agents in auto mode
 while every guard passed; the flags now also carry `--setting-sources project`, so user settings are not read.
 
@@ -220,9 +220,10 @@ managed settings.
 - It resolves a conflict by merging the default branch, never by rebasing or force-pushing (builder ADR-0004).
 - The model never pushes, comments or opens a PR. In the reference the orchestrator's hooks do that; here you do,
   once the loop ends at CONVERGED_PUSHBACK.
-- Its lane: the sandbox on and required, no unsandboxed commands, credentials unreadable, the network limited to
-  listed hosts with a strict allowlist, no MCP servers, no hooks, `TaskStop` denied, and no writes to the intent
-  tier, the ADR folders, Whetstone's install, `.review/`, Claude Code config, `.git/config` or `.git/hooks`.
+- Its lane: the tool gate grants each call against the builder's permission; deny rules keep it off the specs (both
+  tiers), the ADR folders, Whetstone's install, `.review/`, Claude Code config, `.git/config` and `.git/hooks`; no
+  MCP servers, and `TaskStop` denied. While the branch is locked for edits, a check after each step refuses any
+  change. There is no sandbox: keeping secrets off the network is the job of the CI that runs the builder.
 
 **What changes:**
 - **Flags instead of managed settings.** Whetstone runs on your machine and cannot install managed settings.
@@ -233,8 +234,7 @@ managed settings.
   entry, and moving `base_ref`. Whetstone's git now ignores replace refs and grafts, but a moved `base_ref`
   cannot be detected from inside a shared repository. The builder works in a clone of its own, and the loop
   fetches its branch with hooks off and no tags.
-- **A driver instead of the orchestrator.** The review cannot run inside the builder's sandbox, because the
-  sandbox cannot start another sandbox. A Spec Kit workflow, `whetstone-build`, runs outside it: build, hand-back
+- **A driver instead of the orchestrator.** A Spec Kit workflow, `whetstone-build`, runs the loop: build, hand-back
   check, fetch, review, then route by verdict.
 
 **The hand-back check** is the builder's stage 1. Before each review, `builder.py check` refuses a branch that
@@ -272,8 +272,6 @@ the design before the gate.
 [tool-gate.md](tool-gate.md) settles the ones on `--setting-sources` and on denials: the project source stays, and
 the gate logs every denial itself.
 
-- Does the sandbox work for planning agents running Spec Kit's and the critique extension's scripts?
-- Do `Edit` deny rules on directories reach the sandbox's write list for the builder's lane?
 - Does `--setting-sources ""` keep the skills and the `pr-review-toolkit` plugin the review and the builder need?
 - Do the steps of a Spec Kit workflow loop well enough for the `whetstone-build` driver, or does it need a script
   like `drive.py`?

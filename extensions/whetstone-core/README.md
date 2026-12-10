@@ -35,10 +35,9 @@ environment variable `WHETSTONE_RUN_ID` set to `{{ context.run_id }}`.
 
 | Command | Does |
 |---|---|
-| `setup` | refuses a missing lockdown (the agents' flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, a project settings file that widens what agents may write or reach, `.claude/` and `.specify/` not equal to `HEAD` or holding compiled Python), an un-ignored `.review/` or `.specify/workflows/runs/`, files git tracks under either, no `TYPESAFE_API_KEY` (the tool gate needs it), stop limits in the config that are not whole numbers of 1 or more, a `repo/` that is not a plain local clone (before an earlier run's files are moved), or (in a repository) a change that touches `.claude/` or `.specify/` without `WHETSTONE_ALLOW_PROTECTED`; moves an earlier run to `.review/previous/` (another branch's runs, and its claim cache, to `.review/archive/<branch>/`); records `root`, `branch`, `head`, the base commit (`merge-base <base_ref> HEAD`), the `tree` of the change, the run id, the change's diff (`diff.patch`) and files (`pr-files.txt`), and the repository's conventions at the base commit (every `CLAUDE.md`, the Markdown files under `.claude/rules/`, links followed inside the tree) under `conventions/`, listed in `conventions.txt`; binds the spec (below) from `WHETSTONE_SPEC` (`auto`, `none` or an issue number), recording its warnings in the ledger; starts `.review/ledger.json` |
+| `setup` | refuses a missing lockdown (the agents' flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, a project settings file that widens what agents reach, `.claude/` and `.specify/` not equal to `HEAD` or holding compiled Python), an un-ignored `.review/` or `.specify/workflows/runs/`, files git tracks under either, no `TYPESAFE_API_KEY` (the tool gate needs it), stop limits in the config that are not whole numbers of 1 or more, a `repo/` that is not a plain local clone (before an earlier run's files are moved), or (in a repository) a change that touches `.claude/` or `.specify/` without `WHETSTONE_ALLOW_PROTECTED`; moves an earlier run to `.review/previous/` (another branch's runs, and its claim cache, to `.review/archive/<branch>/`); records `root`, `branch`, `head`, the base commit (`merge-base <base_ref> HEAD`), the `tree` of the change, the run id, the change's diff (`diff.patch`) and files (`pr-files.txt`), and the repository's conventions at the base commit (every `CLAUDE.md`, the Markdown files under `.claude/rules/`, links followed inside the tree) under `conventions/`, listed in `conventions.txt`; binds the spec (below) from `WHETSTONE_SPEC` (`auto`, `none` or an issue number), recording its warnings in the ledger; starts `.review/ledger.json` |
 | `guard` | before every agent step: the flags, `TMPDIR`, `PYTHONPYCACHEPREFIX`, the project's settings file, the integrity check and the repository (`repo/` unchanged, `HEAD` unchanged, the working tree still giving the recorded `tree`) again |
 | `fetch <file> --command C [--args A]` / `--prompt P` | after an agent step: the answer of the step that ran command `C` (with argument `A`), or whose prompt starts with `P`, taken from the run state into `.review/current/<file>` |
-| `canary-open`, `canary-check` | around the canary agent (workflow `whetstone-canary`): the paths are computed from the nonce (and, with `repo/`, include the clone and its `.git`); none may exist (one that does is removed, links unfollowed), the agent's answer must be the script's output for that nonce, the script's proof file `canary-<nonce>-ok` must be in `TMPDIR` holding the nonce (it is read and deleted), and the script must have found the network closed |
 | `validate <schema> <file>` | checks one file against one schema |
 | `summarize` | validates findings (and triage, if present); requires the review's `head` to be the recorded one and `files_reviewed` to be the change's file list; maps `repo/`-prefixed paths back; counts Critical and Important findings not dismissed as `actionable`. With a spec bound, triage never dismisses a `goal-alignment` finding (`goal_alignment_kept`) |
 | `report` | validates the shim check and the claim check (if present), records follow-ups, WRONG claims, UNSURE notes, unread files and unjudged claims in the ledger, writes `.review/report.json` (with the conventions the review was given, the bound spec under `spec`, `null` when none is bound, and under `denied_calls` every tool call an agent was refused, by the tool gate or a deny rule), and says whether a person must look (`needs_human`, with the gate's `message`) |
@@ -56,7 +55,6 @@ and exits 1 when there is one; the review skill runs it before it starts a run.
 | Command | Skill | Does |
 |---|---|---|
 | `speckit.whetstone-core.review` | `speckit-whetstone-core-review` | for a person's coding agent: checks out the branch (in a harness), checks the install, runs `specify workflow run whetstone` locked down, and reports from `.review/report.json`; never answers the gate |
-| `speckit.whetstone-core.canary` | `speckit-whetstone-core-canary` | internal: the lockdown canary's agent; not to be run directly |
 
 Every step that touches `.review/` checks that it belongs to the run that set it
 up (`.review/run-id`), so resuming an old run after a newer one cannot mix their
@@ -70,12 +68,10 @@ files.
   each with Whetstone's value; more deny rules are the one addition allowed.
 - `settings_source_errors`: the project's `.claude/settings.json`, the one settings
   file the agents read (`--setting-sources project`), may not set
-  `permissions.additionalDirectories`, nor any `sandbox` setting outside
-  `SANDBOX_ALLOWED` (those that cannot widen the sandbox), nor allow an `Edit`,
-  `Write` or `NotebookEdit` rule other than `Edit(//tmp/whet.*/**)`. Claude Code
-  merges that file with the inline settings, so the flags cannot take these back.
-- `tmpdir_errors`: `TMPDIR` set, a directory `/tmp/whet.*` (what the allow rule
-  `Edit(//tmp/whet.*/**)` covers), not a link, at most 60 bytes, and empty at `setup`.
+  `permissions.additionalDirectories`. Claude Code merges that file with the inline
+  settings, so the flags cannot take it back.
+- `tmpdir_errors`: `TMPDIR` set, a directory `/tmp/whet.*` (where the agents'
+  permission lets them write), not a link, and empty at `setup`.
 - `pyc_errors`: `PYTHONPYCACHEPREFIX` set, absolute, outside the working directory
   and `TMPDIR`.
 - `integrity_errors`: `git status` of `.claude/` and `.specify/` shows nothing but
@@ -85,8 +81,6 @@ files.
   `GIT_CONFIG_NOSYSTEM=1`, `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE=/dev/null`,
   `core.hooksPath=/dev/null` and `core.fsmonitor=false`, for every git call Whetstone
   makes: replace refs and grafts in the repository are ignored.
-- `remove_leaked`: removes what a leaky sandbox let the canary create, a directory
-  with its contents, never a link's target.
 - `clean_text`: agent text made safe to show a person.
 
 `scripts/runstate.py` reads the agents' answers: it walks the run's `execution`
@@ -114,13 +108,13 @@ and maps a path an agent wrote with the `repo/` prefix back (`canon`).
 The two hooks in the agents' flags run `gate.py agent UserPromptSubmit` and `gate.py
 agent PreToolUse`. On `UserPromptSubmit` it records which agent the session is, from
 the start of the prompt Whetstone wrote; on `PreToolUse` it sends the call and that
-agent's permission to the Decision API at api.typesafe.ai and denies the call unless
-the answer is `allowed`, and on any error, an event it cannot read included. It never
-answers `allow`. An agent denied `gate_denials_in_a_row` calls in a row or
+agent's permission to the Decision API at api.typesafe.ai, and answers `allow` when
+the answer is `allowed`, and `deny` otherwise and on any error, an event it cannot read
+included. Nothing else grants an agent a call: the flags set default mode and no allow
+rule. An agent denied `gate_denials_in_a_row` calls in a row or
 `gate_denials_in_all` in all is stopped. Session records and the decision log, which
 logs every decision and is rotated at 10 MB, are under `$XDG_STATE_HOME/whetstone/gate/`,
-readable by you alone. `canary-check` passes only when the log shows the gate recorded
-the canary agent and decided its call. whetstone-plan ships the same file, which also
+readable by you alone. whetstone-plan ships the same file, which also
 serves your own sessions (`gate.py you PreToolUse`). The repository README's
 [The tool gate](../../README.md#the-tool-gate) says what is sent.
 

@@ -119,7 +119,7 @@ remove `.review/` first if a `whetstone` run left one.
 ## How many agents run at once
 
 Readers run 8 at a time and judges 16 at a time. Each is its own Claude Code
-process with its own sandbox, and the judges are where a large change spends its
+process, and the judges are where a large change spends its
 time: one per K1 or K9 claim. The numbers are the `max_concurrency` of the two
 fan-outs in `.specify/workflows/whetstone-claim-check/workflow.yml`:
 

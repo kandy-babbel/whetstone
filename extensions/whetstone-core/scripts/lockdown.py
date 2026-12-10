@@ -1,36 +1,31 @@
 """Whetstone's lockdown: the rules that keep agents away from everything the checker trusts.
 
-Whetstone only reads a repository. Its agents run in Claude Code's sandbox with the whole working directory
-read-only (the flags in SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag
-and no settings key but the ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run
-state. Before every tool call, the tool gate (gate.py, a hook in the flags) asks the Decision API whether the agent's
-permission allows it. Of the settings files `--setting-sources` picks from, Claude Code reads only the project's
+Whetstone only reads a repository. Its agents run in Claude Code's default permission mode with no allow rule of
+Whetstone's and deny rules on the whole working directory and your home directory (the flags in
+SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS, checked by `agent_flag_errors`, which accepts no flag and no settings key but the
+ones Whetstone sets); they answer on standard output, which Spec Kit stores in the run state. Before every tool call,
+the tool gate (gate.py, a hook in the flags) asks the Decision API whether the agent's permission allows it, and grants
+or denies the call. Of the settings files `--setting-sources` picks from, Claude Code reads only the project's
 .claude/settings.json, whose hooks run beside the gate (managed settings, which your organization may set, load too,
-unchecked); list settings merge across it and the flags, so
-`settings_source_errors` refuses the keys in it that would let agents write more. The deterministic steps execute
+unchecked); `settings_source_errors` refuses the keys in it that would widen what agents reach. The deterministic steps execute
 nothing from the repository: they run with Python isolated (`python3 -I`, `uv run --isolated --no-config
 --no-project`), call git apart from your environment (`git_cmd`, `git_env`: see GIT_ENV), and show agent text to
 people only through `clean_text`. Standard library only, so the claim check can import it under plain python3.
 """
 from __future__ import annotations
 
-import json, os, re, shlex, shutil, subprocess, sys, unicodedata
+import json, os, re, shlex, subprocess, sys, unicodedata
 from pathlib import Path
 
 ENV = "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS"
 EXECUTABLE_ENV = "SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE"
-TMPDIR_MAX = 60  # bytes; the sandbox puts a unix socket under TMPDIR, and a socket path is limited to 108 bytes
 PROTECTED = (".claude", ".specify")  # what agents are launched from; must equal HEAD when a run starts
-# Deny rules hold whatever a merged settings file allows. `Edit(./**)`: the whole working directory (`Edit(**)` does
-# not make the sandbox mount it read-only). `Edit(~/**)`: your home directory, against a write rule or path the
-# project's settings file adds. `WebFetch(domain:*)` puts every host on the sandbox's denied list too, which no allowed domain lifts;
-# `WebSearch` is Claude Code's own search.
-REQUIRED_DENY = ("Edit(./**)", "Edit(~/**)", "WebFetch(domain:*)", "WebSearch")
-# The one place the agents' file tools may write: the run's TMPDIR, where readers and judges draft their answers for
-# the self-check. The shell refuses JSON in a heredoc (a brace next to a quote), so the Write tool is the only way to
-# make a draft. Claude Code checks the rule at a path's real location, so a link planted there cannot lead elsewhere.
-REQUIRED_ALLOW = "Edit(//tmp/whet.*/**)"
-TMPDIR_PATTERN = re.compile(r"/tmp/whet\.[^/]+/?")  # what REQUIRED_ALLOW covers: mktemp -d /tmp/whet.XXXXXX
+# Deny rules win over the gate's allow and over any allow rule a merged settings file adds. `Edit(./**)`: the whole
+# working directory. `Edit(~/**)`: your home directory. `WebFetch` and `WebSearch`: the web.
+REQUIRED_DENY = ("Edit(./**)", "Edit(~/**)", "WebFetch", "WebSearch")
+# The run's TMPDIR, the one place the agents' permission lets them write: readers and judges draft their answers there
+# for the self-check. The gate grants those writes; no allow rule does.
+TMPDIR_PATTERN = re.compile(r"/tmp/whet\.[^/]+/?")  # mktemp -d /tmp/whet.XXXXXX
 REQUIRED_CLAUDE_MD_EXCLUDES = ("**/CLAUDE.md", "**/CLAUDE.local.md")
 # The only flags the agents may get, and whether each takes a value. Any other flag is refused: --add-dir,
 # --allowedTools, --mcp-config, --plugin-dir and --permission-prompt-tool would each widen what an agent may do.
@@ -41,15 +36,16 @@ FLAGS = {"--permission-mode": True, "--no-session-persistence": False, "--strict
 # read; managed settings load too, unchecked.
 SETTING_SOURCES = "project"
 REQUIRED_FLAGS = ("--no-session-persistence", "--strict-mcp-config")
-FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--dangerously-disable-sandbox")
-# The only permission mode. Auto mode is refused: with writes and the network closed nothing is left for its
-# classifier to judge, and it would open hosts per command. disableAutoMode and disableBypassPermissionsMode make
-# Claude Code itself refuse both, whatever a settings file sets as the default mode.
-MODE = "acceptEdits"
+FORBIDDEN_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
+# The only permission mode: in it, a call nothing allows is denied, so the gate's `allow` is what lets a call run.
+# disableAutoMode and disableBypassPermissionsMode make Claude Code itself refuse both other modes, whatever a settings
+# file sets as the default mode.
+MODE = "default"
 DISABLE = "disable"
 PYC_ENV = "PYTHONPYCACHEPREFIX"  # where Python keeps compiled files: never inside the tree it imports from
 # The tool gate, as hooks. disableAllHooks false in the flags wins over the project file's value, so the gate always
-# runs; a failure or a hang of gate.py blocks the call. The project file's own hooks run beside it.
+# runs; a failure or a hang of gate.py blocks the call. The project file's own hooks run beside it; a deny from any
+# hook wins over the gate's allow.
 GATE = 'python3 -I -B "$CLAUDE_PROJECT_DIR"/.specify/extensions/whetstone-core/scripts/gate.py agent'
 HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{GATE} UserPromptSubmit", "timeout": 30}]}],
          "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f"{GATE} PreToolUse", "timeout": 60,
@@ -71,32 +67,17 @@ def review_plugin() -> str:
     return found[0] if len(found) == 1 else DEFAULT_PLUGIN
 
 
-# autoAllowBashIfSandboxed: a command runs without a permission prompt because the sandbox confines it. Without it
-# (Claude Code 2.1.329 and later) every command of a `claude -p` agent is refused for want of a prompt.
-SETTINGS = {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False, "failIfUnavailable": True,
-                        "autoAllowBashIfSandboxed": True},
-            "disableAllHooks": False, "hooks": HOOKS, "enabledPlugins": {review_plugin(): True},
+SETTINGS = {"disableAllHooks": False, "hooks": HOOKS, "enabledPlugins": {review_plugin(): True},
             "disableAutoMode": DISABLE, "claudeMdExcludes": list(REQUIRED_CLAUDE_MD_EXCLUDES),
-            "permissions": {"allow": [REQUIRED_ALLOW], "deny": list(REQUIRED_DENY),
-                            "disableBypassPermissionsMode": DISABLE}}
+            "permissions": {"deny": list(REQUIRED_DENY), "disableBypassPermissionsMode": DISABLE}}
 SETTINGS_JSON = json.dumps(SETTINGS, separators=(",", ":"))
 EXTRA_ARGS = (f"--setting-sources {SETTING_SOURCES} --permission-mode {MODE} --no-session-persistence "
               f"--strict-mcp-config --output-format json --settings '{SETTINGS_JSON}'")
 REEXPORT = f'export {ENV}="$(python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py flags)"'
 
-# Keys in the project's settings that would let agents write, or reach, more than the flags allow. They merge with
-# the flags (or, for a key the flags do not set, apply as they are), so the flags cannot take them back.
+# Keys in the project's settings that would widen what agents reach. They merge with the flags (or, for a key the
+# flags do not set, apply as they are), so the flags cannot take them back.
 WIDENING = (("permissions.additionalDirectories", "gives the agents directories outside the working directory"),)
-# The sandbox's settings a settings file may set: the four the flags set, whose values win over a file's, and those
-# that can only narrow the sandbox. allowedDomains opens no host: WebFetch(domain:*) puts every host on the denied
-# list, which no allowed domain lifts. Every other sandbox setting is refused, so a setting Claude Code adds later is
-# refused until it is known not to widen what a sandboxed command reaches.
-SANDBOX_ALLOWED = frozenset({
-    "sandbox.enabled", "sandbox.failIfUnavailable", "sandbox.allowUnsandboxedCommands",
-    "sandbox.autoAllowBashIfSandboxed", "sandbox.filesystem.denyRead", "sandbox.filesystem.denyWrite",
-    "sandbox.filesystem.allowManagedReadPathsOnly", "sandbox.network.deniedDomains", "sandbox.network.strictAllowlist",
-    "sandbox.network.allowManagedDomainsOnly", "sandbox.network.allowedDomains"})
-_WRITE_RULE = re.compile(r"\s*(Edit|Write|NotebookEdit)\s*(\(.*)?", re.S)
 
 # git, as the trusted steps call it: no user or system configuration or attributes, no hooks, no file system monitor,
 # and none of the caller's GIT_* variables, which can point git at another repository or add configuration. Your own
@@ -176,22 +157,9 @@ def settings_errors(s) -> list[str]:
     if not isinstance(s, dict):
         return ["--settings must be a JSON object"]
     errors = [f"--settings {k} is not a key Whetstone sets" for k in s if k not in SETTINGS]
-    for section in ("sandbox", "permissions"):
-        if isinstance(s.get(section), dict):
-            errors += [f"--settings {section}.{k} is not a key Whetstone sets" for k in s[section]
-                       if k not in SETTINGS[section]]
-    sandbox = s.get("sandbox")
-    if not isinstance(sandbox, dict) or sandbox.get("enabled") is not True:
-        errors.append("--settings must set sandbox.enabled to true")
-    else:
-        if sandbox.get("allowUnsandboxedCommands") is not False:
-            errors.append("--settings must set sandbox.allowUnsandboxedCommands to false")
-        if sandbox.get("failIfUnavailable") is not True:
-            errors.append("--settings must set sandbox.failIfUnavailable to true (without it, an agent whose sandbox "
-                          "cannot start runs with no sandbox at all)")
-        if sandbox.get("autoAllowBashIfSandboxed") is not True:
-            errors.append("--settings must set sandbox.autoAllowBashIfSandboxed to true (without it, no command an "
-                          "agent runs is allowed)")
+    if isinstance(s.get("permissions"), dict):
+        errors += [f"--settings permissions.{k} is not a key Whetstone sets" for k in s["permissions"]
+                   if k not in SETTINGS["permissions"]]
     if s.get("disableAllHooks") is not False:
         errors.append("--settings must set disableAllHooks to false: the tool gate runs as a hook")
     if s.get("hooks") != HOOKS:
@@ -212,9 +180,6 @@ def settings_errors(s) -> list[str]:
     missing = [d for d in REQUIRED_DENY if d not in deny]
     if missing:
         errors.append(f"--settings permissions.deny must include {missing}")
-    if perms.get("allow") != [REQUIRED_ALLOW]:
-        errors.append(f"--settings permissions.allow must be exactly [\"{REQUIRED_ALLOW}\"] (the agents' drafts go "
-                      f"there); found {perms.get('allow')}")
     return errors
 
 
@@ -257,15 +222,6 @@ def _setting(doc, dotted: str):
     return doc
 
 
-def _leaves(doc: dict, prefix: str):
-    """Each setting under `prefix`, as its dotted key and value; an object is walked into."""
-    for key, value in doc.items():
-        if isinstance(value, dict) and value:
-            yield from _leaves(value, f"{prefix}.{key}")
-        else:
-            yield f"{prefix}.{key}", value
-
-
 def settings_files() -> list[Path]:
     """The project's settings file, the one settings file of those --setting-sources picks that Claude Code merges with
     the flags' inline settings. Managed settings load too; they are not checked here."""
@@ -273,9 +229,9 @@ def settings_files() -> list[Path]:
 
 
 def settings_source_errors() -> list[str]:
-    """Why the project's settings file would let the agents write, or reach, more than the flags allow; empty when it
-    would not. List settings merge, so the flags cannot take these back: a deny rule outranks an
-    allow rule, but not a write path, an excluded command, or a directory added to the working directories."""
+    """Why the project's settings file would widen what the agents reach; empty when it would not. List settings
+    merge, so the flags cannot take these back: a deny rule outranks an allow rule, but not a directory added to the
+    working directories."""
     errors = []
     for path in settings_files():
         try:
@@ -289,27 +245,7 @@ def settings_source_errors() -> list[str]:
         for key, why in WIDENING:
             if _setting(doc, key) not in (None, False, [], {}, 0, ""):
                 errors.append(f"{path} sets {key}, which {why}; remove it from that file")
-        sandbox = _setting(doc, "sandbox")
-        for key, value in _leaves(sandbox, "sandbox") if isinstance(sandbox, dict) else ():
-            # Any value, false included: a setting not on the list may widen the sandbox when it is false.
-            if key not in SANDBOX_ALLOWED and value not in (None, [], {}):
-                errors.append(f"{path} sets {key}, a sandbox setting a review allows only when it narrows the sandbox; "
-                              "remove it from that file")
-        allow = _setting(doc, "permissions.allow")
-        for rule in allow if isinstance(allow, list) else []:
-            if isinstance(rule, str) and _WRITE_RULE.fullmatch(rule) and rule != REQUIRED_ALLOW:
-                errors.append(f"{path} allows {rule}, which would let the agents write there; remove it from that file")
     return errors
-
-
-def remove_leaked(paths) -> None:
-    """Remove what an agent managed to create at these paths: a real directory with everything in it, anything else
-    (a file, a link, a dangling link) by unlinking it. A link is never followed, so its target is left alone."""
-    for p in paths:
-        if os.path.isdir(p) and not os.path.islink(p):
-            shutil.rmtree(p)
-        elif os.path.lexists(p):
-            os.unlink(p)
 
 
 def pyc_errors() -> list[str]:
@@ -327,13 +263,11 @@ def pyc_errors() -> list[str]:
 
 
 def tmpdir_errors(*, fresh: bool = False) -> list[str]:
-    """TMPDIR must be a short private directory: agents can write it, so it is one per run, and nothing is read back
-    from it but the canary's proof that its script ran."""
+    """TMPDIR must be a private directory: agents can write it, so it is one per run, and nothing is read back from
+    it."""
     raw = os.environ.get("TMPDIR")
     if not raw:
         return ["TMPDIR is not set; run Whetstone with a fresh one: TMPDIR=$(mktemp -d /tmp/whet.XXXXXX)"]
-    if len(raw.encode()) > TMPDIR_MAX:
-        return [f"TMPDIR is longer than {TMPDIR_MAX} bytes ({raw}); the agents' sandbox needs a short one"]
     p = Path(raw)
     if not p.is_absolute() or not p.is_dir():
         return [f"TMPDIR {raw} is not an absolute path to a directory"]

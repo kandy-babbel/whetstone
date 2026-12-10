@@ -113,7 +113,7 @@ for u in "$CATALOG" "$SPECKIT"; do
     esac
 done
 
-# 1. Tools. Planning runs no uv and no sandbox.
+# 1. Tools. Planning runs no uv.
 if [ "$PLAN" = 1 ]; then TOOLS="git python3 specify"; else TOOLS="git python3 uv specify"; fi
 for t in $TOOLS; do
     command -v "$t" >/dev/null 2>&1 || case $t in
@@ -125,8 +125,6 @@ done
 command -v claude >/dev/null 2>&1 || say "note: claude is not on PATH; the runs need Claude Code 2.1.329 or later"
 if [ "$PLAN" = 1 ]; then
     command -v gh >/dev/null 2>&1 || say "note: gh is not on PATH; planning reads the issue with it"
-else
-    command -v bwrap >/dev/null 2>&1 || say "note: bwrap (bubblewrap) is not on PATH; Claude Code's sandbox needs it, and every run starts by checking it"
 fi
 
 # Git's repository variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like) would point
@@ -188,7 +186,9 @@ check_harness() {
 # to $XDG_STATE_HOME/whetstone/gate/bin/ (~/.local/state by default) under a name its content
 # gives, so that no checkout or edit in the project changes it, and sets up its one hook in
 # the local file, by the absolute paths of this python3, of that copy and of this folder (an
-# older gate hook is replaced); and disableAllHooks false, plansDirectory .whetstone/plans.
+# older gate hook is replaced); a deny rule on the gate's folder there, which keeps the Edit
+# and Write tools off the copy, its log and its session records; and disableAllHooks false,
+# plansDirectory .whetstone/plans.
 # It says what it changed. With check it changes nothing and only checks the files. It
 # writes nothing when a file is not a JSON object or those keys have the wrong type.
 merge_rules() {
@@ -245,6 +245,8 @@ for a in sys.argv[1:]:
         gate = True
     else:
         want[kind].append(a)
+if gate:
+    want["deny"].append(f"Edit(/{os.path.abspath(os.path.dirname(BIN))}/**)")
 
 shared, local = load(SHARED), load(LOCAL)
 moved, added = [], []
@@ -304,10 +306,11 @@ if gate:
         if key not in local or local[key] != value or type(local[key]) is not type(value):
             local[key] = value
             added.append(f"set {key} to {json.dumps(value)} in {LOCAL}")
-if moved:
-    save(SHARED, shared)
+# Your file first: if this stops between the two, the rules are in both files, not in neither.
 if added:
     save(LOCAL, local)
+if moved:
+    save(SHARED, shared)
 for line in moved + added:
     print(line)
 EOF

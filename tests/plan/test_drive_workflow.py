@@ -63,12 +63,12 @@ CONFIG = Path(".specify/extensions/whetstone-plan/whetstone-plan-config.yml")
 CLAUDE = '''#!{python}
 import json, os, re, sys
 prompt = sys.argv[2]
-if not os.environ.get("CLAUDE_NO_GATE"):  # as Claude Code runs the gate's hook the flags set, at the prompt
-    import subprocess, uuid
-    args = sys.argv[1:]
-    hook = json.loads(args[args.index("--settings") + 1])["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
-    subprocess.run(hook, shell=True, check=True, text=True, input=json.dumps({{
-        "hook_event_name": "UserPromptSubmit", "session_id": uuid.uuid4().hex, "prompt": prompt, "cwd": os.getcwd()}}))
+# as Claude Code runs the gate's hook the flags set, at the prompt
+import subprocess, uuid
+args = sys.argv[1:]
+hook = json.loads(args[args.index("--settings") + 1])["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+subprocess.run(hook, shell=True, check=True, text=True, input=json.dumps({{
+    "hook_event_name": "UserPromptSubmit", "session_id": uuid.uuid4().hex, "prompt": prompt, "cwd": os.getcwd()}}))
 with open({prompts!r}, "a") as log:
     log.write(prompt + "\\n")
 with open({calls!r}, "a") as log:
@@ -883,16 +883,12 @@ class Installed(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
         self.assertNotIn("PLANNER_ROOT", kwargs["env"])
 
-    def test_the_agents_get_the_calls_run_tag_and_no_safe_mode(self):
-        """Claude Code runs no hook in safe mode, so an agent started in it would run ungated. Each call's run tag is
-        its own (the loop guard's test sees one per call in the run's log)."""
+    def test_the_agents_get_the_calls_run_tag(self):
         with mock.patch.object(drive.subprocess, "run") as run, \
-                mock.patch.dict(os.environ, {"CLAUDE_CODE_SAFE_MODE": "1", "WHETSTONE_GATE_RUN": "outer"}), \
+                mock.patch.dict(os.environ, {"WHETSTONE_GATE_RUN": "outer"}), \
                 mock.patch.object(drive.plan_config, "read_adr_folders", return_value=["docs/adr"]):
             drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW}, "t1")
-        env = run.call_args.kwargs["env"]
-        self.assertNotIn("CLAUDE_CODE_SAFE_MODE", env)
-        self.assertEqual(env["WHETSTONE_GATE_RUN"], "t1")
+        self.assertEqual(run.call_args.kwargs["env"]["WHETSTONE_GATE_RUN"], "t1")
 
     def test_specify_runs_with_a_pycache_prefix_outside_the_project(self):
         """Spec Kit imports the bundle's decision step on every run; compiled next to it, under .specify/, it would
@@ -914,17 +910,13 @@ FREEZE_SIGN = "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/fre
 
 
 def flags(tokens):
-    """The planning agents' flags among `tokens`: (flag tokens, inline settings, allowed tool rules)."""
+    """The planning agents' flags among `tokens`: (flag tokens, inline settings)."""
     settings = [tokens[i + 1] for i, token in enumerate(tokens) if token == "--settings"]
-    tools = tokens[tokens.index("--allowedTools") + 1]
-    return tokens, json.loads(settings[0]) if len(settings) == 1 else None, re.findall(r"\w+(?:\([^)]*\))?", tools)
+    return tokens, json.loads(settings[0]) if len(settings) == 1 else None
 
 
 class Gated(unittest.TestCase):
-    """Every time Spec Kit's log says it started an agent step, and the step's record says the agent ran, completed or
-    not, the tool gate must have recorded a session of that agent under the tag of the call whose part of the log holds
-    the start, one for each run of it, or the driver stops and every later call refuses the run. The report lists the
-    calls the gate denied the agents of this call."""
+    """The report lists the calls the tool gate denied the agents of this call, and no other call's."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -932,156 +924,31 @@ class Gated(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"XDG_STATE_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        runs = mock.patch.object(drive, "RUNS", Path(tmp.name) / "runs")
-        runs.start()
-        self.addCleanup(runs.stop)
-        (drive.RUNS / "r1").mkdir(parents=True)
 
     @staticmethod
     def log(run, event, agent, **entry):
         drive.gate._log(drive.gate.state_dir(os.environ), {"run": run, "event": event, "agent": agent, **entry})
 
-    @staticmethod
-    def call(tag):
-        """A call begins: its tag, and where Spec Kit's log stands."""
-        drive._log("r1", drive.CALL, {}, gate_run=tag, mark=len(drive._jsonl(drive.RUNS / "r1" / drive.SPEC_LOG)))
-
-    @staticmethod
-    def started(*steps):
-        """Spec Kit's log of the run gets a start of each step: (step id, kind)."""
-        with (drive.RUNS / "r1" / drive.SPEC_LOG).open("a") as log:
-            for step, kind in steps:
-                log.write(json.dumps({"event": "step_started", "step_id": step, "type": kind}) + "\n")
-                log.write(json.dumps({"event": "step_completed", "step_id": step, "status": "completed"}) + "\n")
-
-    @staticmethod
-    def step(status="completed", dispatched=True, **output):
-        return {"status": status, "output": {"prompt": "Whetstone agent: draft\n\nDraft", "dispatched": dispatched,
-                                             **output}}
-
-    def checked(self, tag, state):
-        """The call's check passes, and is logged as the driver logs it."""
-        checked_to, refused = drive.gated("r1", tag, state)
-        drive._log("r1", "resume", state, checked_to=checked_to)
-        return checked_to, refused
-
-    def stops(self, tag, state):
-        with self.assertRaises(SystemExit) as stopped:
-            drive.gated("r1", tag, state)
-        self.assertEqual(drive._records("r1")[-1]["action"], drive.UNCHECKED)
-        (drive.RUNS / "r1" / "state.json").write_text("{}")
-        with self.assertRaises(SystemExit) as refused:
-            drive._run("r1")
-        self.assertIn("started an agent the tool gate did not check", str(refused.exception.code))
-        return str(stopped.exception.code)
-
-    DRAFT = {"run_id": "r1", "step_results": {"draft-spec": {"status": "completed", "output": {
-        "prompt": "Whetstone agent: draft\n\nDraft", "dispatched": True}}}}
-
     def test_the_report_lists_the_calls_the_gate_denied_in_this_call(self):
-        self.call("t1")
         self.log("t1", "UserPromptSubmit", "draft")
         self.log("t1", "PreToolUse", "draft", tool="Read", input="{}", allowed=True, why="")
         self.log("t1", "PreToolUse", "draft", tool="Write", input='{"file_path": "x"}', allowed=False, why="no")
         self.log("t0", "PreToolUse", "draft", tool="Bash", input="{}", allowed=False, why="another call")
-        self.started(("draft-spec", "prompt"), ("write-spec", "gate"))
         state = {"run_id": "r1", "status": "paused", "current_step_id": "write-spec", "inputs": {}, "step_results": {
-            "draft-spec": self.step(), "write-spec": {"status": "paused", "output": {}}}}
-        checked_to, refused = drive.gated("r1", "t1", state)
-        self.assertEqual(checked_to, 4)
+            "write-spec": {"status": "paused", "output": {}}}}
+        refused = drive.denied_calls("t1")
         self.assertEqual(refused, [{"agent": "draft", "tool": "Write", "input": '{"file_path": "x"}', "why": "no"}])
         self.assertEqual(drive.report(state, refused)["denied_calls"], refused)
         self.assertNotIn("denied_calls", drive.report(state, []))
 
-    def test_an_agent_step_the_gate_left_no_record_of_stops_the_driver_completed_or_not(self):
-        critique = {"status": "completed", "output": {"command": "speckit.critique.run", "dispatched": True}}
-        timed_out = {"status": "failed", "error": "timed out after 600 s",
-                     "output": {"prompt": "Whetstone agent: adr-check\n", "dispatched": True}}
-        self.call("t1")
-        self.log("t1", "UserPromptSubmit", "draft")
-        self.log("t0", "UserPromptSubmit", "critique")  # another call's
-        self.started(("draft-spec", "prompt"), ("lane-draft", "shell"), ("critique", "command"))
-        self.assertIn("step `critique` of run r1 started the agent `critique`", self.stops("t1", {
-            "run_id": "r1", "step_results": {"draft-spec": self.step(), "critique": critique,
-                                             "lane-draft": {"status": "completed", "output": {"stdout": ""}}}}))
-        for name in (drive.LOG, drive.SPEC_LOG):  # another run
-            (drive.RUNS / "r1" / name).unlink()
-        self.call("t2")
-        self.started(("adr-check", "prompt"))
-        said = self.stops("t2", {"run_id": "r1", "step_results": {"adr-check": timed_out}})
-        self.assertIn("started the agent `adr-check`", said)
-        self.assertIn("The step's error: timed out after 600 s", said)
-        for name in (drive.LOG, drive.SPEC_LOG):
-            (drive.RUNS / "r1" / name).unlink()
-        self.call("t3")
-        self.started(("draft-spec", "prompt"))
-        self.assertEqual(drive.gated("r1", "t3", {"step_results": {"draft-spec": self.step(dispatched=False)}})[1],
-                         [])
-
-    def test_an_earlier_calls_record_does_not_vouch_for_a_later_start(self):
-        self.call("t0")
-        self.started(("draft-spec", "prompt"))
-        self.log("t0", "UserPromptSubmit", "draft")
-        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
-        self.call("t1")
-        self.started(("draft-spec", "prompt"))  # run again, ungated
-        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
-
-    def test_a_start_a_call_made_and_never_checked_is_checked_by_the_next_call_against_its_own_tag(self):
-        """That call ended before its check (specify failed, or it was killed): the next call checks its starts."""
-        self.call("t0")
-        self.started(("draft-spec", "prompt"))
-        self.log("t0", "UserPromptSubmit", "draft")
-        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
-        self.call("t1")
-        self.started(("draft-spec", "prompt"))  # ended before its check
-        self.call("t2")
-        self.log("t2", "UserPromptSubmit", "draft")  # the next call's own agent vouches for nothing earlier
-        self.assertIn("started the agent `draft`", self.stops("t2", self.DRAFT))
-        self.log("t1", "UserPromptSubmit", "draft")
-        drive._log("r1", "call", {}, gate_run="t3", mark=4)
-        self.assertEqual(drive.gated("r1", "t3", self.DRAFT), (4, []))
-
-    def test_each_run_of_an_agent_needs_a_session_of_its_own(self):
-        self.call("t1")
-        self.started(("draft-spec", "prompt"), ("draft-spec", "prompt"))
-        self.log("t1", "UserPromptSubmit", "draft")
-        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
-        (drive.RUNS / "r1" / drive.LOG).unlink()
-        drive._log("r1", drive.CALL, {}, gate_run="t1", mark=0)
-        self.log("t1", "UserPromptSubmit", "draft")
-        self.assertEqual(drive.gated("r1", "t1", self.DRAFT), (4, []))
-
-    def test_an_agent_started_outside_drive_stops_the_run(self):
-        """A direct `specify workflow resume` between two calls, or a start that ended before it logged its tag."""
-        self.call("t0")
-        self.started(("draft-spec", "prompt"))
-        self.log("t0", "UserPromptSubmit", "draft")
-        self.assertEqual(self.checked("t0", self.DRAFT), (2, []))
-        self.started(("draft-spec", "prompt"))  # a direct resume ran it again
-        self.call("t1")
-        self.assertIn("started the agent `draft`", self.stops("t1", self.DRAFT))
-        (drive.RUNS / "r1" / drive.LOG).unlink()
-        self.call("t2")  # the start before it logged no tag
-        said = self.stops("t2", self.DRAFT)
-        self.assertIn("outside every drive.py call", said)
-
-    def test_a_start_whose_step_has_no_record_yet_is_checked_once_it_has_one(self):
-        self.call("t1")
-        self.started(("draft-spec", "prompt"))
-        self.assertEqual(self.checked("t1", {"step_results": {}}), (0, []))
-        self.call("t2")
-        self.log("t2", "UserPromptSubmit", "draft")  # the next call's own agent does not vouch for the earlier start
-        self.assertIn("started the agent `draft`", self.stops("t2", self.DRAFT))
-
 
 class Flags(unittest.TestCase):
-    """The planning agents' flags: the tool gate's hooks on; MCP servers, auto and bypass mode off; deny rules on Spec
-    Kit's and Whetstone's own files, the intent tier, the ADR folders and freeze sign; shell for Spec Kit's scripts
-    only; writes only to the feature's design folder."""
+    """The planning agents' flags: the tool gate's hooks on; MCP servers, auto and bypass mode off; no allow rule, so
+    the gate grants each call; deny rules on Spec Kit's and Whetstone's own files, the intent tier, the ADR folders and
+    freeze sign."""
 
     def test_the_gate_is_on_mcp_auto_and_bypass_are_off_and_the_mode_is_default(self):
-        tokens, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
+        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
         self.assertIn("--strict-mcp-config", tokens)
         self.assertEqual(tokens.count("--permission-mode"), 1)
         self.assertEqual(tokens[tokens.index("--permission-mode") + 1], "default")
@@ -1098,7 +965,7 @@ class Flags(unittest.TestCase):
         self.assertEqual(settings["permissions"]["disableBypassPermissionsMode"], "disable")
 
     def test_the_deny_rules_keep_the_agents_off_their_own_files_the_intent_and_the_network(self):
-        _, settings, _ = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"], "7-new")))
+        _, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr", "arch/decisions"], "7-new")))
         deny = settings["permissions"]["deny"]
         for rule in (*OWN, "Edit(./specs/intent/**)", "Edit(./docs/adr/**)", "Edit(./arch/decisions/**)",
                      FREEZE_SIGN, "Bash(*../*)", "WebFetch", "WebSearch"):
@@ -1108,37 +975,19 @@ class Flags(unittest.TestCase):
         self.assertFalse([r for r in deny if "repo/" in r], deny)
 
     def test_in_a_harness_the_clone_and_its_adr_folders_are_denied(self):
-        _, settings, _ = flags(shlex.split(drive.agent_args(True, ["docs/adr"], "7-new")))
+        _, settings = flags(shlex.split(drive.agent_args(True, ["docs/adr"], "7-new")))
         deny = settings["permissions"]["deny"]
         for rule in ("Edit(./repo/**)", "Edit(./repo/docs/adr/**)", "Edit(./specs/intent/**)", FREEZE_SIGN):
             self.assertIn(rule, deny)
         self.assertNotIn("Edit(./docs/adr/**)", deny)
 
-    def test_shell_is_spec_kits_scripts_in_folders_the_agents_cannot_write(self):
-        _, settings, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
-        shell = [t for t in tools if t.startswith("Bash(")]
-        self.assertNotIn("Bash(.specify/*)", shell)
-        self.assertNotIn("Bash(bash .specify/*)", shell)
-        for rule in shell:
-            with self.subTest(rule=rule):
-                self.assertRegex(rule, r"^Bash\((bash )?\.specify/(scripts|extensions/\*/scripts)/bash/\*\)$|"
-                                       r"^Bash\((ls|cat|mkdir|date):\*\)$")
+    def test_no_allow_rule_so_only_the_gate_grants_a_call(self):
+        """Default mode allows an agent nothing on its own: a call runs only when the gate's hook answers allow."""
+        tokens, settings = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
+        self.assertFalse([t for t in tokens if t.lower().startswith(("--allowedtools", "--allowed-tools"))], tokens)
+        self.assertNotIn("allow", settings["permissions"])
         self.assertIn("Edit(./.specify/scripts/**)", settings["permissions"]["deny"])
         self.assertIn("Edit(./.specify/extensions/**)", settings["permissions"]["deny"])
-
-    def test_the_only_write_rule_is_the_features_design_folder(self):
-        """The lane check only detects a write; the permission prevents one. Every step writes in the design folder
-        or nowhere, so no agent gets Write or Edit without a path."""
-        _, _, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], "7-new")))
-        writes = [t for t in tools if re.match(r"(Edit|Write|MultiEdit|NotebookEdit)\b", t)]
-        self.assertEqual(writes, ["Edit(./specs/design/7-new/**)"])
-
-    def test_a_run_that_names_no_feature_gives_its_agents_no_write_rule(self):
-        """The run's own first check refuses such a folder, naming it; until then no agent may write anything."""
-        for feature in ("", "7-new)", "..", "7_new"):
-            with self.subTest(feature=feature):
-                _, _, tools = flags(shlex.split(drive.agent_args(False, ["docs/adr"], feature)))
-                self.assertEqual([t for t in tools if re.match(r"(Edit|Write|MultiEdit|NotebookEdit)\b", t)], [])
 
     def test_every_agent_call_gets_the_flags_whether_a_verdict_or_a_resume_started_it(self):
         """The draft runs after the premise verdict; the critique after a resume past markers fixed after grill; the
@@ -1166,19 +1015,6 @@ class Flags(unittest.TestCase):
             self.assertEqual(argv[:1], ["-p"])
             self.assertEqual(argv[2:2 + len(expected)], expected)
 
-    def test_an_agent_the_gate_left_no_record_of_stops_the_driver(self):
-        """Its calls went unchecked; the gate records every agent it sees, under the run tag of the call."""
-        project = Project(spec_text=None)
-        self.addCleanup(project.close)
-        _, started = project.drive("start", project.spec_file(ISSUE_TEXT), ISSUE, NEW)
-        run_id = started["run_id"]
-        (project.premise(run_id)).write_text(premise_report_text())
-        project.env["CLAUDE_NO_GATE"] = "1"
-        proc, _ = project.verdict(run_id, "premise", WRITE)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(f"step `draft-spec` of run {run_id} started the agent `draft`, and the tool gate has no record",
-                      proc.stderr)
-
     def test_a_run_started_with_another_workflow_version_is_not_resumed(self):
         """Spec Kit resumes a run on the copy of the workflow it saved at the start."""
         project = Project(spec_text=None)
@@ -1198,7 +1034,7 @@ class Flags(unittest.TestCase):
         _, started = project.drive("rescope", project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
         project.verdict(started["run_id"], "grill", "approve")
         [argv] = project.calls()
-        _, settings, _ = flags(argv)
+        _, settings = flags(argv)
         deny = settings["permissions"]["deny"]
         for rule in ("Edit(./repo/**)", "Edit(./repo/docs/decisions/**)", "Edit(./repo/arch/adr/**)"):
             self.assertIn(rule, deny)
@@ -1310,11 +1146,6 @@ class LoopGuard(unittest.TestCase):
         self.assertIsNone(drive.loop_stop(records[:19]))
         self.assertIn("20 resumes", drive.loop_stop(records))
 
-    def test_the_run_tags_logged_before_each_call_count_for_nothing(self):
-        call = {"action": drive.CALL, "gate_run": "t1", "step": None, "status": None}
-        self.assertIn("`intent-after-grill`", drive.loop_stop([self.failed(), call] * 3 + [call]))
-        self.assertIsNone(drive.loop_stop([call]))
-
     def test_a_resume_after_the_person_starts_both_counts_again(self):
         records = [self.failed(f"step-{i % 2}") for i in range(19)] + [self.failed()] * 3
         self.assertIsNotNone(drive.loop_stop(records))
@@ -1345,12 +1176,7 @@ class LoopGuard(unittest.TestCase):
         proc, _ = project.drive("resume", run_id)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         actions = [r["action"] for r in project.log(run_id)]
-        self.assertEqual(actions, [logged for action in ["rescope", "verdict"] + ["resume"] * 5
-                                   for logged in (drive.CALL, action)])
-        self.assertEqual(len({r["gate_run"] for r in project.log(run_id) if r["action"] == drive.CALL}), 7)
-        # Each call logged where Spec Kit's log stood as it began, and each action how far its check reached.
-        self.assertTrue(all(isinstance(r.get("mark" if r["action"] == drive.CALL else "checked_to"), int)
-                            for r in project.log(run_id)), project.log(run_id))
+        self.assertEqual(actions, ["rescope", "verdict"] + ["resume"] * 5)
 
 
 class Premise(Driven):

@@ -47,20 +47,20 @@ GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "ini
 CLAUDE = '''#!{python}
 import json, os, re, sys
 prompt = sys.argv[2]
-if not os.environ.get("CLAUDE_NO_GATE"):  # as Claude Code runs the gate's hooks the flags set
-    import subprocess, uuid
-    args, session = sys.argv[1:], uuid.uuid4().hex
-    hooks = json.loads(args[args.index("--settings") + 1])["hooks"]
-    subprocess.run(hooks["UserPromptSubmit"][0]["hooks"][0]["command"], shell=True, check=True, text=True,
-                   input=json.dumps({{"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": prompt,
-                                     "cwd": os.getcwd()}}))
-    if os.environ.get("CLAUDE_BASH"):  # one shell command, through the gate's PreToolUse hook, which has no key to
-        # ask with, so denies it; the command does not run
-        subprocess.run(hooks["PreToolUse"][0]["hooks"][0]["command"], shell=True, check=True, text=True,
-                       capture_output=True, env={{k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}},
-                       input=json.dumps({{
-                           "hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash",
-                           "tool_input": {{"command": os.environ["CLAUDE_BASH"]}}, "cwd": os.getcwd()}}))
+# as Claude Code runs the gate's hooks the flags set
+import subprocess, uuid
+args, session = sys.argv[1:], uuid.uuid4().hex
+hooks = json.loads(args[args.index("--settings") + 1])["hooks"]
+subprocess.run(hooks["UserPromptSubmit"][0]["hooks"][0]["command"], shell=True, check=True, text=True,
+               input=json.dumps({{"hook_event_name": "UserPromptSubmit", "session_id": session, "prompt": prompt,
+                                 "cwd": os.getcwd()}}))
+if os.environ.get("CLAUDE_BASH"):  # one shell command, through the gate's PreToolUse hook, which has no key to
+    # ask with, so denies it; the command does not run
+    subprocess.run(hooks["PreToolUse"][0]["hooks"][0]["command"], shell=True, check=True, text=True,
+                   capture_output=True, env={{k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}},
+                   input=json.dumps({{
+                       "hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash",
+                       "tool_input": {{"command": os.environ["CLAUDE_BASH"]}}, "cwd": os.getcwd()}}))
 with open({calls!r}, "a") as log:
     log.write(json.dumps({{"argv": sys.argv[1:], "feature_dir": os.environ.get("SPECIFY_FEATURE_DIRECTORY")}}) + "\\n")
 kind = ("requirements" if prompt.startswith("Whetstone agent: requirements\\n")
@@ -284,12 +284,6 @@ class Completed(Driven):
 
 class Gated(Driven):
     """Every agent the run starts goes through the tool gate's hooks, from the start on."""
-
-    def test_an_agent_the_gate_left_no_record_of_stops_the_start(self):
-        self.project.env["CLAUDE_NO_GATE"] = "1"
-        proc, _ = self.project.drive("design", FEATURE)
-        self.assertNotEqual(proc.returncode, 0, proc.stdout)
-        self.assertIn("started the agent `requirements`, and the tool gate has no record", proc.stderr)
 
     def test_a_call_the_gate_denied_an_agent_is_in_the_report(self):
         self.project.env["CLAUDE_BASH"] = "curl https://example.com"

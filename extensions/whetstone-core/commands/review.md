@@ -76,10 +76,6 @@ echo "exit=$?"
 - A run takes from a few minutes to over half an hour. Run it in the background if
   your tools allow, or with the longest timeout they allow, and wait for it. Do not
   stop it early or start a second one.
-- The run starts its own Claude Code agents in Claude Code's sandbox. If your shell is
-  itself sandboxed, theirs may not start, and the run stops at its canary step. Then
-  ask the person to let this command run outside your sandbox, or to run it
-  themselves.
 
 ## 5. What came of it
 
@@ -91,9 +87,6 @@ Read the end of the log, then the run's state:
   match, a spec not yet approved, a change that edits any intent alongside other
   files): give the
   person the message as printed. Do not work around it.
-- **Canary failed:** the lockdown does not hold on this machine (a write
-  succeeded, the network was reachable, or the canary's script did not run).
-  Report the message and stop. Never weaken the flags.
 - **Paused at `claims_gate`:** the claim check found claims a person must look at
   (WRONG, unread or unjudged). The report is already written; report it (step 6).
   Then tell the person the run id and that they finish the run themselves, in a

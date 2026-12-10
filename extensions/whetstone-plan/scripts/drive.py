@@ -23,18 +23,11 @@ the person reads and commits (`design`).
 A run's inputs are fixed when it starts. After that, `verdict` passes one gate's verdict, only at the gate the run is
 paused at and only as one of that gate's options, and `resume` passes nothing, so no later call retargets the run.
 
-Each call of specify tags the tool gate's records with a run tag of its own, which drive.py logs in `drive.jsonl`
-with where Spec Kit's own log of the run stood when the call began: a verdict or resume before it runs specify, a
-start once specify returns, since the run's folder does not exist before. Every time Spec Kit's log says it started an
-agent step, and the step's record says the agent ran, completed or not, the gate must have recorded a session of that
-agent under the tag of the call whose part of the log holds the start, one for each run of it, or drive.py stops and
-every later call refuses the run: its calls went unchecked. That covers an agent started outside drive.py, by a direct
-`specify workflow` run or resume, and the starts of a call that ended before its check, which the next call checks; a
-start that ended before it logged its tag cannot be checked, so the next call stops. The calls the gate denied are
-listed in the report (`denied_calls`).
+The planning agents' flags allow nothing on their own: the tool gate grants or denies each call, so an agent whose
+hooks do not run can only read in the project. Each call of specify tags the gate's records with a run tag of its own,
+and the calls the gate denied the call's agents are listed in the report (`denied_calls`).
 
-Each call's run tag, and every start, verdict and resume whose gate check passes, is logged to `drive.jsonl` in the
-run's folder. After 3 failed resumes in a row at one
+Every start, verdict and resume is logged to `drive.jsonl` in the run's folder. After 3 failed resumes in a row at one
 step, or 20 failed resumes in the run, `resume` stops and hands the run to the person; `resume --after-person` runs
 it once anyway and starts both counts again. This guards against a loop, not against tampering: the log is a plain
 file in the run's folder, which your session's file tools are denied and the gate's rules forbid, but which a command
@@ -82,25 +75,16 @@ MARKER_CHECKS = ("intent-after-grill", "intent-after-critique", "intent-after-ad
 SIGN = "python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign"
 MOUNT = Path("repo")
 
-# The headless agent steps get only what they need. This replaces any review lockdown the shell exports: planning
-# agents write the feature's design folder, which a Whetstone review's agents may never do, and nothing else
-# (`agent_args` adds the one write rule, `Edit(./specs/design/<feature>/**)`). Their shell is Spec Kit's scripts, in
-# folders they cannot write, so nothing an agent writes runs.
-TOOLS = ("Read", "Grep", "Glob",
-         *(f"Bash({run}{folder}*)" for folder in (".specify/scripts/bash/", ".specify/extensions/*/scripts/bash/")
-           for run in ("bash ", "")),
-         "Bash(ls:*)", "Bash(cat:*)", "Bash(mkdir:*)", "Bash(date:*)")
 # The tool gate, as hooks: at the agent's prompt gate.py records who the agent is, and before every tool call it asks
-# the Decision API whether the agent's permission allows it. Both paths are absolute, so the agent's folder and PATH
-# choose neither. disableAllHooks false here wins over the project file's value; the project file's own hooks run
-# beside it.
+# the Decision API whether the agent's permission allows it, and grants or denies the call. These flags replace any
+# review lockdown the shell exports: planning agents may write the feature's design folder, which a Whetstone review's
+# agents may never do. Both paths are absolute, so the agent's folder and PATH choose neither. disableAllHooks false
+# here wins over the project file's value; the project file's own hooks run beside it.
 GATE = (sys.executable, "-I", "-B", str(Path(__file__).resolve().parent / "gate.py"), "agent")
 HOOKS = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": shlex.join([*GATE, "UserPromptSubmit"]),
                                           "timeout": 30}]}],
          "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": shlex.join([*GATE, "PreToolUse"]),
                                                     "timeout": 60, "onFailure": "block"}]}]}
-# Claude Code runs no hook under it, so the agents never get it.
-SAFE_MODE = "CLAUDE_CODE_SAFE_MODE"
 # Spec Kit's and Whetstone's own files, which the agents run or take instructions from. `.specify/feature.json` is
 # left out: `specify` records the spec folder there.
 OWN_FOLDERS = (".git", ".claude", ".specify/scripts", ".specify/extensions", ".specify/workflows", ".specify/presets",
@@ -110,8 +94,9 @@ OWN_FILES = (".specify/extensions.yml", ".specify/init-options.json", ".specify/
 # The intent tier and its sign-off are the person's.
 INTENT = "Edit(./specs/intent/**)"
 FREEZE_SIGN = "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)"
-# A `*` in an allow rule matches `../` too, so `.specify/scripts/bash/../../x` would run a file an agent wrote.
-# Spec Kit's git extension switches branches and commits: preflight refuses it enabled, and its scripts stay shut.
+# A path with `../` leaves the folders the agents' scripts live in, so `.specify/scripts/bash/../../x` would run a file
+# an agent wrote. Spec Kit's git extension switches branches and commits: preflight refuses it enabled, and its scripts
+# stay shut.
 SHELL_DENY = ("Bash(*../*)", "Bash(bash .specify/extensions/git/*)", "Bash(.specify/extensions/git/*)")
 
 # Where the review is installed too, Spec Kit imports its `decision` step on every workflow run. Without a prefix,
@@ -125,10 +110,6 @@ KIND = {"start": "new", "rescope": "rescope"}
 # The agents' prompts fence the issue's text as data; text that would close the fence is refused.
 FENCE_END = re.compile(r"</\s*issue\b", re.IGNORECASE)
 LOG = "drive.jsonl"
-CALL = "call"  # the entry that logs a call's run tag, and where Spec Kit's log stood when the call began
-UNCHECKED = "unchecked"  # the entry that logs that an agent of the run went unchecked: every later call refuses it
-SPEC_LOG = "log.jsonl"  # Spec Kit's own log of a run, with an entry for every step it starts
-AGENT_STEPS = ("command", "prompt")  # the kinds of step that start an agent
 IN_A_ROW, IN_ALL = 3, 20
 
 
@@ -138,93 +119,29 @@ def is_harness() -> bool:
 
 
 def agent_args(harness: bool, adr_folders: list[str], feature: str) -> str:
-    """The planning agents' flags. Deny rules win over any allow rule the project's settings merge in. Their one write
-    permission is the feature's design folder; a run whose folder names no feature gets none, and its own first check
-    refuses it before any agent runs."""
+    """The planning agents' flags: default mode and no allow rule, so only the tool gate grants a call, and deny rules,
+    which win over the gate's allow and over any allow rule the project's settings merge in. Their permission lets them
+    write the feature's design folder alone; a run whose folder names no feature gets no permission, and its own first
+    check refuses it before any agent runs."""
     code = "./repo/" if harness else "./"
     deny = [*(f"Edit(./{p}/**)" for p in OWN_FOLDERS), *(f"Edit(./{p})" for p in OWN_FILES),
             INTENT, *(f"Edit({code}{folder}/**)" for folder in adr_folders), FREEZE_SIGN, *SHELL_DENY,
             "WebFetch", "WebSearch", *(["Edit(./repo/**)"] if harness else [])]
     settings = {"disableAllHooks": False, "hooks": HOOKS, "disableAutoMode": "disable",
                 "permissions": {"disableBypassPermissionsMode": "disable", "deny": deny}}
-    tools = (*TOOLS, *([f"Edit(./{spec_folder.design_folder(feature)}/**)"]
-                       if spec_folder.FEATURE.fullmatch(feature) else []))
     return shlex.join(["--setting-sources", "project", "--permission-mode", "default", "--strict-mcp-config",
-                       "--allowedTools", " ".join(tools), "--settings", json.dumps(settings, separators=(",", ":"))])
+                       "--settings", json.dumps(settings, separators=(",", ":"))])
 
 
-def _started(record):
-    """The agent a step record says Spec Kit started, whether or not the step completed; None when it started none."""
-    output = record.get("output") if isinstance(record.get("output"), dict) else {}
-    if output.get("dispatched") is not True:
-        return None
-    if isinstance(output.get("command"), str):
-        return gate.identify("/" + output["command"].replace(".", "-"))  # as Spec Kit invokes the skill
-    return gate.identify(output["prompt"] if isinstance(output.get("prompt"), str) else "")
-
-
-def _unchecked(run_id, state, why, error=""):
-    """Logs that an agent of the run went unchecked, so every later call refuses the run, and exits."""
-    _log(run_id, UNCHECKED, state)
-    sys.exit(f"{why}: its tool calls went unchecked.{error} Next step: show the person. An unchecked step stops every "
-             "later call of this run; start again once Claude Code runs the gate's hooks and can write "
-             f"{gate.state_dir(os.environ)}.")
-
-
-def gated(run_id, run_tag, state):
-    """Checks the agent steps Spec Kit started in the run that no call has checked yet; returns how far its log is
-    checked, to log, and the calls the gate denied this call's agents: {agent, tool, input, why}.
-
-    Each call logs where Spec Kit's log stood when it began (`mark`), so each start belongs to the call whose part of
-    the log holds it, and each run of an agent needs a gate session of its own under that call's tag: a start before
-    every call's part, or more runs of an agent in a call's part than the gate recorded under its tag, stops the run. A
-    start whose step has no record yet is checked once it has one."""
-    log = _records(run_id)
-    since = max((r["checked_to"] for r in log if isinstance(r.get("checked_to"), int)), default=0)
-    calls = [(r["mark"], r["gate_run"]) for r in log
-             if r.get("action") == CALL and isinstance(r.get("mark"), int) and isinstance(r.get("gate_run"), str)]
-    events, results = _jsonl(RUNS / run_id / SPEC_LOG), state.get("step_results") or {}
-    parts = [(mark, calls[i + 1][0] if i + 1 < len(calls) else len(events), tag) for i, (mark, tag) in enumerate(calls)]
-    starts = [(at, e.get("step_id")) for at, e in enumerate(events)
-              if e.get("event") == "step_started" and e.get("type") in AGENT_STEPS]
-    checked_to, owners = len(events), set()
-    for at, step in starts:
-        if at < since:
-            continue
-        owner = next((tag for mark, end, tag in reversed(parts) if mark <= at < end), None)
-        if owner is None:
-            _unchecked(run_id, state, f"step `{step}` of run {run_id} was started outside every drive.py call (a "
-                                      "direct `specify workflow` run or resume, or a start that ended before it "
-                                      "logged its run tag)")
-        owners.add(owner)
+def denied_calls(run_tag):
+    """The calls the gate denied this call's agents: {agent, tool, input, why}."""
     try:
-        found = gate.records(os.environ, owners | {run_tag})
+        found = gate.records(os.environ, run_tag)
     except OSError as exc:
         sys.exit(f"the tool gate's log could not be read: {exc}. Next step: show the person; the run stays where it "
                  "is.")
-    for mark, end, tag in (part for part in parts if part[2] in owners):
-        ran = {}  # agent: the steps that started it in this call's part
-        for at, step in starts:
-            if not mark <= at < end:
-                continue
-            record = results.get(step)
-            if not isinstance(record, dict):
-                checked_to = min(checked_to, at) if at >= since else checked_to
-                continue
-            agent = _started(record)
-            if agent is not None:
-                ran.setdefault(agent, []).append((step, record))
-        sessions = [r.get("agent") for r in found if r.get("run") == tag and r.get("event") == "UserPromptSubmit"]
-        for agent, steps in ran.items():
-            if len(steps) > sessions.count(agent):
-                step, record = steps[-1]
-                error = f" The step's error: {record.get('error')}." if record.get("status") == "failed" else ""
-                _unchecked(run_id, state, f"step `{step}` of run {run_id} started the agent `{agent}`, and the tool "
-                                          "gate has no record of that run of it", error)
-    refused = [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
-               for r in found if r.get("run") == run_tag and r.get("event") == "PreToolUse"
-               and r.get("allowed") is False]
-    return checked_to, refused
+    return [{"agent": r.get("agent"), "tool": r.get("tool"), "input": r.get("input"), "why": r.get("why")}
+            for r in found if r.get("event") == "PreToolUse" and r.get("allowed") is False]
 
 
 def report(state, refused=()):
@@ -267,8 +184,7 @@ def _specify(args, env, run_tag):
                  f"{plan_config.CONFIG}, then run this again.")
     proc = subprocess.run(["specify", "workflow", *args, "--json"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
-                          env={**{k: v for k, v in os.environ.items() if k != SAFE_MODE},
-                               PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
+                          env={**os.environ, PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
                                "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", gate.RUN_ENV: run_tag,
                                **env})
     return proc
@@ -307,9 +223,6 @@ def _run(run_id):
     old: one a resume would run on the copy of an older workflow, which Spec Kit saved when it started."""
     if not (RUNS / run_id / "state.json").is_file():
         sys.exit(f"no run {run_id} under {RUNS}. Next step: use the run_id the start printed.")
-    if any(r.get("action") == UNCHECKED for r in _records(run_id)):
-        sys.exit(f"run {run_id} started an agent the tool gate did not check, so no later call runs it. Next step: "
-                 "show the person; start again.")
     state = _state(run_id)
     workflow = state.get("workflow_id") or WORKFLOW
     saved, installed = _version(RUNS / run_id / "workflow.yml"), _version(RUNS.parent / workflow / "workflow.yml")
@@ -357,9 +270,7 @@ def _jsonl(path):
 
 def loop_stop(records):
     """Why resume hands the run to the person, or None. Counted since the last `--after-person` resume, that one
-    included: 3 failed resumes in a row at one step, or 20 failed resumes in all. A call's run tag counts for nothing
-    here."""
-    records = [r for r in records if r.get("action") != CALL]
+    included: 3 failed resumes in a row at one step, or 20 failed resumes in all."""
     if not records:
         return None
     since = next((records[i:] for i in range(len(records) - 1, -1, -1) if records[i].get("after_person")), records)
@@ -395,11 +306,9 @@ def _start(workflow, inputs, action):
     if len(new) != 1:
         sys.exit(f"specify started no run:\n{proc.stdout}{proc.stderr}")
     run_id = new.pop().name
-    _log(run_id, CALL, {}, gate_run=run_tag, mark=0)
     state = _state(run_id)
-    checked_to, refused = gated(run_id, run_tag, state)
-    _log(run_id, action, state, checked_to=checked_to)
-    return state, refused
+    _log(run_id, action, state)
+    return state, denied_calls(run_tag)
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -428,14 +337,12 @@ def design(feature):
 
 def _resume(run_id, workflow, inputs, action, given=None, **extra):
     run_tag = uuid.uuid4().hex
-    _log(run_id, CALL, {}, gate_run=run_tag, mark=len(_jsonl(RUNS / run_id / SPEC_LOG)))
     proc = _specify(["resume", run_id, *(["-i", given] if given else [])], _step_env(workflow, inputs), run_tag)
     state = _state(run_id)
-    checked_to, refused = gated(run_id, run_tag, state)
-    _log(run_id, action, state, checked_to=checked_to, **extra)
+    _log(run_id, action, state, **extra)
     if proc.returncode != 0 and state["status"] not in ("failed", "aborted"):
         sys.exit(f"specify resume failed:\n{proc.stdout}{proc.stderr}")
-    return state, refused
+    return state, denied_calls(run_tag)
 
 
 def verdict(run_id, gate, value):

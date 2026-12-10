@@ -38,9 +38,6 @@ steps:
     WHETSTONE_ALLOW_PROTECTED: t={{ inputs.allow_protected }}
     WHETSTONE_SPEC: s={{ inputs.spec }}
     WHETSTONE_RUN_ID: '{{ context.run_id }}'
-- id: canary
-  type: workflow
-  workflow: whetstone-canary
 - id: review
   type: workflow
   workflow: whetstone-review

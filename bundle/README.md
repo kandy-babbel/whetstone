@@ -12,24 +12,21 @@ for where the name comes from. One run:
    `.claude/rules/`) from the base commit to `.review/current/conventions/`. It
    binds the change to its feature's spec, checks the spec's `FREEZE`, and copies
    the intent, the design and the pinned ADRs to `.review/current/spec/`.
-2. **canary**: an agent tries to write the repository and to reach the network, and
-   leaves a proof that its script ran; the run stops if a write succeeds, the
-   network answers, or the proof is missing.
-3. **review**: pr-review-toolkit reviews the recorded diff against those
+2. **review**: pr-review-toolkit reviews the recorded diff against those
    conventions and the bound spec; findings are written in cc-review's Finding
    format. A change that breaks the intent is a `goal-alignment` finding.
-4. **triage** (switchable): a decision model decides whether each blocking
+3. **triage** (switchable): a decision model decides whether each blocking
    finding is bikeshedding. A finding is dismissed only when P(bikeshedding)
    reaches the threshold and the model's basis is "taste". While a spec is bound,
    a `goal-alignment` finding is never dismissed.
-5. **shim check** (switchable): an agent names each finding's defect class, finds its
+4. **shim check** (switchable): an agent names each finding's defect class, finds its
    other occurrences, and chooses a local fix, a class fix, or a fix simpler
    than suggested. Occurrences outside the change's files become follow-ups.
-6. **claim check** (switchable): readers quote every claim the change's text makes;
+5. **claim check** (switchable): readers quote every claim the change's text makes;
    a judge per claim about the repo's own code (K1) or about what a test checks
    (K9) tries to break it. A WRONG claim, a file no reader could read and a claim
    no judge ruled on go to a gate for a person.
-7. **report**: `.review/report.json` names the repository, branch, `HEAD`, tree and
+6. **report**: `.review/report.json` names the repository, branch, `HEAD`, tree and
    the spec it was graded against, and lists the findings and what triage dismissed,
    each finding's defect class and follow-ups, every WRONG claim with its failing
    case and evidence, UNSURE claims as notes, and the unread and unjudged items.
@@ -52,7 +49,6 @@ one does not install it.
 | `whetstone-triage` + workflow `whetstone-triage` | extension, workflow | reads findings; writes `triage.json` (`triage.schema.json`); input `threshold` |
 | `whetstone-shim-check` + workflow `whetstone-shim-check` | extension, workflow | reads findings, summary, the change's files and diff; writes `shim-check.json` (`shim-check.schema.json`) |
 | `whetstone-claim-check` + workflows `whetstone-claim-check`, `whetstone-claim-read`, `whetstone-claim-judge` | extension, workflows | reads the change; writes `claim-check.json` (`claim-check.schema.json`); input `model` (default `sonnet`) |
-| `whetstone-canary` | workflow | the lockdown canary; input `model` (default `haiku`) |
 | `decision` 0.9.0 | workflow step | community step package (markuswondrak/spec-kit-decision-step) |
 | `whetstone` | workflow | composes the modules; inputs `triage`, `shim_check`, `claim_check`, `allow_protected` (booleans), `triage_threshold`, `claim_model`, `spec` (`auto`, `none` or an issue number; default `auto`) |
 
@@ -66,7 +62,7 @@ run on its own needs a `.review/` that no full run owns.
 
 ## Requirements
 
-- Linux with Claude Code's sandbox working (bubblewrap); see the repository README.
+- Linux or macOS.
 - Spec Kit 1.3.3 or later, Claude integration; Claude Code 2.1.329 or later with the
   `pr-review-toolkit` plugin enabled, locked down as the repository README describes.
 - `git`, `python3` and `uv` (the core scripts get PyYAML and jsonschema through
@@ -120,8 +116,7 @@ reach, with a
 match, when the spec is not yet approved, in a repository when the change edits
 any intent alongside other files, or
 (in a repository) when the change under review touches `.claude/` or `.specify/` and
-`--input allow_protected=true` was not given. It starts with the lockdown canary (a
-short agent run on `haiku`), which also checks that the network is closed. Nothing is
+`--input allow_protected=true` was not given. Nothing is
 pushed, committed or changed. A run that stops at the gate continues with `specify
 workflow resume <run id>` in a terminal, from the same shell: the same flags and the
 same `TMPDIR`.

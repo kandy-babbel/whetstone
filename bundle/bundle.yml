@@ -44,8 +44,6 @@ provides:
     version: 0.10.0
   - id: whetstone-claim-check
     version: 0.10.0
-  - id: whetstone-canary
-    version: 0.10.0
   - id: whetstone
     version: 0.10.0
 tags:

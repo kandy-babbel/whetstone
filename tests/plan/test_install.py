@@ -189,6 +189,11 @@ def gate_copy(box):
     return box.dir / "state" / "whetstone" / "gate" / "bin" / name
 
 
+def gate_deny(box):
+    """The deny rule on the gate's folder outside the project: its copy, its log and its session records."""
+    return f"Edit(/{box.dir / 'state' / 'whetstone' / 'gate'}/**)"
+
+
 def gate_entry(box, root):
     """The tool gate's hook in your sessions: the python3 install.sh ran, the gate's copy and the project, by their
     absolute paths."""
@@ -198,7 +203,7 @@ def gate_entry(box, root):
 
 
 def local_file(box, root, adr="Edit(./docs/adr/**)", **hooks):
-    return {"permissions": {"ask": PLAN_ASK, "deny": [INTENT, *([adr] if adr else []), *LOCAL_DENY]},
+    return {"permissions": {"ask": PLAN_ASK, "deny": [INTENT, *([adr] if adr else []), *LOCAL_DENY, gate_deny(box)]},
             "hooks": {**hooks, "PreToolUse": [*hooks.get("PreToolUse", []), gate_entry(box, root)]},
             "disableAllHooks": False, "plansDirectory": ".whetstone/plans"}
 
@@ -551,7 +556,8 @@ class AdrFolders(Case):
         template = CONFIGS["whetstone-planner"]["whetstone-plan/whetstone-plan-config.yml"]
         self.assertEqual(without_adr_folders(text), without_adr_folders(template))
         self.assertEqual(settings(app)["permissions"]["deny"],
-                         [INTENT, "Edit(./docs/decisions/**)", "Edit(./arch/adr/**)", *LOCAL_DENY])
+                         [INTENT, "Edit(./docs/decisions/**)", "Edit(./arch/adr/**)", *LOCAL_DENY,
+                          gate_deny(self.box)])
         self.assertIn("note: there is no docs/decisions in the repository yet", result.stdout)
 
     def test_an_upgrade_keeps_the_configured_folders_and_the_option_still_sets_them(self):
@@ -568,7 +574,7 @@ class AdrFolders(Case):
         self.assertEqual(adr_folders((app / PLAN_CONFIG).read_text()), ["docs/adr"])
         # Folder rules are only ever added: the one for a folder no longer listed stays until you remove it.
         self.assertEqual(settings(app)["permissions"]["deny"],
-                         [INTENT, "Edit(./arch/adr/**)", *LOCAL_DENY, "Edit(./docs/adr/**)"])
+                         [INTENT, "Edit(./arch/adr/**)", *LOCAL_DENY, gate_deny(self.box), "Edit(./docs/adr/**)"])
 
     def test_an_empty_list_gives_no_adr_rules(self):
         app = self.box.repository()
@@ -580,7 +586,7 @@ class AdrFolders(Case):
         result = self.box.install(app, "--plan")
         self.assertInstalled(result)
         self.assertIn("ADR folders: none", result.stdout)
-        self.assertEqual(settings(app)["permissions"]["deny"], [INTENT, *LOCAL_DENY])
+        self.assertEqual(settings(app)["permissions"]["deny"], [INTENT, *LOCAL_DENY, gate_deny(self.box)])
 
     def test_a_config_without_the_list_gets_it_from_the_option_and_stops_without_it(self):
         app = self.box.repository()

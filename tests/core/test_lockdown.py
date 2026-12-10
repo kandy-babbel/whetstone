@@ -1,5 +1,5 @@
-"""The lockdown's rules: the agents' flags (only the flags and settings keys Whetstone sets), the settings files
-merged with them, and the removal of what a leaky sandbox let an agent create."""
+"""The lockdown's rules: the agents' flags (only the flags and settings keys Whetstone sets) and the settings files
+merged with them."""
 import json
 import os
 import re
@@ -13,7 +13,7 @@ from paths import PY, REPO, SCRIPTS
 import lockdown
 from gitfixture import commit, init, tempdir
 
-FLAGS_ONLY = ("--setting-sources project --permission-mode acceptEdits --no-session-persistence --strict-mcp-config "
+FLAGS_ONLY = ("--setting-sources project --permission-mode default --no-session-persistence --strict-mcp-config "
               "--output-format json")
 
 
@@ -100,25 +100,33 @@ class Flags(unittest.TestCase):
         s = json.loads(lockdown.SETTINGS_JSON)
         self.assertEqual(s["disableAutoMode"], "disable")
         self.assertEqual(s["permissions"]["disableBypassPermissionsMode"], "disable")
-        for rule in ("Edit(./**)", "Edit(~/**)", "WebFetch(domain:*)", "WebSearch"):
+        for rule in ("Edit(./**)", "Edit(~/**)", "WebFetch", "WebSearch"):
             self.assertIn(rule, s["permissions"]["deny"])
 
+    def test_nothing_but_the_gate_grants_a_call(self):
+        """Default mode, no allow rule and no sandbox: a call the gate does not allow, or every call when its hooks do
+        not run, is denied."""
+        s = json.loads(lockdown.SETTINGS_JSON)
+        self.assertEqual(lockdown.MODE, "default")
+        self.assertNotIn("allow", s["permissions"])
+        self.assertNotIn("sandbox", s)
+
     def test_the_0_9_0_flags_are_refused(self):
-        old = flags({"sandbox": lockdown.SETTINGS["sandbox"], "disableAllHooks": True,
+        old = flags({"sandbox": {"enabled": True}, "disableAllHooks": True,
                      "claudeMdExcludes": ["**/CLAUDE.md", "**/CLAUDE.local.md"],
                      "permissions": {"allow": ["Edit(//tmp/whet.*/**)"], "deny": ["Edit(./**)"]}})
         self.assertRefused(old, "disableAutoMode")
 
-    def test_the_permission_mode_is_required_once_and_must_be_accept_edits(self):
-        without = FLAGS_ONLY.replace("--permission-mode acceptEdits ", "")
+    def test_the_permission_mode_is_required_once_and_must_be_default(self):
+        without = FLAGS_ONLY.replace("--permission-mode default ", "")
         cases = {"missing": flags(before=without),
-                 "twice": flags(after="--permission-mode acceptEdits"),
-                 "twice, as =": flags(after="--permission-mode=acceptEdits")}
-        cases.update({mode: flags(before=FLAGS_ONLY.replace("acceptEdits", mode))
-                      for mode in ("auto", "bypassPermissions", "default", "dontAsk", "plan")})
+                 "twice": flags(after="--permission-mode default"),
+                 "twice, as =": flags(after="--permission-mode=default")}
+        cases.update({mode: flags(before=FLAGS_ONLY.replace("default", mode))
+                      for mode in ("auto", "bypassPermissions", "acceptEdits", "dontAsk", "plan")})
         for name, value in cases.items():
             with self.subTest(name):
-                self.assertRefused(value, "--permission-mode acceptEdits exactly once")
+                self.assertRefused(value, "--permission-mode default exactly once")
 
     def test_session_persistence_off_and_strict_mcp_are_required(self):
         for flag in ("--no-session-persistence", "--strict-mcp-config"):
@@ -164,24 +172,18 @@ class Flags(unittest.TestCase):
         more = settings(permissions__deny=[*lockdown.REQUIRED_DENY, "Read(~/.ssh/**)"])
         self.assertEqual(self.errors(flags(more)), [])
 
-    def test_the_allow_rule_is_exactly_the_tmpdir(self):
-        self.assertRefused(flags(settings(permissions__allow=[lockdown.REQUIRED_ALLOW, "Edit(//tmp/**)"])),
-                           "permissions.allow must be exactly")
+    def test_an_allow_rule_is_refused(self):
+        self.assertRefused(flags(settings(permissions__allow=["Edit(//tmp/whet.*/**)"])),
+                           "--settings permissions.allow is not a key Whetstone sets")
 
     def test_every_settings_key_whetstone_does_not_set_is_refused(self):
         for key, value in (("permissions__defaultMode", "auto"), ("permissions__additionalDirectories", ["/"]),
                            ("permissions__ask", []), ("permissions__disableAutoMode", "disable"),
-                           ("sandbox__filesystem", {"allowWrite": ["/"]}), ("sandbox__network", {"allowedDomains": ["*"]}),
-                           ("sandbox__excludedCommands", ["git *"]), ("autoMode", {"allow": ["x"]}),
+                           ("sandbox", {"enabled": True}), ("autoMode", {"allow": ["x"]}),
                            ("env", {"A": "1"}), ("defaultMode", "auto")):
             with self.subTest(key):
                 self.assertRefused(flags(settings(**{key: value})),
                                    f"--settings {key.replace('__', '.')} is not a key Whetstone sets")
-
-    def test_the_sandbox_keys_are_required(self):
-        for key in lockdown.SETTINGS["sandbox"]:
-            with self.subTest(key):
-                self.assertTrue(self.errors(flags(settings(**{f"sandbox__{key}": None}))))
 
     def test_the_executable_override_is_refused(self):
         self.assertIn("SPECKIT_INTEGRATION_CLAUDE_EXECUTABLE is set",
@@ -189,8 +191,8 @@ class Flags(unittest.TestCase):
 
 
 class SettingsSources(unittest.TestCase):
-    """The project's settings file, the one Claude Code merges with the inline settings, lists included: the keys that
-    widen what agents may write or reach are refused there. Your own settings file and the local one are not read."""
+    """The project's settings file, the one Claude Code merges with the inline settings, lists included: a key that
+    widens what agents reach is refused there. Your own settings file and the local one are not read."""
 
     def setUp(self):
         self.home = tempdir(self)
@@ -211,8 +213,7 @@ class SettingsSources(unittest.TestCase):
 
     def test_no_file_and_harmless_keys_pass(self):
         self.assertEqual(lockdown.settings_source_errors(), [])
-        self.put(self.project, {"model": "opus", "permissions": {"allow": ["Bash(npm test)", "Read(**)",
-                                                                           lockdown.REQUIRED_ALLOW],
+        self.put(self.project, {"model": "opus", "permissions": {"allow": ["Bash(npm test)", "Read(**)", "Write(~/x)"],
                                                                  "deny": ["Edit(./x)"], "defaultMode": "auto"},
                                 "hooks": {"PreToolUse": []}, "disableAllHooks": True,
                                 "sandbox": {"network": {"allowedDomains": ["github.com"]},
@@ -220,35 +221,12 @@ class SettingsSources(unittest.TestCase):
                                             "excludedCommands": []}})
         self.assertEqual(lockdown.settings_source_errors(), [])
 
-    def test_each_widening_key_is_refused(self):
-        cases = {"permissions.additionalDirectories": {"permissions": {"additionalDirectories": ["/srv"]}},
-                 "sandbox.filesystem.allowWrite": {"sandbox": {"filesystem": {"allowWrite": ["~/.kube"]}}},
-                 "sandbox.filesystem.disabled": {"sandbox": {"filesystem": {"disabled": True}}},
-                 "sandbox.excludedCommands": {"sandbox": {"excludedCommands": ["docker *"]}},
-                 "sandbox.network.allowAllUnixSockets": {"sandbox": {"network": {"allowAllUnixSockets": True}}},
-                 "sandbox.network.httpProxyPort": {"sandbox": {"network": {"httpProxyPort": 8080}}},
-                 "sandbox.network.allowUnixSockets": {"sandbox": {"network": {"allowUnixSockets": ["/run/d.sock"]}}},
-                 "sandbox.network.allowLocalBinding": {"sandbox": {"network": {"allowLocalBinding": True}}},
-                 "sandbox.enableWeakerNestedSandbox": {"sandbox": {"enableWeakerNestedSandbox": True}},
-                 "sandbox.socatPath": {"sandbox": {"socatPath": "/tmp/socat"}},
-                 "sandbox.someSettingAddedLater": {"sandbox": {"someSettingAddedLater": True}},
-                 "sandbox.aProtectionAddedLater": {"sandbox": {"aProtectionAddedLater": False}}}
-        for key, doc in cases.items():
-            with self.subTest(key=key):
-                path = self.put(self.project, doc)
-                errors = lockdown.settings_source_errors()
-                self.assertEqual(len(errors), 1, errors)
-                self.assertIn(f".claude/settings.json sets {key}", errors[0])
-                self.assertIn("remove it from that file", errors[0])
-                path.unlink()
-
-    def test_write_allow_rules_are_refused(self):
-        for rule in ("Edit", "Edit(//opt/**)", "Write(~/x)", "NotebookEdit(./n.ipynb)", "Edit(./**)"):
-            with self.subTest(rule):
-                self.put(self.project, {"permissions": {"allow": [rule]}})
-                errors = lockdown.settings_source_errors()
-                self.assertEqual(len(errors), 1, errors)
-                self.assertIn(f"allows {rule}", errors[0])
+    def test_a_directory_added_to_the_working_directories_is_refused(self):
+        self.put(self.project, {"permissions": {"additionalDirectories": ["/srv"]}})
+        errors = lockdown.settings_source_errors()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(".claude/settings.json sets permissions.additionalDirectories", errors[0])
+        self.assertIn("remove it from that file", errors[0])
 
     def test_your_own_and_the_local_settings_files_are_not_read(self):
         """--setting-sources project: Claude Code reads neither, so neither can widen what the agents may do."""
@@ -280,11 +258,12 @@ class Check(unittest.TestCase):
         self.assertEqual((done.returncode, done.stdout), (0, ""))
         (project / ".specify" / "stray.py").write_text("x\n")
         (project / ".claude").mkdir()
-        (project / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Edit"]}}))
+        (project / ".claude" / "settings.json").write_text(json.dumps(
+            {"permissions": {"additionalDirectories": ["/srv"]}}))
         done = self.run_check(project, home)
         self.assertEqual(done.returncode, 1)
         self.assertIn(".specify/stray.py", done.stdout)
-        self.assertIn("allows Edit", done.stdout)
+        self.assertIn("sets permissions.additionalDirectories", done.stdout)
 
     def test_only_your_local_settings_file_may_be_there_uncommitted(self):
         """The planner's install writes it for your own sessions, and the agents do not read it. They read the
@@ -309,24 +288,6 @@ class Check(unittest.TestCase):
     def test_usage(self):
         done = subprocess.run([*PY, str(SCRIPTS / "lockdown.py"), "nonsense"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 2)
-
-
-class RemoveLeaked(unittest.TestCase):
-    def test_removes_files_trees_and_links_never_their_targets(self):
-        d = tempdir(self)
-        outside = tempdir(self)
-        (outside / "keep.txt").write_text("keep\n")
-        (d / "file").write_text("x")
-        (d / "tree" / "deep").mkdir(parents=True)
-        (d / "tree" / "deep" / "f").write_text("x")
-        (d / "tree" / "link-out").symlink_to(outside)
-        (d / "dangling").symlink_to(d / "nowhere")
-        (d / "dirlink").symlink_to(outside)
-        (d / "filelink").symlink_to(outside / "keep.txt")
-        leaked = [str(d / n) for n in ("file", "tree", "dangling", "dirlink", "filelink", "absent")]
-        lockdown.remove_leaked(leaked)
-        self.assertEqual(sorted(p.name for p in d.iterdir()), [])
-        self.assertEqual((outside / "keep.txt").read_text(), "keep\n")
 
 
 if __name__ == "__main__":

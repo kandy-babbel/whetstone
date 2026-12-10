@@ -9,22 +9,23 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
 
 - **New: the tool gate, for every agent Whetstone starts.** Before each tool call, a
   hook (`gate.py`) sends the call and the agent's written permission to the Decision
-  API at api.typesafe.ai, and denies the call unless the answer is `allowed`, and on
-  any error. It never answers `allow`: the sandbox and the deny rules still hold for
-  every call it lets through. It is always on. The agent is told by the start of the
+  API at api.typesafe.ai. It answers `allow` when the answer is `allowed`, and `deny`
+  otherwise and on any error. Nothing else grants an agent a call: the flags set
+  default mode and no allow rule, so an agent whose hooks do not run can only read in
+  the project. Deny rules still win over the gate's `allow`. It is always on. The agent is told by the start of the
   prompt Whetstone wrote; the planner's three prompt steps now start with the line
   `Whetstone agent: <name>`. An agent denied `gate_denials_in_a_row` calls in a row (3)
   or `gate_denials_in_all` in all (20) is stopped; both are set in the workflow's
   config. The review report lists every refused call under `denied_calls`; the
   planner's step report lists those the gate denied, read from the gate's log, whose
-  records carry a run tag. The gate must show it ran: the canary passes only when the
-  gate recorded the canary agent and decided its call, and the planner stops when a
-  step in which Spec Kit started an agent, completed or not, left the gate no session
-  under the tag of the call that started it, one for each run of it, and then refuses
-  the run on every later call. So does an agent started outside `drive.py`, by a direct
-  `specify workflow` run or resume. A step a verdict or resume ran, whose call ended
-  before its check, is checked by the next call. The gate's log is yours alone (0600)
-  and is rotated at 10 MB.
+  records carry a run tag. The gate's log is yours alone (0600) and is rotated at
+  10 MB.
+- **Breaking: the review's agents run without a sandbox, and the canary is gone.**
+  The gate grants every call, so the sandbox, the canary that tested it, the
+  `whetstone-canary` workflow and the `speckit.whetstone-core.canary` command are
+  removed, and bubblewrap is no longer required. A command the gate lets through can
+  reach the network: keeping secrets off it is the job of the CI or machine that runs
+  Whetstone.
 - **Breaking: every run needs `TYPESAFE_API_KEY`,** review and planning, triage on or
   off: `setup` and the planner's preflight refuse to start without it. Every agent's
   tool calls, with their inputs in full, go to api.typesafe.ai; the prompt and tool
@@ -38,7 +39,8 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   the review, beside the gate; until now the review switched every hook off.
 - **With the planner, your own sessions are gated too.** `install.sh --plan` copies the
   gate out of the project, to `whetstone/gate/bin/` under `~/.local/state` or
-  `$XDG_STATE_HOME`, so that no checkout or edit in the project changes it, and writes
+  `$XDG_STATE_HOME`, so that a checkout or an edit in the project does not change it
+  (the README lists the exceptions), and writes
   its hook to `.claude/settings.local.json`, by the full paths of `python3`, the copy
   and the project, with `disableAllHooks: false`, `plansDirectory: ".whetstone/plans"`
   and deny rules that keep the Edit and Write tools off `.specify/`'s own files,
@@ -65,34 +67,30 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   `.review/pyc`.
 - **Security: `setup` refuses files git tracks under `.review/` or
   `.specify/workflows/runs/`.** Ignored is not untracked: a branch could commit a
-  compiled script under `.review/pyc`, which ran in place of Whetstone's own outside
-  the sandbox, or a claim cache or ledger that Whetstone trusted as its own.
-- **Planning agents may write only their design folder:** their one write permission
-  is `Edit(./specs/design/<feature>/**)`. The lane check after each step still names
+  compiled script under `.review/pyc`, which ran in place of Whetstone's own, or a
+  claim cache or ledger that Whetstone trusted as its own.
+- **Planning agents may write only their design folder:** their permission names it,
+  and the gate grants no other write. The lane check after each step still names
   anything else they changed, but misses writes git ignores.
 
 - **Breaking: export the review flags again.** `SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS`
   now carries `disableAutoMode` and `permissions.disableBypassPermissionsMode`, both
-  `"disable"`, and three more deny rules: `Edit(~/**)`, `WebFetch(domain:*)` and
-  `WebSearch`. The guard requires `--permission-mode acceptEdits` exactly once, and
-  accepts no flag and no settings key that Whetstone does not set; extra deny rules are
-  the one addition allowed. A shell that still exports the 0.9.0 value is refused at
+  `"disable"`, and three more deny rules: `Edit(~/**)`, `WebFetch` and `WebSearch`. The
+  sandbox settings and the allow rule are gone. The guard requires `--permission-mode
+  default` exactly once, and accepts no flag and no settings key that Whetstone does
+  not set; extra deny rules are the one addition allowed. A shell that still exports the 0.9.0 value is refused at
   `setup`, and the message names the command to run: `export
   SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS="$(python3 -I -B
   .specify/extensions/whetstone-core/scripts/lockdown.py flags)"`; the README now
   shows that line in place of the value. Until now, a
   `defaultMode: "auto"` in your own settings, with no `--permission-mode` in the flags,
   started the review agents in auto mode while every check passed.
-- **Breaking: the project's settings file may not widen what the review's agents may
-  do.** Claude Code merges list settings across the project's `.claude/settings.json`
+- **Breaking: the project's settings file may not widen what the review's agents
+  reach.** Claude Code merges list settings across the project's `.claude/settings.json`
   and the inline `--settings`. The README said the inline settings won; that was wrong.
   `setup`, every guard step and the new `lockdown.py check` now stop when the file sets
-  `permissions.additionalDirectories`, sets any `sandbox` setting other than the few
-  that cannot widen the sandbox (the four the flags set, whose values win, and the deny
-  lists and locks), or allows an `Edit`, `Write` or `NotebookEdit` rule other than
-  `Edit(//tmp/whet.*/**)`. The sandbox settings are an allow-list, so one Claude Code
-  adds later is refused until it is known not to widen the sandbox. The message names
-  the file and the key. A broad `Edit` allow rule there now has to go.
+  `permissions.additionalDirectories`. The message names the file and the key. Its
+  allow rules are not refused: the gate decides every call while its hooks run.
 - **Breaking: planning verdicts go through `drive.py verdict`.** `drive.py resume <run
   id>` takes no input any more. A verdict is `drive.py verdict <run id> <gate>
   "<value>"`: `premise` takes `write the spec`, `no spec needed` or `not worth doing`;
@@ -167,8 +165,8 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   harness's current branch, when they are not set.
 - **Security: the triage steps run `uv` isolated.** They ran `uv run --no-project`
   without `--isolated --no-config`. In a repository, a branch's `uv.toml` or
-  `[tool.uv]` could point them at another package index, for code that runs outside the
-  sandbox. They now run like every other step, and a test checks every `uv run` in the
+  `[tool.uv]` could point them at another package index, for code that runs with your
+  rights. They now run like every other step, and a test checks every `uv run` in the
   workflows.
 - **Whetstone's git ignores replace refs and grafts.** Anyone who could write the
   reviewed clone's `.git` could substitute the blobs in the diff the agents review
@@ -186,13 +184,6 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
 - **`setup` checks `repo/` before it moves an earlier run.** A `repo/` that was not a
   plain local clone used to be refused only after the earlier run's files had moved to
   `.review/previous/`.
-- **The canary proves it ran, and probes the network.** Its script now writes a proof
-  file holding the nonce in its `TMPDIR`; `canary-check` requires it, reads it and
-  deletes it. Before, an agent whose every command was refused could answer all-false
-  and pass. The script also tries to reach `api.github.com:443`, directly and through
-  the sandbox's proxy, and the run stops if it can. A leaked directory no longer
-  crashes the check: it is removed with its contents, and a link is removed without
-  following it.
 - **The reviewer runs no `gh` at all,** as the other agents' prompts already said. It
   now reports text in the change that addresses reviewers or AI agents as a `security`
   finding, and never follows it.
@@ -303,16 +294,15 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   critique.
 
 - **Planning agents are locked down further.** Their flags turn off MCP servers, auto
-  mode and bypass mode, set the permission mode to `default`, and run the tool gate.
-  Deny rules keep
+  mode and bypass mode, set the permission mode to `default` with no allow rule, and
+  run the tool gate, which alone grants a call. Deny rules keep
   the file tools off `.git/`, `.claude/`, Spec Kit's and Whetstone's own files under
   `.specify/`, `specs/intent/`, the ADR folders, and `repo/` in a harness. They also
   deny `WebFetch`, `WebSearch`, `freeze.py sign`, the `git` extension's scripts and any
-  command containing `../`. The shell runs only Spec Kit's scripts, from folders the
-  agents cannot write. Before, `Bash(.specify/*)` ran any file an agent wrote under
-  `.specify/`. Not yet in place: a sandbox, so an allowed command can still reach the
-  network. The project's own settings still load and can allow more, and their hooks
-  run.
+  command containing `../`. Before, `Bash(.specify/*)` ran any file an agent wrote under
+  `.specify/`. There is no sandbox, so a command the gate lets through can reach the
+  network. The project's own settings still load: their allow rules grant a call when
+  the gate's hooks do not run, and their hooks run.
 - **Preflight checks more.** The project must be the top level of a git checkout, and a
   harness passes only when `repo/` is a local clone of its own, by the rules the review
   uses. A run also stops at its first step while Spec Kit's `git` extension is enabled,
@@ -333,7 +323,7 @@ runs behind a tool gate ([docs/design/tool-gate.md](docs/design/tool-gate.md)).
   input, a docstring citing another project's spec, and the preset's description of its
   wrap template.
 - **Tests.** `tests/core/` is new: the lockdown's flags and the settings files, git's
-  environment, the tree freeze, `setup`'s order, the canary, the triage evidence, the
+  environment, the tree freeze, `setup`'s order, the triage evidence, the
   review's prompts and workflows, and the spec binding with its `FREEZE` checks. A
   cross-test signs an intent with the planner's real `freeze.py sign`, in a repository
   and in a harness, and binds the review to it, so the two hashers cannot drift apart.

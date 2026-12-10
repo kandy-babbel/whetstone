@@ -67,6 +67,10 @@ def denied(out):
     return out is not None and out["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def granted(out):
+    return out is not None and out["hookSpecificOutput"]["permissionDecision"] == "allow" and "continue" not in out
+
+
 class Gate(unittest.TestCase):
     def setUp(self):
         server = HTTPServer(("127.0.0.1", 0), StandIn)
@@ -111,8 +115,7 @@ class Gate(unittest.TestCase):
     # The planning and review agents.
 
     def test_each_agent_is_told_by_the_start_of_its_prompt(self):
-        for prompt, agent in (("/speckit-whetstone-core-canary 0123", "canary"),
-                              ("/pr-review-toolkit:review-pr all applicable reviews", "reviewer"),
+        for prompt, agent in (("/pr-review-toolkit:review-pr all applicable reviews", "reviewer"),
                               ("/speckit-whetstone-shim-check-run", "shim-check"),
                               ("/speckit-whetstone-claim-check-read b1", "claim-reader"),
                               ("/speckit-whetstone-claim-check-judge b1", "claim-judge"),
@@ -121,7 +124,8 @@ class Gate(unittest.TestCase):
                               ("Whetstone agent: adr-check\n\nCheck", "adr-check"),
                               ("Whetstone agent: requirements\n\nWrite", "requirements"),
                               ("Draft the spec.md", "unknown"), ("x\nWhetstone agent: draft", "unknown"),
-                              ("Whetstone agent: you", "unknown"), ("/speckit-planx", "unknown"), ("", "unknown")):
+                              ("Whetstone agent: you", "unknown"), ("/speckit-planx", "unknown"), ("", "unknown"),
+                              ("/speckit-whetstone-core-canary 0123", "unknown")):
             with self.subTest(prompt=prompt):
                 self.assertEqual(gate.identify(prompt), agent)
 
@@ -162,9 +166,10 @@ class Gate(unittest.TestCase):
         self.assertEqual(gate.FEATURE.pattern, spec.FEATURE.pattern)
         self.assertEqual(gate.__dict__["EXT"] / "whetstone-core-config.yml", whetstone.CONFIG)
 
-    def test_an_allowed_call_passes_and_the_prompt_is_never_sent(self):
+    def test_an_allowed_call_is_granted_and_the_prompt_is_never_sent(self):
+        """An agent's flags allow nothing, so the gate's `allow` is what lets the call run."""
         self.start("/speckit-whetstone-shim-check-run SECRET-ISSUE-TEXT")
-        self.assertIsNone(self.call("git diff"))
+        self.assertTrue(granted(self.call("git diff")))
         [(auth, body)] = StandIn.sent
         self.assertEqual(auth, "Bearer k")
         self.assertEqual(body["model"], "jev-latest")
@@ -217,10 +222,10 @@ class Gate(unittest.TestCase):
             self.event("you", "UserPromptSubmit", prompt="hi")
 
     def test_a_later_prompt_does_not_change_who_the_agent_is(self):
-        self.start("/speckit-whetstone-core-canary 1")
+        self.start("/speckit-whetstone-shim-check-run 1")
         self.start("/pr-review-toolkit:review-pr")
         self.call()
-        self.assertEqual(StandIn.sent[0][1]["state"]["agent"], "canary")
+        self.assertEqual(StandIn.sent[0][1]["state"]["agent"], "shim-check")
 
     def test_an_agent_is_stopped_at_its_limits_from_the_config(self):
         StandIn.answer = allowed("not_allowed")
@@ -233,7 +238,7 @@ class Gate(unittest.TestCase):
         for _ in range(3):
             self.assertNotIn("continue", self.call(session="s2"))
         StandIn.answer = allowed()
-        self.assertIsNone(self.call(session="s2"))
+        self.assertTrue(granted(self.call(session="s2")))
         StandIn.answer = allowed("not_allowed")
         self.assertIs(self.call(session="s2")["continue"], False)  # 4 in all
 
@@ -319,12 +324,20 @@ class Gate(unittest.TestCase):
                     path.write_text(text)
                 with self.assertRaises((OSError, ValueError)):
                     self.call("git status", mode="you")
+                with self.assertRaises((OSError, ValueError)):  # a sign too: its ask rule is among those rules
+                    self.sign()
         self.assertEqual(StandIn.sent, [])
         path.unlink()
         shared = {"permissions": {"ask": ASKED, "deny": DENIED}}
         (self.root / ".claude" / "settings.json").write_text(json.dumps(shared))
         with self.assertRaises(OSError):  # the shared file, which a checkout can change, is not read
             self.call("git status", mode="you")
+
+    def test_your_rules_lift_nothing_for_whetstones_scripts_but_a_planner_run_through_drive(self):
+        """A script that writes the intent tier, run on its own, is judged like any other code the session runs."""
+        self.assertIn("running Whetstone's planner through its drive.py", gate.YOU)
+        self.assertIn("No other script under .specify/extensions/ gets it", gate.YOU)
+        self.assertNotIn("may do what they do", gate.YOU)
 
     def sign(self, command=f"{gate.SIGN} 7-new", **fields):
         return self.call(command, mode="you", **fields)
@@ -476,13 +489,15 @@ class Gate(unittest.TestCase):
                                   capture_output=True, text=True,
                                   env={**os.environ, "XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": ""})
             return json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        for command in ("git status", f"{gate.SIGN} 7-new"):  # without the rules in its local file, nothing
+            with self.subTest(command=command):
+                self.assertIn("FileNotFoundError", why(command, project))
+        project_settings(project)
         for command, cwd, said in ((f"{gate.SIGN} 7-new", project, "one the person typed"),
                                    (f"{gate.SIGN} 7-new", project / "specs", "signed only with the Bash tool"),
-                                   ("git status", project, "FileNotFoundError")):
+                                   ("git status", project, "TYPESAFE_API_KEY is not set")):
             with self.subTest(command=command, cwd=cwd.name):
                 self.assertIn(said, why(command, cwd))
-        project_settings(project)
-        self.assertIn("TYPESAFE_API_KEY is not set", why("git status", project))
 
     def test_whetstone_core_and_whetstone_plan_ship_the_same_gate(self):
         self.assertEqual((SCRIPTS / "gate.py").read_bytes(), PLAN_GATE.read_bytes())

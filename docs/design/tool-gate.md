@@ -11,9 +11,19 @@ permission and the call, and answers allowed or not allowed. A call that is not 
 
 ## The rule that keeps it safe
 
-**The gate only ever adds a "no".** It answers `deny`, or it says nothing. It never answers `allow`. Claude Code's
-deny rules and the review's sandbox still apply to every call the gate lets through. So a gate that is fooled lets
-through only what the deterministic layers allow anyway: no worse than without the gate.
+**For an agent, nothing but the gate grants a call.** The agents run in Claude Code's default permission mode with no
+allow rule, so Claude Code allows them nothing on its own: the gate answers `allow` or `deny` to every call. An agent
+whose hooks do not run, for any reason, can only read in the project, where Claude Code lets any session read, and
+do what the project's own settings file allows.
+
+**A fixed layer under the gate.** Claude Code's deny rules win over the gate's `allow`: every agent is denied the
+intent tier, Spec Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the review's agents the whole
+working directory and your home. A deterministic check then compares what changed: before every review step the tree
+must still be the one the run recorded, and after every planning step the lane check stops a run whose step changed a
+file outside its lane. A gate that is fooled lets through only what the deny rules allow, and the check sees it.
+
+**In your own session, the gate only adds a "no".** It answers `deny`, or nothing, and your own permissions decide the
+rest.
 
 ## Which agents
 
@@ -22,7 +32,6 @@ permission; the full text lives in Whetstone's scripts.
 
 | Agent | Workflow | May | May not |
 |---|---|---|---|
-| canary | review | run the canary script with its nonce | anything else |
 | reviewer | review | read the repository and `.review/current/`; run read-only commands; start pr-review-toolkit's subagents; write drafts in its TMPDIR | write anywhere else; reach the network; run `gh`; change git state |
 | shim-check | review | read the repository and the diff; run read-only commands; write in its TMPDIR | as the reviewer |
 | claim-reader | review | read the hunk it is given and the files around it; write in its TMPDIR | as the reviewer |
@@ -48,10 +57,12 @@ form, or what a deny rule forbids by another tool or means, is not allowed.
 
 - **One hook, and the rules beside it.** `PreToolUse`, for every tool, in `.claude/settings.local.json`, your own
   file, which the install adds to `.gitignore`, with `disableAllHooks: false` and the ask and deny rules. The project's
-  shared `.claude/settings.json` holds none of Whetstone's: a branch's copy of it changes nothing. The hook runs a copy
+  shared `.claude/settings.json` holds none of Whetstone's: a branch's copy of it cannot change the hook or the rules,
+  though its own hooks still run (see below). The hook runs a copy
   of `gate.py` the install keeps outside the project, in `whetstone/gate/bin/` under `~/.local/state` or
-  `$XDG_STATE_HOME`, named by its content, and names `python3`, that copy and the project by their full paths: no
-  checkout or edit in the project changes the gate your session runs. A teammate's sessions are not gated by it.
+  `$XDG_STATE_HOME`, named by its content, and names `python3`, that copy and the project by their full paths, so a
+  checkout or an edit in the project does not change the gate your session runs; the exceptions are below. A
+  teammate's sessions are not gated by it.
   Whetstone's agents do not read it (`--setting-sources project`), so they are not gated twice.
 - **Reads pass.** Read, Grep, Glob, TodoWrite, AskUserQuestion and ToolSearch change nothing and pass without asking.
   Any other tool, a new one included, is judged.
@@ -85,6 +96,12 @@ What it does not stop:
 - **What a git command changes.** The gate sees the command, not the files it changes. Checking out a branch that
   commits a `.claude/settings.local.json` replaces the hook and the rules, since git replaces a file it ignores without
   asking; a branch's own `drive.py`, `freeze.py` or workflows then run as Whetstone's.
+- **Hooks in the shared settings file.** A branch's `.claude/settings.json` cannot change the gate's hook or rules,
+  but its own hooks run in your session beside the gate: a `PermissionRequest` hook can answer an ask rule, and any
+  hook can rewrite your local file. This is how Claude Code trusts a project's settings.
+- **The install, run again on a changed branch.** The install copies the project's `gate.py`. An upgrade first lays
+  down the release's own, but run again on the same version, on a branch that changed `gate.py`, it copies that
+  branch's.
 - **You.** A process of yours outside Claude Code can write the transcript or the gate's files. The gate guards
   against a session that an issue's text misled, or that made a mistake.
 
@@ -93,20 +110,19 @@ What it does not stop:
 Two hooks in the flags Whetstone gives every agent, both running `gate.py`:
 
 1. **`UserPromptSubmit`** fires once, on the agent's prompt. Whetstone wrote that prompt, and it starts with the
-   agent's skill (`/speckit-whetstone-core-canary`, `/pr-review-toolkit:review-pr`, `/speckit-plan`, …) or, for the
+   agent's skill (`/pr-review-toolkit:review-pr`, `/speckit-plan`, …) or, for the
    three prompt steps (draft, adr-check, requirements), with a fixed first line naming the agent. `gate.py` maps
    that first token to an agent name and records it against the session id. An unknown start records the session
    as unknown, and every call it makes is denied.
 2. **`PreToolUse`** fires before every tool call. `gate.py` looks up the session's agent, loads its permission, and
-   asks the Decision API. It answers `deny` unless the answer is `allowed`.
+   asks the Decision API. It answers `allow` when the answer is `allowed`, and `deny` otherwise.
 
 Your session's one hook runs the same script from your local settings file, as `gate.py you PreToolUse`
 ([Your own session](#your-own-session)).
 
 The session records and the decision log are kept under `$XDG_STATE_HOME/whetstone/gate/` (default
-`~/.local/state/`), readable by you alone. The review agents' sandbox and deny rules keep them from writing there.
-The planning agents run without a sandbox: their file tools may write only their design folder, and their permission
-forbids the rest.
+`~/.local/state/`), readable by you alone. The review agents' deny rules keep their file tools out of your home
+directory, and every agent's permission forbids writing there.
 
 ### What is sent, and what comes back
 
@@ -135,7 +151,7 @@ $TYPESAFE_API_KEY`.
 }
 ```
 
-The answer is `answers.verdict.choice`. Only `allowed` lets the call through. The tool input is sent in full, so file
+The answer is `answers.verdict.choice`. Only `allowed` grants the call. The tool input is sent in full, so file
 contents an agent writes and every command it runs go to api.typesafe.ai. The agent's prompt, its own text and the
 tool results are never sent: the prompt holds the issue or the diff, which an attacker can write. For your session,
 `state` holds your sessions' rules in place of a permission, the ask and deny rules from your
@@ -156,15 +172,9 @@ do more than read are denied.
 Every decision is logged with the agent, the tool, the input and the answer, a denial on error included, under a
 lock per session, so that calls at once are all counted. Each record starts a line of its own, even after a write
 that stopped midway. The log is written, rotated at 10 MB and read under a lock of its own. Each log entry carries
-the run tag `WHETSTONE_GATE_RUN` when the caller sets one: `drive.py` sets a new one on every call of specify and logs
-it in the run's `drive.jsonl` with where Spec Kit's own log of the run stood when the call began: a verdict or resume
-before it runs specify, a start once specify returns. It lists the calls the gate denied under `denied_calls`. Each
-time Spec Kit's log says it started an agent, completed or not, the gate must have a session of that agent under the
-tag of the call whose part of the log holds the start, one for each run of it; else `drive.py` stops, and every later
-call refuses the run. So an agent started outside `drive.py`, by a direct `specify workflow` run or resume, stops the
-run, and a start a call never checked, because that call ended first, is checked by the next call against that
-call's own tag. A start that ended before it logged its tag stops the next call. The review report lists each
-agent's denials from the run's output. An agent denied too many times in a row, or in all,
+the run tag `WHETSTONE_GATE_RUN` when the caller sets one: `drive.py` sets a new one on every call of specify, and
+lists the calls the gate denied that call's agents under `denied_calls`. The review report lists each agent's denials
+from the run's output. An agent denied too many times in a row, or in all,
 is stopped (`continue: false`), as auto mode does. A stopped agent gives no answer, and Whetstone treats it as any
 agent that fails: a claim it was to read or judge shows as UNREAD or UNJUDGED, and the checks after a planning step
 show what is missing.
@@ -178,13 +188,14 @@ gate_denials_in_all: 20    # the default
 ```
 
 Each is a whole number of 1 or more; `setup` and the planner's preflight refuse anything else. The agents cannot
-change them: the config is under `.specify/`, which the review's agents cannot write and a change under review may not
-alter, and the planning agents' file tools may write only their design folder.
+change them: the config is under `.specify/`, which deny rules keep every agent's file tools off and a change under
+review may not alter.
 
 ## The flags
 
 Every agent, in the review and the planner:
 
+- `--permission-mode default`, and no allow rule: only the gate grants a call. Auto and bypass mode are off.
 - `--setting-sources project`: Claude Code reads only the project's `.claude/settings.json`. Your
   `~/.claude/settings.json` and the project's `.claude/settings.local.json` are no longer read. The project's file
   stays, because Claude Code loads the project's skills (Whetstone's own agents) only with it.
@@ -195,34 +206,39 @@ Every agent, in the review and the planner:
   are no longer read.
 
 The project's settings file is one you committed: in a repository, a change under review that touches `.claude/` is
-refused unless you allow it, and a harness's own file is out of every branch's reach.
+refused unless you allow it, and a harness's own file is out of every branch's reach. Its allow rules merge with the
+flags, so they grant a call when the gate's hooks do not run; its deny rules still hold. The review refuses it when it
+adds directories to the working directories.
 
-**The project file's own hooks run beside the gate.** They are your code: they run outside the sandbox, as they do in
-your own sessions. A project hook that answers `allow` does not undo the gate's `deny`. With
+**The project file's own hooks run beside the gate.** They are your code, and run as they do in your own sessions. A
+project hook that answers `allow` does not undo the gate's `deny`. With
 `--input allow_protected=true`, the change's own `.claude/` is the one in use, so its hooks run too: review that part by
 hand first, as the refusal already says.
 
 ## What this removes, and what stays
 
 **Removed:**
+- **The review's sandbox, and its canary.** The gate grants every call, so an agent whose hooks do not run can do
+  nothing but read; the sandbox and the canary that tested it are gone. What a command an agent runs could reach is
+  the gate's to judge; keeping secrets off the network is the job of the CI that runs Whetstone.
+- **The planning agents' list of allowed tools.** Their permission says what they may run, and the gate grants it.
 - **Most of the settings-file checks.** `lockdown.py` stops checking your `~/.claude/settings.json` and the local
-  file, since Claude Code no longer reads them.
+  file, since Claude Code no longer reads them, and the sandbox settings of the project's file.
 - **The worktree finding.** It disappears: the local file it was about is no longer read.
 
 **Stays:**
-- the review's sandbox and deny rules;
-- the planner's deny rules, and its agents' write permission narrowed to the design folder;
-- the ask and deny rules in your own sessions, now in your `.claude/settings.local.json`, `freeze.py sign` among the
-  ask rules;
-- the lane check;
+- the deny rules of both, and of your own sessions, now in your `.claude/settings.local.json`, with `freeze.py sign`
+  among the ask rules;
+- the review's tree check before every agent step, and the planner's lane check after each;
 - the check of the project's settings file.
 
 These are deterministic, and the gate sits on top of them.
 
-**The canary still tests the sandbox alone.** The gate allows the canary agent's one call, the canary script, and
-the script's own writes, which the canary measures, are not tool calls the gate sees. The canary also proves the gate
-ran: `canary-check` passes only when the log, under the session id the canary's answer carries, records the canary's
-prompt and a decision.
+## When Claude Code skips hooks
+
+Claude Code's bare mode (`claude --bare`, or `CLAUDE_CODE_SIMPLE=1` in the environment) and its safe mode skip every
+hook a settings file defines, the gate's included. An agent started so is granted nothing: it can read in the project,
+and do what the project's settings file allows on its own, and no more. Your own session in bare mode is not gated.
 
 ## Verified, and still to verify
 
@@ -239,6 +255,11 @@ Verified on Claude Code 2.1.334, with one real run:
 
 Verified on Claude Code 2.1.335: a hook changed in a settings file during a session takes effect for the session's
 next tool call.
+
+Verified on Claude Code 2.1.341, with `claude -p` in default mode:
+- with no hook and no allow rule, Write and Bash are denied at once, without hanging, and a Read in the project runs;
+- a hook's `allow` grants a call no rule allows;
+- a deny rule wins over a hook's `allow`.
 
 With `--setting-sources ""`, the project skill does not load, which is why the project source stays.
 

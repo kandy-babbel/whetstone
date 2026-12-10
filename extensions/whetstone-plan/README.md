@@ -191,8 +191,7 @@ folder from the run's environment.
 
 - The `whetstone-planner` bundle, installed where you plan, from the top level of
   its checkout: `sh install.sh --plan`. It is separate from the review, so the
-  planning machine needs nothing the review does (no sandbox, no `uv`, no
-  `base_ref`), and a review machine never gets the planner. Both can share a
+  planning machine needs nothing the review does (no `uv`, no `base_ref`), and a review machine never gets the planner. Both can share a
   repository or a harness.
 - `TYPESAFE_API_KEY`, in the shell you start Claude Code from: the tool gate asks
   the Decision API at api.typesafe.ai about every tool call the agents make, and
@@ -230,39 +229,42 @@ folder from the run's environment.
 
 ## The lockdown does not apply
 
-A review's agents run in Claude Code's sandbox with the working directory
-read-only (repository README, *Lock down Claude Code*). The critique writes its
-report, so planning agents do not run under that lockdown. `drive.py` gives them
+A review's agents may write nothing in the working directory (repository README,
+*Lock down Claude Code*). The critique writes its report, so planning agents do not
+run under that lockdown. `drive.py` gives them
 flags of its own instead, in place of whatever the shell exports, built again on
 every start, verdict and resume.
 
 What holds:
 
-- MCP servers, auto mode and bypass mode are off, and the permission mode is
-  `default`, so a tool call nothing allows is refused.
-- The tool gate judges every tool call against the agent's permission, and denies
-  what it does not allow (repository README, *The tool gate*). It only adds a
-  "no". The project file's own hooks run beside it.
-- The file tools may write only the feature's design folder, and never `.git/`, `.claude/`, the intent tier
+- MCP servers, auto mode and bypass mode are off, the permission mode is `default`,
+  and no allow rule is set, so only the tool gate grants a call.
+- The tool gate grants or denies every tool call against the agent's permission
+  (repository README, *The tool gate*). The permission lets the agents write only
+  the feature's design folder, and run Spec Kit's scripts
+  (`.specify/scripts/bash/` and `.specify/extensions/*/scripts/bash/`) and `ls`,
+  `cat`, `mkdir` and `date`. The project file's own hooks run beside it.
+- Deny rules keep the file tools off `.git/`, `.claude/`, the intent tier
   (`specs/intent/`), the ADR folders the planner config lists (`docs/adr` by
   default), or Spec Kit's and Whetstone's own files under `.specify/`: its scripts,
   extensions, workflows, presets, templates, memory and integrations, and the files
   that configure them. In a harness, nothing under `repo/` is writable. The agents
   answer the draft and the ADR check on standard output, and Whetstone's own steps
   keep the answers: no agent writes the run's state.
-- The shell runs Spec Kit's scripts (`.specify/scripts/bash/` and
-  `.specify/extensions/*/scripts/bash/`), which sit where the agents cannot write,
-  and `ls`, `cat`, `mkdir` and `date`. A command with `../` in it, the `git`
-  extension's scripts and `freeze.py sign` are denied to the agents.
-- `WebFetch` and `WebSearch` are denied.
-- These deny rules win over any allow rule the project's own settings add.
+- A command with `../` in it, the `git` extension's scripts and `freeze.py sign` are
+  denied to the agents, and so are `WebFetch` and `WebSearch`.
+- These deny rules win over the gate's allow and any allow rule the project's own
+  settings add.
+- After every agent step the lane check stops the run if the step changed a file
+  outside its lane.
 
 What does not hold yet:
 
-- There is no sandbox. A command the rules allow runs with your rights, and can
-  reach the network.
+- There is no sandbox. A command the gate lets through runs with your rights, and
+  can reach the network.
 - The project's `.claude/settings.json` still loads (`--setting-sources project`):
-  its allow rules widen the list above, and only the deny rules outrank them.
+  its allow rules grant a call when the gate's hooks do not run, and only the deny
+  rules outrank them.
   Managed settings load too.
 - The agents read the project's `CLAUDE.md`, which a branch can edit.
 - A Bash rule matches a command as it is written, not every way to run a program.
@@ -335,16 +337,7 @@ it; commit it. The same file sets when the tool gate stops a planning agent:
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
 `drive.py` report lists under `denied_calls` the calls the gate denied the agents
-that call ran, read from the gate's log. Each time Spec Kit started an agent,
-completed or not, the gate must have a session of it under the tag of the call that
-started it, one for each run of it; else `drive.py` stops and every later call
-refuses the run, since that agent's calls went unchecked. That stops an agent
-started outside `drive.py`, by a direct `specify workflow` run or resume, too. Each
-call logs its run tag in `drive.jsonl`, with where Spec Kit's log of the run stood
-when it began: a verdict or resume before it runs specify, a start once specify
-returns, since the run's folder does not exist before. A step a verdict or resume
-ran but never checked, because that call ended first, is checked by the next call;
-a start that ended before it logged its tag stops the next call.
+that call ran, read from the gate's log.
 
 **FREEZE** is your sign-off. From the project root:
 

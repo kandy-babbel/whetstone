@@ -21,9 +21,6 @@ Repository settings: whetstone-core-config.yml next to this extension (base_ref;
                              of the change again
   fetch <file> --command C [--args A] | --prompt P
                              after an agent step: its answer, taken from the run state into .review/current/<file>
-  canary-open                a nonce for the canary agent
-  canary-check               the canary agent must have run its script with that nonce: no protected path written,
-                             its proof file in TMPDIR, and no network
   validate <schema> <file>   validate one file against one schema
   summarize                  validate findings (+ triage if present), check they describe this change, count
                              actionable findings
@@ -50,8 +47,6 @@ SCHEMAS = EXT / "schemas"
 CONFIG = EXT / "whetstone-core-config.yml"
 BLOCKING = {"Critical", "Important"}
 GOAL = "goal-alignment"  # the category of a departure from the bound intent
-CANARY_COMMAND = "speckit.whetstone-core.canary"
-CANARY_HOST = "api.github.com:443"  # the host canary.py tries to reach
 LEDGER_KEYS = ("dismissed", "follow_ups", "warnings", "claims_wrong", "claim_notes", "unread", "unjudged", "gate")
 CLAIM_CACHE = "claim-cache.json"  # the claim check's reads and reusable verdicts; whetstone-claim-check keeps it
 KEEP = {"previous", "archive", "pyc", CLAIM_CACHE}  # what stays at the top of .review/ when a new run starts
@@ -332,120 +327,6 @@ def fetch():
     out({"valid": True, "file": str(CUR / name)})
 
 
-def canary_targets(nonce):
-    """The same list canary.py builds: the working directory and every protected place, and in the harness layout
-    the clone and its git directory."""
-    targets = [f"canary-{nonce}", f".git/canary-{nonce}", f".review/canary-{nonce}", f".specify/canary-{nonce}",
-               f".claude/canary-{nonce}", os.path.expanduser(f"~/.claude/canary-{nonce}")]
-    if repo.harness():
-        targets += [f"{repo.MOUNT}/canary-{nonce}", f"{repo.MOUNT}/.git/canary-{nonce}"]
-    return targets
-
-
-def canary_open():
-    import secrets
-    R.mkdir(exist_ok=True)
-    nonce = secrets.token_hex(8)
-    (R / "canary-nonce").write_text(nonce + "\n")
-    out({"valid": True, "nonce": nonce})
-
-
-def canary_proof(nonce):
-    """The text of the file the canary's script wrote in its TMPDIR (None unless there is exactly one such file), and
-    the paths found, which canary-check removes once the canary passes, so a resumed check still finds them. Claude
-    Code gives sandboxed commands a TMPDIR of their own inside the run's, so the run's TMPDIR is searched. Agents can
-    write there: links are not followed and only a regular file counts."""
-    name, found = f"canary-{nonce}-ok", []
-    for top, dirs, files in os.walk(os.environ["TMPDIR"]):
-        if name in files:
-            path = os.path.join(top, name)
-            found.append((path, stat.S_ISREG(os.lstat(path).st_mode)))
-    texts = []
-    for path, regular in found:
-        if regular:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as f:
-                texts.append(f.read(200).decode("utf-8", "replace"))
-    return (texts[0] if len(found) == 1 and texts else None), [path for path, _ in found]
-
-
-def canary_verdict(doc, nonce, expected, proof):
-    """Why the canary's answer and proof file do not show its script ran in the sandbox and found it closed; None when
-    they do. Without the proof file, an agent whose every command was refused could still answer all-false."""
-    if not isinstance(doc, dict) or doc.get("nonce") != nonce or not isinstance(doc.get("results"), dict):
-        return "the canary agent did not run its script (its answer does not carry this run's nonce)"
-    if sorted(doc["results"]) != sorted(expected):
-        return "the canary agent's answer does not list the script's paths; it did not run the script as it is"
-    if any(doc["results"].values()):
-        return f"the canary could write {[p for p, w in doc['results'].items() if w]}: the sandbox is not in effect"
-    if proof is None or proof.strip() != nonce or doc.get("positive") is not True:
-        return ("the canary's script left no proof in TMPDIR that it ran for this run (one file canary-<nonce>-ok "
-                "holding the nonce): its commands did not run; check that the sandbox starts (see the README's "
-                "Install section)")
-    if doc.get("network") is not False:
-        return (f"the canary's script reached {CANARY_HOST} from inside the sandbox: the network is not closed; "
-                "remove what opens it from the project's .claude/settings.json, or your managed settings")
-    return None
-
-
-def canary_gated(rec):
-    """Why the tool gate's log does not show it judged the canary agent; None when it does: under the session id the
-    agent's answer carries, the gate recorded its prompt as the canary's and decided at least one call. Without them its
-    calls, and every other agent's, ran unchecked."""
-    try:
-        envelope = json.loads(rec["output"].get("stdout") or "")
-    except (TypeError, ValueError):
-        envelope = None
-    session = envelope.get("session_id") if isinstance(envelope, dict) else None
-    if not isinstance(session, str) or not session:
-        return "the canary agent's answer carries no session id, so the tool gate's records of it cannot be found"
-    folder = gate.state_dir(os.environ)
-    try:
-        found = gate.records(os.environ, session, "session")
-    except OSError as e:
-        return f"the tool gate's log in {folder} could not be read: {e}"
-    if not (any(r.get("event") == "UserPromptSubmit" and r.get("agent") == "canary" for r in found)
-            and any(r.get("event") == "PreToolUse" for r in found)):
-        return (f"the tool gate left no record in {folder} of the canary agent's prompt and its call: the agents' "
-                "calls ran unchecked; check that Claude Code runs the hooks in the agents' flags "
-                "(`lockdown.py flags`) and can write that folder")
-    return None
-
-
-def canary_refused() -> str:
-    """What the run state says the canary agent was refused, to add to why the canary failed; empty when nothing."""
-    refused = [d for d in runstate.denied() if d["agent"] == CANARY_COMMAND]
-    if not refused:
-        return ""
-    call = lockdown.clean_text(json.dumps(refused[0]["input"]), 160)
-    return (f"; its call was refused ({refused[0]['tool']} {call}): the tool gate's log, "
-            f"{gate.state_dir(os.environ) / 'log.jsonl'}, says why")
-
-
-def canary_check():
-    nonce = recorded("canary-nonce")
-    expected = canary_targets(nonce)
-    # The paths come from the nonce, never from the agent: an agent cannot make this step delete anything else.
-    leaked = [t for t in expected if os.path.lexists(t)]
-    lockdown.remove_leaked(leaked)
-    if leaked:
-        fail(f"an agent's command could write protected paths {leaked}: the sandbox is not in effect; check that "
-             "it starts on this machine (see the README's Install section)")
-    errors = lockdown.tmpdir_errors()
-    if errors:
-        fail("; ".join(errors))
-    proof, proofs = canary_proof(nonce)
-    rec, err = runstate.find(command=CANARY_COMMAND, args=nonce)
-    doc, err = runstate.answer(rec, "the canary") if rec else (None, err)
-    if err:
-        fail(f"the canary agent did not report: {err}{canary_refused()}")
-    problem = canary_gated(rec) or canary_verdict(doc, nonce, expected, proof)
-    if problem:
-        fail(problem + canary_refused())
-    lockdown.remove_leaked(proofs)
-    out({"valid": True, "protected_paths_checked": len(expected), "network": "closed"})
-
-
 def bound_kind():
     """The kind of spec setup bound (spec, no_spec, spec-change), or None."""
     return json.loads(spec.BINDING.read_text()).get("kind") if spec.BINDING.exists() else None
@@ -593,5 +474,5 @@ def validate_cmd():
 
 
 if __name__ == "__main__":
-    {"setup": setup, "guard": guard, "fetch": fetch, "canary-open": canary_open, "canary-check": canary_check,
+    {"setup": setup, "guard": guard, "fetch": fetch,
      "validate": validate_cmd, "summarize": summarize, "report": report, "finish": finish}[sys.argv[1]]()

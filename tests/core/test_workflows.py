@@ -9,7 +9,6 @@ WORKFLOWS = sorted((REPO / "workflows").glob("*.yml"))
 REVIEWER = REPO / "extensions" / "whetstone-review" / "reviewer.md"
 REVIEW_WORKFLOW = REPO / "workflows" / "whetstone-review.yml"
 REVIEW_SKILL = EXTENSION / "commands" / "review.md"
-CANARY_SKILL = EXTENSION / "commands" / "canary.md"
 LOCKDOWN = "python3 -I -B .specify/extensions/whetstone-core/scripts/lockdown.py"
 
 
@@ -18,8 +17,8 @@ def squashed(path) -> str:
 
 
 class Isolation(unittest.TestCase):
-    """A branch's uv.toml or [tool.uv] could point uv at another package index, for a step that runs outside the
-    sandbox. Every `uv run` ignores uv configuration and any project."""
+    """A branch's uv.toml or [tool.uv] could point uv at another package index. Every `uv run` ignores uv
+    configuration and any project."""
 
     def test_every_uv_run_is_isolated(self):
         runs = [(w.name, line) for w in WORKFLOWS for line in w.read_text().splitlines() if "uv run" in line]
@@ -60,12 +59,6 @@ class ReviewSkill(unittest.TestCase):
         text = squashed(REVIEW_SKILL)
         self.assertIn(f"`{LOCKDOWN} check` must print nothing", text)
         self.assertNotIn("git status --porcelain -- .claude .specify", text)
-
-
-class CanarySkill(unittest.TestCase):
-    def test_the_canary_runs_its_script_isolated(self):
-        self.assertIn("python3 -I -B .specify/extensions/whetstone-core/scripts/canary.py $ARGUMENTS",
-                      CANARY_SKILL.read_text())
 
 
 if __name__ == "__main__":
