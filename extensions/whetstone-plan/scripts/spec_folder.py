@@ -6,12 +6,12 @@ identifier in lower case (`abc-123`):
 - the intent tier, `specs/intent/<feature>/`, which a person writes and signs off with FREEZE;
 - the design tier, `specs/design/<feature>/`, which the planner writes.
 
-`check` grades the intent folder a run is given before anything is written. A new scope needs an issue with no spec yet:
-no folder in either tier, or the one a run that stopped before the person wrote spec.md left, where it goes on. That
-folder holds idea.md alone, the issue as it still reads; anything else in the issue's folders is the person's to move
-away first, or the new intent would take it for its own. A rescope needs the issue's one intent folder, holding a
-spec.md. A folder of the issue in 0.9.0's layout, `specs/<feature>`, stops both until it is moved, and so does a spec.md
-in the design tier of an issue with none in the intent tier.
+`check` grades the intent folder a run is given before anything is written. A new scope needs an issue with no spec.md
+yet: no folder in either tier, or the one a run that stopped before the person wrote spec.md left, where it goes on.
+That folder holds idea.md alone, the issue as it still reads; anything else in the issue's folders is the person's to
+move away first, or the new intent would take it for its own. A rescope needs the issue's one intent folder, holding a
+spec.md. A folder of the issue in 0.9.0's layout, `specs/<feature>`, stops both until it is moved, and so does a
+spec.md in the design tier of an issue with none in the intent tier.
 
 `recorded` grades the folder `specify` named in `.specify/feature.json` against the one the run gave it: Spec Kit
 names a folder itself when it does not take the one it is given. A leading `./`, or the project root's absolute path,
@@ -118,7 +118,7 @@ def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], proj
                 f"`{in_checkout(design_folder(names[0]))}/spec.md` into it, then {rescope(names[0])}."]
     if kind == "new":
         if specs:
-            return [f"issue {shown(issue)} already has a spec, so it is not scoped again. Next step: "
+            return [f"issue {shown(issue)} already has a spec.md, so it is not scoped again. Next step: "
                     f"{', '.join(map(rescope, specs))}."]
         again = f"scope the issue with `{shown(issue)}`"
         if len(names) > 1:

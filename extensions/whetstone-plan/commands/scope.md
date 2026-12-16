@@ -52,7 +52,7 @@ first.
   such word: stop before writing anything, and tell the person to retitle the issue. When the issue already has a
   folder of this form, `specs/intent/<ISSUE>-<short name>` or `specs/design/<ISSUE>-<short name>`, take its short name
   instead: a scope that stopped before its spec was written goes on there, and the run refuses an issue that has a
-  spec. The feature's design folder is `specs/design/<FEATURE>`.
+  spec.md. The feature's design folder is `specs/design/<FEATURE>`.
 - **`rescope <spec folder> #<issue>`**: re-scope that intent folder in place; both are required. `ISSUE` is as
   above, and `SPEC_DIR` is the folder, `specs/intent/<feature>`. The folder may hold the wrong scope, so the issue is
   re-read as first stated: write it to `SPEC_FILE` with the same `gh issue view` command, then append, with the Edit
@@ -157,8 +157,9 @@ asks the person before it runs: if they decline, ask them what they want. Never 
 
 `DRIVE` or the verdict command exiting non-zero, or a report other than the one the step expects: show the person
 the message or the report (`stderr` included) and stop. When `DRIVE start` names a run that already scopes the folder,
-ask the person which they want: to go on with that run, take its run id as `<run_id>` and the draft it names as
-`<show>`, and go to step 4; to start over, pass that run's `reject`, then start. The other exceptions, each resumed with
+show the person the message and ask which they want. To go on with that run, take its run id as `<run_id>` and go to
+step 4, with the draft it names as `<show>`, or to step 5 when the message says spec.md is there. To start over, pass
+that run's `reject`, then start again or rescope, as the message says. The other exceptions, each resumed with
 `python3 -I -B DRIVE resume <run_id>`:
 - `step: preflight`, with `stderr` lines that each name a Next step: show them to the person. The person takes
   each step, not you; resume only once they say it is done.

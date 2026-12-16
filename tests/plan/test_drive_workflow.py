@@ -642,9 +642,40 @@ class ScopedAgain(Driven):
         before = self.project.runs()
         proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
         self.assertNotEqual(proc.returncode, 0)
-        for said in (self.run_id, NEW, f"`{shown}`", f"{VERDICT} {self.run_id} spec ", "Next step:"):
+        for said in (self.run_id, NEW, f"`{shown}`", f'`{VERDICT} {self.run_id} spec "reject"`', "Next step:"):
             self.assertIn(said, proc.stderr)
+        self.assertNotIn("changed", proc.stderr)
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT + "\nMore.\n"), ISSUE, NEW)
+        self.assertIn("The issue has changed since", proc.stderr)
         self.assertEqual(self.project.runs(), before)
+        self.give("spec", "reject")
+        self.expect(self.again(), "paused", "premise")
+
+    def test_a_run_whose_spec_is_already_written_is_to_be_approved_or_rescoped(self):
+        """The person wrote spec.md and left before the verdict: a new scope would be refused once the run is ended."""
+        self.at_spec()
+        self.project.write(f"{NEW}/spec.md", INTENT)
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        for said in (self.run_id, "verdict on the spec.md there", f"then `rescope {NEW} #{ISSUE}`"):
+            self.assertIn(said, proc.stderr)
+        self.assertNotIn("to write spec.md", proc.stderr)
+        self.give("spec", "reject")
+        self.expect(self.go("rescope", self.project.spec_file(RESCOPE), ISSUE, NEW), "paused", "grill")
+
+    def test_a_run_folder_that_is_damaged_or_a_copy_stops_no_new_scope(self):
+        self.at_spec()
+        run = self.project.run_dir(self.run_id)
+        shutil.copytree(run, run.with_name(f"{self.run_id}-bak"))
+        for name, text in (("state.json", "[]"), ("inputs.json", "null"), ("inputs.json", '{"inputs": []}'),
+                           ("state.json", "{")):
+            broken = run.with_name("0-" + str(len(self.project.runs())))
+            shutil.copytree(run, broken)
+            (broken / name).write_text(text)
+            state = json.loads((run / "state.json").read_text())
+            if name == "inputs.json":  # its own run but for the inputs
+                (broken / "state.json").write_text(json.dumps({**state, "run_id": broken.name}))
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        self.assertIn(f"run {self.run_id} already scopes", proc.stderr)
         self.give("spec", "reject")
         self.expect(self.again(), "paused", "premise")
 

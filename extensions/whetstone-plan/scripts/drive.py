@@ -329,19 +329,35 @@ def _found(proc, run_tag, before, state):
 
 
 def _waiting(spec_dir):
-    """The run already paused for the person to write the spec.md of `spec_dir`, or None. A run of another version
-    takes no verdict any more, so it is not named."""
+    """The state and inputs of the run paused at the spec gate of `spec_dir`, or None. A run of another version takes no
+    verdict any more, and a folder that is no run of its own name (a copy, a damaged one) none at all: neither is
+    named."""
     installed = _version(RUNS.parent / WORKFLOW / "workflow.yml")
     for run in sorted(RUNS.iterdir()) if RUNS.is_dir() else ():
         try:
             state = _state(run.name)
             inputs = json.loads((run / "inputs.json").read_text())["inputs"]
-        except (OSError, ValueError, KeyError):
+            if (state["run_id"] == run.name and state["workflow_id"] == WORKFLOW and _gate_at(state) == "spec"
+                    and inputs["spec_dir"] == spec_dir and _version(run / "workflow.yml") == installed):
+                return state, inputs
+        except (OSError, ValueError, KeyError, TypeError):
             continue
-        if (state.get("workflow_id") == WORKFLOW and _gate_at(state) == "spec" and inputs.get("spec_dir") == spec_dir
-                and _version(run / "workflow.yml") == installed):
-            return state
     return None
+
+
+def _already_scoped(state, inputs, spec, issue):
+    """What to ask the person when the run of `state` is at the spec gate of the folder a new scope is for. Once they
+    have written spec.md, starting over is a rescope: a new scope is refused."""
+    spec_dir = inputs["spec_dir"]
+    written = Path(spec_dir, "spec.md").is_file()
+    waits = ("for the person's verdict on the spec.md there" if written else
+             f"for the person to write spec.md, from its draft in `{report(state).get('show')}`")
+    changed = ("" if str(inputs.get("spec")).strip() == spec.strip() else
+               " The issue has changed since that run read it.")
+    over = f"`rescope {spec_dir} {spec_folder.shown(issue)}`" if written else "start again"
+    return (f"run {state['run_id']} already scopes `{spec_dir}`, and waits {waits}.{changed} Next step: ask the person "
+            f"whether to go on with that run, or to end it with `{VERDICT} {state['run_id']} spec \"reject\"` and then "
+            f"{over}.")
 
 
 def start(kind, spec_file, issue, spec_dir):
@@ -358,9 +374,7 @@ def start(kind, spec_file, issue, spec_dir):
                  "start again.")
     waiting = _waiting(spec_dir) if kind == "new" else None
     if waiting:
-        sys.exit(f"run {waiting['run_id']} already scopes `{spec_dir}`: it waits for the person to write spec.md, from "
-                 f"its draft in `{report(waiting).get('show')}`. Next step: ask the person whether to go on with that "
-                 f"run, or to end it with {_verdict_form(waiting['run_id'], 'spec')} and start again.")
+        sys.exit(_already_scoped(*waiting, spec, issue.lower()))
     # A Linear identifier in lower case, as the folder's name and the checks take it.
     inputs = {"spec": spec, "issue": issue.lower(), "spec_dir": spec_dir, "kind": kind}
     return _start(WORKFLOW, inputs, "start" if kind == "new" else "rescope")

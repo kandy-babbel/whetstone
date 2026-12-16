@@ -155,7 +155,7 @@ class Check(unittest.TestCase):
     def test_a_spec_in_the_design_tier_stops_nothing_beside_one_in_the_intent_tier(self):
         existing = {"specs/intent/7-demo": True, "specs/design/7-demo": True}
         self.assertEqual(problems("specs/intent/7-demo", "7", "rescope", existing), [])
-        self.assert_one_problem(problems("specs/intent/7-demo", "7", "new", existing), "already has a spec,")
+        self.assert_one_problem(problems("specs/intent/7-demo", "7", "new", existing), "already has a spec.md,")
 
     def ways_out(self, folder, kind, existing, seen=()):
         """Whether the next step a run's answer names, followed as written, ends in a run that starts or in files for
