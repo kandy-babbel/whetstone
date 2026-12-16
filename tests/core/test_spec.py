@@ -137,16 +137,20 @@ class Case(unittest.TestCase):
 
 class Input(unittest.TestCase):
     def test_the_issue_of_a_branch(self):
-        for branch, issue in (("123-x", 123), ("feature/123-x", 123), ("a/b/45-y-z", 45), ("x-123", None),
-                              ("0123-x", None), ("123", None), ("detached", None), ("123-x/topic", None)):
+        for branch, issue in (("123-x", "123"), ("feature/123-x", "123"), ("a/b/45-y-z", "45"), ("x-123", None),
+                              ("0123-x", None), ("123", None), ("detached", None), ("123-x/topic", None),
+                              ("123-4-x", "123"), ("feature/abc-123-x", "abc-123"), ("ABC-123-Fix-Login", "abc-123"),
+                              ("a/b/x2-45-6-y", "x2-45"), ("abc-0123-x", None), ("abc-def-123-x", None),
+                              ("2x-123-y", None), ("abc-123x-y", None)):
             with self.subTest(branch):
                 self.assertEqual(spec.branch_issue(branch), issue)
 
     def test_the_spec_input(self):
         self.assertEqual(spec.wanted("auto"), ("auto", None))
         self.assertEqual(spec.wanted("none"), ("none", None))
-        self.assertEqual(spec.wanted("123"), ("issue", 123))
-        for bad in ("", "0", "012", "12a", "#12", "spec=12"):
+        self.assertEqual(spec.wanted("123"), ("issue", "123"))
+        self.assertEqual(spec.wanted("ABC-123"), ("issue", "abc-123"))
+        for bad in ("", "0", "012", "12a", "#12", "spec=12", "abc-", "abc-012", "abc-123-x", "#abc-123", "2x-12"):
             with self.subTest(bad), self.assertRaises(spec.Refusal) as caught:
                 spec.wanted(bad)
             self.assertIn("--input spec=auto", str(caught.exception))
@@ -173,7 +177,7 @@ class InRepo(Case):
                 project, pinned = self.in_repo(branch=branch)
                 b = self.bound(project)
                 self.assertEqual((b["schema"], b["issue"], b["feature"], b["kind"], b["source"], b["ref"]),
-                                 ("whetstone.spec-binding/1", 123, FEATURE, "spec", "repo", None))
+                                 ("whetstone.spec-binding/1", "123", FEATURE, "spec", "repo", None))
                 self.assertEqual(b["commit"], git(project, "merge-base", "main", "HEAD"))
                 self.assertEqual(b["warnings"], [])
                 self.assertEqual(b["intent"], sorted(INTENT))
@@ -213,8 +217,14 @@ class InRepo(Case):
         self.assertFalse((project / OUT).exists())
         project, _ = self.in_repo(branch="77-other")
         b = self.bound(project)
-        self.assertEqual((b["feature"], b["kind"], b["issue"]), (None, None, 77))
+        self.assertEqual((b["feature"], b["kind"], b["issue"]), (None, None, "77"))
         self.warned(b, "no spec folder for issue 77 at the merge-base")
+        # A name that only looks like a Linear issue's binds nothing either, and the warning says how to name one.
+        project, _ = self.in_repo(branch="release-2-notes")
+        b = self.bound(project)
+        self.assertEqual((b["feature"], b["kind"], b["issue"]), (None, None, "release-2"))
+        self.warned(b, "no spec folder for issue release-2 at the merge-base")
+        self.warned(b, "name it with --input spec=<issue>")
 
     def test_none_while_a_folder_exists(self):
         project, _ = self.in_repo()
@@ -231,8 +241,8 @@ class InRepo(Case):
 
     def test_the_issue_number_matches_whole(self):
         other = "12-add-logout"
-        self.assertEqual(spec.features([other, FEATURE], 12), [other])
-        self.assertEqual(spec.features([other, FEATURE], 123), [FEATURE])
+        self.assertEqual(spec.features([other, FEATURE], "12"), [other])
+        self.assertEqual(spec.features([other, FEATURE], "123"), [FEATURE])
         def both(pinned):
             return {**tiers(signed=freeze(INTENT, ".", pinned)),
                     **tiers(feature=other, signed=freeze(INTENT, ".", pinned, feature=other))}
@@ -240,6 +250,23 @@ class InRepo(Case):
             with self.subTest(branch):
                 project, _ = self.in_repo(branch=branch, specs=both)
                 self.assertEqual(self.bound(project)["feature"], feature)
+
+    def test_a_linear_issue_binds_its_own_feature_in_either_case(self):
+        """Beside the folders of the GitHub issue of the same number and of another Linear key."""
+        linear = "abc-123-add-login"
+        names = [linear, FEATURE, "xabc-123-other", "abc-12-other", "abc-1234-other"]
+        self.assertEqual(spec.features(names, "abc-123"), [linear])
+        self.assertEqual(spec.features(names, "123"), [FEATURE])
+        def both(pinned):
+            return {**tiers(signed=freeze(INTENT, ".", pinned)),
+                    **tiers(feature=linear, signed=freeze(INTENT, ".", pinned, feature=linear))}
+        for branch, spec_input, feature in (("feature/ABC-123-add-login", "auto", linear),
+                                            ("someone/abc-123-fix", "auto", linear), ("topic", "ABC-123", linear),
+                                            (FEATURE, "auto", FEATURE)):
+            with self.subTest(branch=branch, spec_input=spec_input):
+                project, _ = self.in_repo(branch=branch, specs=both)
+                b = self.bound(project, spec_input)
+                self.assertEqual((b["feature"], b["kind"]), (feature, "spec"))
 
     def test_a_spec_not_yet_approved(self):
         new = tiers(feature="124-new", signed="{}")
@@ -391,7 +418,7 @@ class InRepo(Case):
         self.refused(project, "spec_source must be repo or harness, not 'elsewhere'", spec_source="elsewhere")
         self.refused(project, "spec_source is harness, but this project has no repo/", spec_source="harness")
         self.refused(project, "require_spec must be true or false", require_spec="yes")
-        self.refused(project, "spec must be auto, none or an issue number, not 'all'", "all")
+        self.refused(project, "spec must be auto, none or an issue (123, or ABC-123 in Linear), not 'all'", "all")
 
 
 class Harness(Case):

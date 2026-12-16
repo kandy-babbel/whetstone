@@ -50,7 +50,7 @@ one does not install it.
 | `whetstone-shim-check` + workflow `whetstone-shim-check` | extension, workflow | reads findings, summary, the change's files and diff; writes `shim-check.json` (`shim-check.schema.json`) |
 | `whetstone-claim-check` + workflows `whetstone-claim-check`, `whetstone-claim-read`, `whetstone-claim-judge` | extension, workflows | reads the change; writes `claim-check.json` (`claim-check.schema.json`); input `model` (default `sonnet`) |
 | `decision` 0.9.0 | workflow step | community step package (markuswondrak/spec-kit-decision-step) |
-| `whetstone` | workflow | composes the modules; inputs `triage`, `shim_check`, `claim_check`, `allow_protected` (booleans), `triage_threshold`, `claim_model`, `spec` (`auto`, `none` or an issue number; default `auto`) |
+| `whetstone` | workflow | composes the modules; inputs `triage`, `shim_check`, `claim_check`, `allow_protected` (booleans), `triage_threshold`, `claim_model`, `spec` (`auto`, `none` or an issue, `123` or `ABC-123`; default `auto`) |
 
 A switched-off module writes no file. Fallbacks: no `triage.json` means nothing
 is dismissed; no `shim-check.json` means no defect classes and no follow-ups; no

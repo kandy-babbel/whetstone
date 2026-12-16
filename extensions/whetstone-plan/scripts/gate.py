@@ -60,7 +60,8 @@ EVENTS = ("UserPromptSubmit", "PreToolUse")
 LIMITS = {"gate_denials_in_a_row": 3, "gate_denials_in_all": 20}
 _LIMIT = re.compile(r"(gate_denials_in_a_row|gate_denials_in_all):\s*(\S+)\s*(?:#.*)?")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
-FEATURE = re.compile(r"[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*")  # as spec.py and spec_folder.py; a test keeps them equal
+# As spec.py and spec_folder.py; a test keeps them equal.
+FEATURE = re.compile(r"(?:[a-z][a-z0-9]*-)?[1-9][0-9]*(?:-[a-z0-9]+)+")
 MARK = "Whetstone agent: "
 LOG_CAP = 4000  # characters of a tool input kept in the log
 LOG_ROTATE = 10_000_000  # bytes; a longer log moves to log.1.jsonl, replacing the one before

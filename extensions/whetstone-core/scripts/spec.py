@@ -1,6 +1,7 @@
 """The spec a review grades against. Standard library only.
 
-A feature is `<issue>-<short-name>`. Its intent tier, specs/intent/<feature>/ (spec.md, idea.md, criticise.md), is
+A feature is `<issue>-<short-name>`, `<issue>` a GitHub issue's number (`123`) or a Linear issue's identifier in lower
+case (`abc-123`). Its intent tier, specs/intent/<feature>/ (spec.md, idea.md, criticise.md), is
 written by a person and signed in its FREEZE together with the repository's ADRs at one commit; its design tier,
 specs/design/<feature>/ (requirements.md, research.md, plan.md, tasks.md), is the planner's. `bind` picks the feature
 for the run's `spec` input, reads both tiers from a commit (the source), checks FREEZE, and copies what the reviewer
@@ -27,8 +28,9 @@ FREEZE_SCHEMA = "whetstone.freeze/1"
 INTENT, DESIGN = "specs/intent", "specs/design"
 FREEZE = "FREEZE"
 CORE = ("schema", "feature", "intent", "adr")  # what the FREEZE hash covers
-FEATURE = re.compile(r"[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*")
-ISSUE = re.compile(r"[1-9][0-9]*")
+# A number starts with a digit and a Linear key with a letter, so a name gives its issue in one way only.
+ISSUE = re.compile(r"(?:[a-z][a-z0-9]*-)?[1-9][0-9]*")
+FEATURE = re.compile(rf"{ISSUE.pattern}(?:-[a-z0-9]+)+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 NO_SPEC = "# No spec needed"  # the first line of the planner's no-spec spec.md (no_spec.py)
@@ -72,21 +74,22 @@ def settings(cfg: dict) -> dict:
     return {"source": source, "ref": ref.strip(), "require": bool(require)}
 
 
-def branch_issue(branch: str) -> int | None:
-    """The issue the branch is for: the leading `<N>-` of its name's last path component (`feature/123-x` is 123)."""
-    m = re.match(r"([1-9][0-9]*)-", branch.rsplit("/", 1)[-1])
-    return int(m.group(1)) if m else None
+def branch_issue(branch: str) -> str | None:
+    """The issue the branch is for: the one its name's last path component starts with, before a `-` (`feature/123-x`
+    is 123, `feature/ABC-123-x` is abc-123)."""
+    m = re.match(f"({ISSUE.pattern})-", branch.rsplit("/", 1)[-1].lower())
+    return m.group(1) if m else None
 
 
-def wanted(spec_input: str) -> tuple[str, int | None]:
-    """The run's `spec` input: ("auto" | "none", None) or ("issue", N)."""
+def wanted(spec_input: str) -> tuple[str, str | None]:
+    """The run's `spec` input: ("auto" | "none", None) or ("issue", <issue>)."""
     value = spec_input.strip().lower()
     if value in ("auto", "none"):
         return value, None
     if ISSUE.fullmatch(value):
-        return "issue", int(value)
-    raise Refusal(f"spec must be auto, none or an issue number, not {lockdown.clean_text(spec_input, 80)!r}; run "
-                  "with --input spec=auto")
+        return "issue", value
+    raise Refusal(f"spec must be auto, none or an issue (123, or ABC-123 in Linear), not "
+                  f"{lockdown.clean_text(spec_input, 80)!r}; run with --input spec=auto")
 
 
 def is_no_spec(text: str) -> bool:
@@ -129,8 +132,8 @@ def folder_names(paths) -> set[str]:
     return names
 
 
-def features(names, issue: int) -> list[str]:
-    return sorted(n for n in names if FEATURE.fullmatch(n) and n.split("-", 1)[0] == str(issue))
+def features(names, issue: str) -> list[str]:
+    return sorted(n for n in names if FEATURE.fullmatch(n) and ISSUE.match(n)[0] == issue)
 
 
 def spec_only(files: list[str]) -> bool:
@@ -368,8 +371,9 @@ def bind(base: str, branch: str, files: list[str], cfg: dict, spec_input: str = 
                           f"{src.approve}, or run with {NONE}")
         if mode == "issue":
             raise Refusal(f"no spec folder for issue {issue} at {src.where} ({INTENT}/{issue}-<name>/); check the "
-                          f"number, or run with {NONE}")
-        warn(f"no spec folder for issue {issue} at {src.where}: no spec is bound")
+                          f"issue, or run with {NONE}")
+        warn(f"no spec folder for issue {issue} at {src.where}: no spec is bound; if the change is for another issue, "
+             "name it with --input spec=<issue>")
         return unbound(f"no spec folder for issue {issue} is at {src.where}")
     feature = found[0]
     binding["feature"] = feature

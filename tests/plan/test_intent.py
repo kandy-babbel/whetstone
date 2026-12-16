@@ -51,6 +51,11 @@ class Template(unittest.TestCase):
         self.assertTrue(found)
         self.assertTrue(all("still holds the template's" in p for p in found), found)
 
+    def test_an_issue_left_as_the_templates_placeholder_is_named(self):
+        self.assertEqual(problems(INTENT), [])
+        [found] = problems(INTENT.replace("**Issue**: #7", "**Issue**: [ISSUE]"))
+        self.assertIn("[ISSUE]", found)
+
     def test_the_templates_ids_are_the_ones_the_check_reads(self):
         self.assertEqual(intent.ids(TEMPLATE.read_text()), ["AS-001", "AS-002", "SC-001", "SC-002"])
 

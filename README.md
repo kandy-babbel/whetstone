@@ -16,7 +16,7 @@ who fixes the change; run Whetstone again on the result. That split is what make
 lockdown below hold: the agents that judge a change may only read it.
 
 Whetstone can also sharpen a change before it is written. **Planning** scopes a GitHub
-issue's intent with you. It first asks whether the issue is worth a spec at all. Then an
+or Linear issue's intent with you. It first asks whether the issue is worth a spec at all. Then an
 agent drafts the intent, you write it, grill settles its open questions, a critique raises
 its edge cases, and an agent names the decisions no ADR makes yet. A check stands between
 each step and the next ([Scope an issue before it is built](#scope-an-issue-before-it-is-built)).
@@ -83,8 +83,9 @@ keeps the answer in the run state, and Whetstone's own steps take it from there.
 
 ## Specs: intent and design
 
-A feature is `<issue>-<short-name>`. Its specs have two tiers, under `specs/` (the
-repository's in Mode 2, the harness's in Mode 1):
+A feature is `<issue>-<short-name>`, `<issue>` a GitHub issue's number (`123`) or a
+Linear issue's identifier in lower case (`abc-123`). Its specs have two tiers, under
+`specs/` (the repository's in Mode 2, the harness's in Mode 1):
 
 | Tier | Folder and files | Who writes it |
 |---|---|---|
@@ -138,8 +139,8 @@ and an ADR folder `HEAD` lacks: land new ADRs first, and list only folders that 
 
 A review grades the change against its feature's spec, when there is one. Whetstone
 takes the issue from the branch name: `123-fix-login` or `feature/123-fix-login` is
-issue 123. `--input spec=<issue>` names another issue; `--input spec=none` grades
-against no spec.
+issue 123, and `feature/ABC-123-fix-login`, in either case, is ABC-123 in Linear.
+`--input spec=<issue>` names another issue; `--input spec=none` grades against no spec.
 
 The spec is read from a commit, never from a working tree (the table above), so a
 spec counts once it is merged (Mode 2) or committed at `spec_ref` in the harness
@@ -186,9 +187,10 @@ refusal and warning.
   commit. Only files tracked by git are included. Run with `--input triage=false`
   to keep the evidence files from going to api.typesafe.ai; the gate's tool calls
   still go there.
-- **Planning:** the skill reads the issue with your own `gh`; the planning agents run
-  in Claude Code and read the issue and the repository. No step of the planning
-  workflow reaches GitHub. The agents' flags deny `WebFetch` and `WebSearch`.
+- **Planning:** the skill reads the issue with your own `gh`, or a Linear issue from
+  api.linear.app with your own `LINEAR_API_KEY`; the planning agents run in Claude
+  Code and read the issue and the repository. No step of the planning
+  workflow reaches GitHub or Linear. The agents' flags deny `WebFetch` and `WebSearch`.
 - **No sandbox.** Neither the review's agents nor the planner's run in one: the tool
   gate judges every command they run, and a command it lets through can reach the
   network. Keeping secrets off the network is the job of the CI or machine that runs
@@ -418,7 +420,8 @@ Kit lists them like any skill; their descriptions say not to run them directly.
 Planning is a bundle of its own, `whetstone-planner`, so it can live on another machine
 than the review: the machine you work on, say, while reviews run on an agent machine.
 It needs none of the review's requirements (`uv`, `base_ref`), only `git`,
-`python3`, Spec Kit, Claude Code, `gh` and `TYPESAFE_API_KEY` for the tool gate. Install it
+`python3`, Spec Kit, Claude Code, `gh` (or `LINEAR_API_KEY` for Linear issues) and
+`TYPESAFE_API_KEY` for the tool gate. Install it
 where the specs will live. In a repository you may change (Mode 2), from its root, then
 commit what it adds:
 
@@ -451,6 +454,9 @@ intent on:
 ```
 /speckit-whetstone-plan-scope #123
 ```
+
+A Linear issue is given by its identifier, with no `#`:
+`/speckit-whetstone-plan-scope ABC-123`.
 
 It asks you first whether the issue is worth a spec (the premise). `not worth doing`
 ends the run and names the issue's close for you to make. `no spec needed` writes
@@ -499,7 +505,7 @@ Once the intent is signed and committed, plan its design from the same session:
 /speckit-whetstone-plan-design 123-<short-name>
 ```
 
-(`#123` works too.) The run starts only when `freeze.py check` passes. An agent writes
+(`#123`, or `ABC-123` in Linear, works too.) The run starts only when `freeze.py check` passes. An agent writes
 `requirements.md`, each requirement ending with `Serves:` and the acceptance scenarios,
 success criteria or ADRs it serves. Spec Kit's plan then writes `research.md`, which
 opens with the root cause of a defect, and `plan.md`, whose user stories are one pull

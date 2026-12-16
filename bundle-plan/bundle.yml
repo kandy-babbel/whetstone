@@ -4,7 +4,7 @@ bundle:
   name: 'Whetstone: planner'
   version: 0.10.0
   role: developer
-  description: Scope a GitHub issue's intent with the person (Intent mode), then plan its design (Design mode), each step checked before the next. The person writes and signs the intent (FREEZE); agents draft, raise, and write the design, traced to the intent. Installs apart from the Whetstone review, in a repository or a harness.
+  description: Scope a GitHub or Linear issue's intent with the person (Intent mode), then plan its design (Design mode), each step checked before the next. The person writes and signs the intent (FREEZE); agents draft, raise, and write the design, traced to the intent. Installs apart from the Whetstone review, in a repository or a harness.
   author: Kirill Andriychuk
   license: MIT
 requires:

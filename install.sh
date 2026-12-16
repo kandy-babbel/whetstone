@@ -124,7 +124,7 @@ for t in $TOOLS; do
 done
 command -v claude >/dev/null 2>&1 || say "note: claude is not on PATH; the runs need Claude Code 2.1.329 or later"
 if [ "$PLAN" = 1 ]; then
-    command -v gh >/dev/null 2>&1 || say "note: gh is not on PATH; planning reads the issue with it"
+    command -v gh >/dev/null 2>&1 || say "note: gh is not on PATH; planning reads a GitHub issue with it (a Linear one needs LINEAR_API_KEY instead)"
 fi
 
 # Git's repository variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like) would point
@@ -653,8 +653,9 @@ if [ "$IN_HARNESS" = 1 ]; then
 
 This directory is a Whetstone harness around the clone in `repo/`. The specs for
 that repository's issues live here, under `specs/`. To scope an issue, use the
-`speckit-whetstone-plan-scope` skill (`/speckit-whetstone-plan-scope #<issue>`); it
-reads the issue from the repository that `repo/`'s origin names. Once a person has
+`speckit-whetstone-plan-scope` skill (`/speckit-whetstone-plan-scope #<issue>`, or
+`ABC-123` for a Linear issue); it reads a GitHub issue from the repository that
+`repo/`'s origin names. Once a person has
 signed the intent with `freeze sign`, design it with the
 `speckit-whetstone-plan-design` skill. These two skills are yours to run.
 
@@ -714,7 +715,7 @@ if [ "$PLAN" = 1 ]; then
     say "  3. Set TYPESAFE_API_KEY where you start Claude Code: without it, the tool gate in .claude/settings.local.json"
     say "     denies every call your sessions make here but reads. Its hook names this folder and the gate's copy outside"
     say "     it by their full paths: if you move the folder, or upgrade Whetstone, run this again."
-    say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>"
+    say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>  (Linear: ABC-123)"
     say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
     exit 0
 fi

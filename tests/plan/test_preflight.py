@@ -80,6 +80,15 @@ class LiveHooks(unittest.TestCase):
                 self.assertEqual(preflight.live_hooks(text), [])
 
 
+class Issue(unittest.TestCase):
+    def test_a_github_number_or_a_linear_identifier_in_lower_case_passes_and_anything_else_stops(self):
+        for issue, stopped in (("7", False), ("abc-7", False), ("ABC-7", True), ("abc-07", True), ("abc", True),
+                               ("7-x", True), ("abc-7-x", True)):
+            with self.subTest(issue):
+                found = preflight.stops(issue, [], REGISTRY, "")
+                self.assertEqual(any("the issue is" in f for f in found), stopped, found)
+
+
 class GitExtension(unittest.TestCase):
     def test_spec_kits_git_extension_enabled_is_a_stop_and_disabled_is_not(self):
         for enabled, stopped in ((True, True), (False, False)):

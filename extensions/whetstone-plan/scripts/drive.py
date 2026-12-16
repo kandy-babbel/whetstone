@@ -50,6 +50,7 @@ from pathlib import Path
 # Under `python3 -I` the script's own folder is not on the path; its sibling modules are.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate  # noqa: E402
+import linear_issue  # noqa: E402
 import plan_config  # noqa: E402
 import spec_folder  # noqa: E402
 
@@ -180,15 +181,17 @@ def report(state, gate_found=None):
 def _specify(args, env, run_tag):
     """specify, with the agents' flags built afresh on every call, and `run_tag` for the tool gate's records. stdin is
     closed, so a gate with no verdict pauses instead of prompting on a terminal. Spec Kit's scripts record no feature
-    folder: only the run's own step points `.specify/feature.json` at the intent folder, for grill."""
+    folder: only the run's own step points `.specify/feature.json` at the intent folder, for grill. The person's
+    Linear key stays with their session: no step reads Linear, and the agents read text other people wrote."""
     try:
         extra = agent_args(is_harness(), plan_config.read_adr_folders())
     except (OSError, ValueError) as exc:
         sys.exit(f"the planner config could not be read: {exc}. Next step: fix `adr_folders` in "
                  f"{plan_config.CONFIG}, then run this again.")
+    shell = {k: v for k, v in os.environ.items() if k != linear_issue.KEY_ENV}
     proc = subprocess.run(["specify", "workflow", *args, "--json"], capture_output=True, text=True,
                           stdin=subprocess.DEVNULL,
-                          env={**os.environ, PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
+                          env={**shell, PYC_ENV: os.environ.get(PYC_ENV) or str(PYC_DEFAULT),
                                "SPECKIT_INTEGRATION_CLAUDE_EXTRA_ARGS": extra, NO_PERSIST: "1", gate.RUN_ENV: run_tag,
                                **env})
     return proc
@@ -204,7 +207,7 @@ def _step_env(workflow, inputs):
     run's is the design folder."""
     if workflow == DESIGN:
         feature = inputs["feature"]
-        return {"ISSUE": feature.split("-", 1)[0], "FEATURE": feature,
+        return {"ISSUE": spec_folder.issue_of(feature), "FEATURE": feature,
                 "SPECIFY_FEATURE_DIRECTORY": spec_folder.design_folder(feature)}
     return {"ISSUE": inputs["issue"], "SPECIFY_FEATURE_DIRECTORY": inputs["spec_dir"]}
 
@@ -337,7 +340,8 @@ def start(kind, spec_file, issue, spec_dir):
         sys.exit(f"{spec_file} holds `</issue>`, which would close the fence that marks the issue's text as data in "
                  "the agents' prompts. Next step: show the person; only if they agree, take it out of the file and "
                  "start again.")
-    inputs = {"spec": spec, "issue": issue, "spec_dir": spec_dir, "kind": kind}
+    # A Linear identifier in lower case, as the folder's name and the checks take it.
+    inputs = {"spec": spec, "issue": issue.lower(), "spec_dir": spec_dir, "kind": kind}
     return _start(WORKFLOW, inputs, "start" if kind == "new" else "rescope")
 
 

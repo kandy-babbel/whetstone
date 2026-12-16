@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **Linear issues, in planning and review.** An issue is a GitHub number (`123`) or a
+  Linear identifier (`ABC-123`). A Linear issue's feature is `abc-123-<short-name>`, in
+  lower case, under `specs/intent/` and `specs/design/`.
+  - `/speckit-whetstone-plan-scope ABC-123` scopes it, and `/speckit-whetstone-plan-design
+    ABC-123` designs it. The new `linear_issue.py` reads its URL, title and description
+    with your own `LINEAR_API_KEY`, as `gh issue view` reads a GitHub issue.
+  - A review binds the spec of the Linear issue that starts the branch name's last part,
+    in either case (`feature/ABC-123-x`), and `--input spec=ABC-123` names one.
+  - A Linear issue that moved to another team is recognized by its earlier identifiers.
+    The skill names the spec folders to rename, so that the issue keeps one feature.
+- **`issue` in `.review/current/spec.json`, and under `spec` in `.review/report.json`, is a
+  string** (`"123"`, `"abc-123"`); it was a number.
+- A branch whose last part starts like a Linear identifier (`release-2-notes`) is now
+  read as that issue. It has no spec folder, so the review still binds no spec; the
+  warning says so in place of "names no issue". It, too, now says how to name another
+  issue.
+
 ## 0.10.0
 
 Specs get two tiers and a sign-off, the planner scopes the intent with you, and the

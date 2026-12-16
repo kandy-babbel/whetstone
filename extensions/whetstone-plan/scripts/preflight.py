@@ -8,7 +8,7 @@ Intent mode; `design` is the whetstone-design workflow, its Design mode. Run in 
 check cannot run.
 
 It reaches no network and reads nothing outside the project but what git says about it. It stops the run when:
-- the issue is not a number as GitHub writes it;
+- the issue is neither a GitHub issue's number nor a Linear issue's identifier in lower case;
 - the project is not the top level of a git checkout: `specs/` sits at the project root, and Whetstone reads a
   repository from its root;
 - the project is a harness (a `repo` entry at its root, directory or link) whose `repo/` is not a local clone of its
@@ -37,6 +37,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate  # noqa: E402
 import isolated_git  # noqa: E402
+import spec_folder  # noqa: E402
 
 REGISTRY = Path(".specify/extensions/.registry")
 HOOKS = Path(".specify/extensions.yml")
@@ -46,7 +47,6 @@ NEEDED = {"grill": "speckit.grill.me", "critique": "speckit.critique.run"}
 MODES = {"intent": NEEDED, "design": {}}
 # The hook events Spec Kit's specify, plan and tasks commands run.
 LIFECYCLE = tuple(f"{when}_{command}" for command in ("specify", "plan", "tasks") for when in ("before", "after"))
-_ISSUE = re.compile(r"[1-9][0-9]*")
 _KEY = re.compile(r"""(?P<q>['"]?)(?P<key>[\w.-]+)(?P=q):(?:\s+(?P<value>.*))?""")
 
 
@@ -171,9 +171,8 @@ def layout_stops() -> list[str]:
 
 def stops(issue: str, layout: list[str], registry: dict, hooks: str, needed: dict = NEEDED) -> list[str]:
     found = []
-    if not _ISSUE.fullmatch(issue):
-        found.append(f"the issue is `{issue}`, not an issue number as GitHub writes it. Next step: start the run "
-                     "with the issue's number.")
+    if not spec_folder.ISSUE.fullmatch(issue):
+        found.append(spec_folder.not_an_issue(issue))
     found += layout
     commands = _commands(registry)
     for extension, command in needed.items():

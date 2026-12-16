@@ -1,5 +1,5 @@
 ---
-description: "Scope or re-scope a GitHub issue's intent with the person before it is designed and built, by running the whetstone-plan workflow, the planner's Intent mode (premise → draft → spec → grill → critique → ADR check; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all, and ends with the person signing the intent. Use for an issue that needs scoping (`#<issue>`) or an intent folder that needs re-scoping (`rescope <spec folder> #<issue>`)."
+description: "Scope or re-scope a GitHub or Linear issue's intent with the person before it is designed and built, by running the whetstone-plan workflow, the planner's Intent mode (premise → draft → spec → grill → critique → ADR check; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all, and ends with the person signing the intent. Use for an issue that needs scoping (`#<issue>`, or `ABC-123` in Linear) or an intent folder that needs re-scoping (`rescope <spec folder> #<issue>`, or `rescope <spec folder> ABC-123`)."
 ---
 
 # Scope an issue with Whetstone
@@ -19,7 +19,7 @@ can settle comes up, say so in the conversation, and the person decides.
 
 Whetstone writes `idea.md` (and, on `no spec needed`, `spec.md`) in the intent folder, the critique report under
 the design folder, and the run's own state, and nothing else: it commits nothing, pushes nothing, signs nothing, and
-posts nothing on GitHub.
+posts nothing on GitHub or Linear.
 
 ## Stop first if
 
@@ -57,10 +57,20 @@ first.
   tool, a blank line and `Open decision: …`, the decision to re-scope as this conversation states it. If the
   conversation states none, ask the person for it.
 
+A Linear issue is given by its identifier, in upper or lower case and with no `#`, in either form: `ABC-123`, or
+`rescope <spec folder> ABC-123`. `ISSUE` is then the identifier in lower case, `abc-123`, so on a new scope `SPEC_DIR`
+is `specs/intent/abc-123-<short name>`; the rest of the form holds as written. `#ABC-123` is neither form: say that it
+is given as `ABC-123`. In place of the `gh issue view` command, write the issue to `SPEC_FILE` with
+`python3 -I -B .specify/extensions/whetstone-plan/scripts/linear_issue.py <ISSUE> > <SPEC_FILE>`, which reads it with the
+person's own `LINEAR_API_KEY`. When it exits non-zero, show the person its message and stop. Only after an exit of 2,
+and only when the person then names a file of their own that holds the issue, take that file as `SPEC_FILE`, and copy it
+first when a rescope appends to it. Never write the issue's text yourself, from a Linear tool's answer or from memory:
+the person signs it as the issue was stated.
+
 Anything else, a folder whose parent is not `specs/intent` included: tell the person the two forms and stop. A
 folder in 0.9.0's layout, `specs/<feature>`, is moved before it is scoped again: tell the person so, pointing to
 the whetstone-plan README, and stop. A change with no issue yet: ask the person to open one first
-(`gh issue create`), then scope it.
+(`gh issue create`, or in Linear), then scope it.
 
 `SPEC_FILE` is a new file in your scratchpad or a fresh temporary directory. Issue and conversation text never go
 into a command line.

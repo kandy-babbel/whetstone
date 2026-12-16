@@ -3,8 +3,8 @@ extension:
   id: whetstone-plan
   name: 'Whetstone: plan'
   version: 0.10.0
-  description: The planner's Intent mode scopes a GitHub issue's intent with the person before it is designed and
-    built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the
+  description: The planner's Intent mode scopes a GitHub or Linear issue's intent with the person before it is
+    designed and built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the
     person writes the intent and signs it. Its interactive Design mode then plans the design from the signed intent
     (requirements, plan, tasks), every part traced to the intent and read by the person. Commits, pushes, signs and
     posts nothing.
@@ -41,6 +41,11 @@ provides:
     file: scripts/spec_folder.py
     description: the run's spec folders, specs/intent/<feature> and specs/design/<feature> for a feature
       <issue>-<short-name>, checked before a run writes; releases .specify/feature.json at its end
+    runtimes: *id001
+  - name: linear-issue
+    file: scripts/linear_issue.py
+    description: prints a Linear issue's URL, title and description, read with the person's LINEAR_API_KEY, as the
+      scope skill gives an issue to a run
     runtimes: *id001
   - name: intent
     file: scripts/intent.py
@@ -94,7 +99,7 @@ provides:
   commands:
   - name: speckit.whetstone-plan.scope
     file: commands/scope.md
-    description: Scope or re-scope a GitHub issue's intent with the person, with the whetstone-plan workflow (Intent
+    description: Scope or re-scope a GitHub or Linear issue's intent with the person, with the whetstone-plan workflow (Intent
       mode), ending with the person's sign-off
   - name: speckit.whetstone-plan.design
     file: commands/design.md

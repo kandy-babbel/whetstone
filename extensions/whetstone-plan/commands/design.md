@@ -1,5 +1,5 @@
 ---
-description: "Plan the design of a feature whose intent the person signed, by running the whetstone-design workflow, the planner's interactive Design mode (requirements → plan → tasks), each step checked against the intent before the person reads it. Agents write the design folder and nothing else. Use for a feature with a signed intent (`<feature>`, or `#<issue>` when the issue has one intent folder)."
+description: "Plan the design of a feature whose intent the person signed, by running the whetstone-design workflow, the planner's interactive Design mode (requirements → plan → tasks), each step checked against the intent before the person reads it. Agents write the design folder and nothing else. Use for a feature with a signed intent (`<feature>`, or `#<issue>`, `ABC-123` in Linear, when the issue has one intent folder)."
 ---
 
 # Plan a design with Whetstone
@@ -19,7 +19,7 @@ dialog is no such message. The design is the planner's: `specs/design/<feature>/
 the intent can settle comes up, say so in the conversation: the person changes the intent and signs it again.
 
 The run writes the design folder and its own state, and nothing else: it commits nothing, pushes nothing, signs
-nothing, and posts nothing on GitHub.
+nothing, and posts nothing on GitHub or Linear.
 
 ## Stop first if
 
@@ -43,9 +43,11 @@ first.
 
 - **`<feature>`**: `<issue>-<short-name>`, the name of the feature's intent folder under `specs/intent/`. `FEATURE`
   is that name.
-- **`#<issue>`**: the issue's number. `FEATURE` is the name of the one folder under `specs/intent/` whose name
+- **`#<issue>`**: the issue's number, or with no `#` a Linear issue's identifier, `ABC-123`, whose folder's name has
+  it in lower case, `abc-123-<short-name>`. `FEATURE` is the name of the one folder under `specs/intent/` whose name
   starts with `<issue>-`. When there is none, tell the person to scope the issue first, with
-  `/speckit-whetstone-plan-scope #<issue>`, and stop; when there are several, ask the person which one.
+  `/speckit-whetstone-plan-scope` and the issue as they gave it (`#123`, or `ABC-123` with no `#`), and stop; when
+  there are several, ask the person which one.
 
 Anything else: tell the person the two forms and stop. The design folder is `specs/design/<FEATURE>`.
 

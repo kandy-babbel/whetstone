@@ -14,6 +14,9 @@ class Shared(unittest.TestCase):
         self.assertEqual(gate.SIGN, freeze.SIGN)
         self.assertEqual(gate.SIGN, drive.SIGN)
 
+    def test_a_linear_feature_is_signed_by_the_same_command(self):
+        self.assertEqual(gate.SIGN_FORM.fullmatch(f"{freeze.SIGN} abc-7-demo")[1], "abc-7-demo")
+
     def test_the_gate_runs_from_the_planners_own_folder(self):
         self.assertEqual(drive.GATE[3], str(gate.EXT / "scripts" / "gate.py"))
 

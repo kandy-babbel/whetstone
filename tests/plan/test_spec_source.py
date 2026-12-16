@@ -144,6 +144,16 @@ class ScopeSkill(unittest.TestCase):
         self.assertEqual({origin for origin in self.ORIGINS for call in calls if call.startswith(origin)},
                          set(self.ORIGINS))
 
+    def test_a_linear_issue_is_read_by_the_script_into_the_spec_file_and_never_written_by_the_session(self):
+        text = squashed(COMMAND)
+        self.assertIn("`ABC-123`, or `rescope <spec folder> ABC-123`", text)
+        self.assertIn(f"`python3 -I -B {SCRIPT_DIR}linear_issue.py <ISSUE> > <SPEC_FILE>`", text)
+        self.assertTrue((REPO / "extensions" / "whetstone-plan" / "scripts" / "linear_issue.py").is_file())
+        self.assertIn("`ISSUE` is then the identifier in lower case", text)
+        self.assertIn("When it exits non-zero, show the person its message and stop. Only after an exit of 2,", text)
+        self.assertIn("copy it first when a rescope appends to it", text)
+        self.assertIn("Never write the issue's text yourself, from a Linear tool's answer or from memory", text)
+
     def test_a_completed_run_ends_with_the_intent_folder_and_leaves_the_sign_off_and_commit_to_the_person(self):
         text = squashed(COMMAND)
         done = text.split("**Done.**", 1)[1].split("## Stops", 1)[0]
@@ -154,7 +164,7 @@ class ScopeSkill(unittest.TestCase):
         self.assertIn("to commit the folder with its FREEZE themselves", done)
         self.assertIn("stage it (`git add <SPEC_DIR>`: `sign` signs what is staged)", done)
         self.assertIn("`/speckit-whetstone-plan-design`", done)
-        self.assertIn("it commits nothing, pushes nothing, signs nothing, and posts nothing on GitHub.", text)
+        self.assertIn("it commits nothing, pushes nothing, signs nothing, and posts nothing on GitHub or Linear.", text)
         self.assertNotRegex(text, r"git (commit|push)")
 
     def test_the_skill_writes_nothing_in_the_intent_tier_and_never_signs(self):

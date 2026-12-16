@@ -368,17 +368,18 @@ def ready(feature: str) -> list[str]:
     if design.exists() and not design.is_dir():
         return [f"`{design}` is not a folder. Next step: remove what is there, then start the design again."]
     spec = folder / intent.SPEC
-    issue = feature.split("-", 1)[0]
+    issue = spec_folder.issue_of(feature)
+    shown = spec_folder.shown(issue)
     if not spec.is_file():
         return [f"there is no `{spec}`, so there is no intent to design from. Next step: scope the issue with the "
-                f"person first (`{SCOPE} #{issue}`)."]
+                f"person first (`{SCOPE} {shown}`)."]
     if no_spec.is_no_spec(spec.read_text(encoding="utf-8")):
         return [f"`{spec}` says no spec is needed, so there is nothing to design. Next step: if the issue needs a "
-                f"design after all, rescope it with the person (`{SCOPE} rescope {folder.as_posix()} #{issue}`)."]
+                f"design after all, rescope it with the person (`{SCOPE} rescope {folder.as_posix()} {shown}`)."]
     others = sorted(path for path in spec_folder._existing() if path.rsplit("/", 1)[-1].startswith(f"{issue}-")
                     and path not in (folder.as_posix(), design.as_posix()))
     if others:
-        return [f"issue #{issue} has other spec folders besides `{folder.as_posix()}`: "
+        return [f"issue {shown} has other spec folders besides `{folder.as_posix()}`: "
                 f"{', '.join(f'`{p}`' for p in others)}. Next step: keep one feature for the issue (a 0.9.0 folder, "
                 "`specs/<feature>`, moves as the whetstone-plan README says), then start the design again."]
     return []
