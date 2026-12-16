@@ -676,8 +676,25 @@ class ScopedAgain(Driven):
         for said in (self.run_id, "to write spec.md", f"`{shown}`", f"then `rescope {NEW} #{ISSUE}`"):
             self.assertIn(said, proc.stderr)
         self.assertNotIn("changed", proc.stderr)
-        proc, _ = self.project.drive("start", self.project.spec_file("# Another\n"), ISSUE, NEW)
-        self.assertIn("The issue has changed since", proc.stderr)
+        for changed in ("# Another\n", ISSUE_TEXT.splitlines()[0] + "\n", ISSUE_TEXT + "\nMore.\n"):
+            with self.subTest(changed=changed):
+                proc, _ = self.project.drive("start", self.project.spec_file(changed), ISSUE, NEW)
+                self.assertIn("The issue has changed since", proc.stderr)
+        # The no-spec spec.md moved away, and idea.md the issue as first scoped: a new scope would refuse it.
+        (self.project.root / NEW / "spec.md").unlink()
+        self.project.write(f"{NEW}/idea.md", "# As first scoped\n")
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        self.assertNotIn("changed", proc.stderr)
+        self.assertIn(f"once the person has moved `{NEW}/idea.md`", proc.stderr)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_spec_that_cannot_be_read_still_has_the_run_named(self):
+        self.at_spec()
+        self.project.write(f"{NEW}/spec.md", INTENT)
+        (self.project.root / NEW / "spec.md").chmod(0o200)
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        self.assertIn(f"run {self.run_id} already scopes", proc.stderr)
+        self.assertIn("verdict on the spec.md there", proc.stderr)
 
     def test_a_run_folder_that_is_damaged_or_a_copy_stops_no_new_scope(self):
         self.at_spec()
@@ -1574,14 +1591,14 @@ class NoSpecRescope(unittest.TestCase):
         self.assertEqual((report["status"], report["step"]), ("failed", "write-no-spec"), report)
         self.assertEqual(self.spec(), INTENT)
 
-    def test_a_spec_added_below_the_no_spec_title_is_kept_and_taken_up_once_that_line_is_out(self):
+    def test_a_spec_added_below_the_no_spec_title_is_kept_and_taken_up_once_the_no_spec_text_is_out(self):
         added = self.spec() + "\n" + INTENT
         self.project.write(f"{SPEC_DIR}/spec.md", added)
         report = self.verdict("premise", NO_SPEC, premise_report_text(
             NO_SPEC, rests_on="change-alters", reason="the request fixes it", wrong="no"))
         self.assertEqual((report["status"], report["step"]), ("failed", "write-no-spec"), report)
         self.assertEqual(self.spec(), added)
-        self.project.write(f"{SPEC_DIR}/spec.md", added.replace(no_spec.TITLE + "\n", "", 1))
+        self.project.write(f"{SPEC_DIR}/spec.md", INTENT)
         proc, report = self.project.drive("rescope", self.project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual((report["status"], report["step"]), ("paused", "grill"), report)

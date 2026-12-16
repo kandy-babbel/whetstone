@@ -65,7 +65,7 @@ would take it for its own. It names each, for you to move away first.
 closes no issue. `no spec needed` writes `idea.md` and a `spec.md` that says so,
 with the question it rests on and the reason, so that a later scope of the issue
 sees it was judged; you sign it like any intent. It never replaces a `spec.md` you
-wrote or added to: the run stops, for you to rescope from yours, or to move it away. A rescope starts at grill: you
+wrote or added lines to: the run stops, for you to rescope from yours, or to move it away. A rescope starts at grill: you
 edit the intent and sign it again. A rescope of a no-spec folder starts at the
 premise.
 

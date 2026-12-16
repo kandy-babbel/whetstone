@@ -7,8 +7,9 @@ them. This module is the one writer of it. It tells it apart from a spec by its 
 matter block, which a person or another tool may have added.
 
 Usage: no_spec.py write <spec folder> <premise report>. Writes the folder's spec.md and nothing else. It replaces only
-a spec.md that holds what this module writes and no more: the person may have written one, or added to a no-spec one,
-while the run waited for their pick. At any other it exits 1 and leaves it. Exits 2 when it could not write.
+a spec.md that holds the lines this module writes and no others: the person may have written one, or added to a no-spec
+one, while the run waited for their pick. At any other it exits 1 and leaves it. A reason they reworded in its place
+gives way to the new pick's. Exits 2 when it could not write.
 """
 from __future__ import annotations
 
@@ -41,8 +42,9 @@ def is_no_spec(spec: str) -> bool:
 
 
 def _as_written(spec: str) -> bool:
-    """Whether `spec` is a no-spec spec.md with nothing added to what `text` writes."""
-    return re.fullmatch(rf"{re.escape(TITLE)}\n\n{re.escape(FOUND)}\n\n{premise_report.RESTS_ON}: [^\n]*\n"
+    """Whether `spec` is a no-spec spec.md with no line but those `text` writes."""
+    questions = "|".join(map(re.escape, premise_report.QUESTIONS))
+    return re.fullmatch(rf"{re.escape(TITLE)}\n\n{re.escape(FOUND)}\n\n{premise_report.RESTS_ON}: (?:{questions})\n"
                         rf"{premise_report.REASON}: [^\n]*\n", spec) is not None
 
 
@@ -60,7 +62,7 @@ def in_the_way(target: Path) -> str | None:
         if _as_written(spec):
             return None
         if is_no_spec(spec):
-            first = f"take its line `{TITLE}` out, "
+            first = f"take the no-spec text out, from `{TITLE}` to the `{premise_report.REASON}:` line, "
     except UnicodeDecodeError:
         first = "save it as UTF-8, "
     except PermissionError:

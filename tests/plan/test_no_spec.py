@@ -96,10 +96,12 @@ class Folder(unittest.TestCase):
         self.folder.mkdir(parents=True)
         written = no_spec.text(NO_SPEC_REPORT)
         for spec in (written + "\n## Notes\n\nMine.\n", "---\nowner: platform\n---\n" + written,
-                     written.replace("Reason:", "Mine.\nReason:"), "# No spec needed\n" + SPEC):
+                     written.replace("Reason:", "Mine.\nReason:"),
+                     written.replace("Rests on: needs-spec", "Rests on: needs-spec, but see my notes"),
+                     "# No spec needed\n" + SPEC):
             with self.subTest(spec=spec[:40]):
                 (self.folder / "spec.md").write_text(spec)
-                self.assert_kept("take its line `# No spec needed` out", "rescope")
+                self.assert_kept("take the no-spec text out, from `# No spec needed` to the `Reason:` line", "rescope")
                 self.assertEqual((self.folder / "spec.md").read_text(), spec)
 
     def test_a_spec_md_that_is_not_utf_8_is_to_be_saved_as_that_before_the_rescope_reads_it(self):
