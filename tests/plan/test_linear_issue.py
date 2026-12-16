@@ -124,14 +124,15 @@ class LinearIssue(unittest.TestCase):
                 self.assert_stopped((done.returncode, done.stdout, done.stderr), 2, "https_proxy")
                 self.assertNotIn("hunter2", done.stderr)
 
-    def moved(self, given, *folders, specs=()):
+    def moved(self, given, *folders, specs=(), before=("ABC-7",)):
         """A run on ABC-7, now XYZ-9, in a project with these spec folders; `specs` are those with a spec.md."""
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             for folder in (*folders, *specs):
                 Path(folder).mkdir(parents=True)
             for folder in specs:
                 Path(folder, "spec.md").write_text("# Intent\n")
-            return self.run_main(given, given=answer({**ISSUE, "identifier": "XYZ-9", "previousIdentifiers": ["ABC-7"]}))
+            return self.run_main(given, given=answer({**ISSUE, "identifier": "XYZ-9",
+                                                      "previousIdentifiers": list(before)}))
 
     def test_an_issue_that_moved_team_is_read_by_its_identifier_now(self):
         self.assert_stopped(self.moved("ABC-7"), 1, "ABC-7 is now XYZ-9 in Linear. Next step: give the issue as XYZ-9.")
@@ -157,6 +158,12 @@ class LinearIssue(unittest.TestCase):
                 result = self.moved("XYZ-9", specs=["specs/intent/abc-7-demo", new])
                 self.assert_stopped(result, 1, "`specs/intent/abc-7-demo`", f"`{new}`", "keep one feature")
                 self.assertNotIn("rename", result[2])
+
+    def test_folders_under_two_earlier_identifiers_are_never_renamed_to_one(self):
+        result = self.moved("XYZ-9", specs=["specs/intent/abc-7-demo", "specs/intent/def-3-demo"],
+                            before=("ABC-7", "DEF-3"))
+        self.assert_stopped(result, 1, "`specs/intent/abc-7-demo`, `specs/intent/def-3-demo`", "keep one feature")
+        self.assertNotIn("rename", result[2])
 
     def test_folders_under_an_earlier_identifier_that_hold_no_spec_are_not_to_be_rescoped(self):
         for folder in ("specs/intent/abc-7-demo", "specs/design/abc-7-demo"):

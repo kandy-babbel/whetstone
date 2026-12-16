@@ -86,8 +86,9 @@ def moved(given: str, now: str, before: list[str], existing: dict[str, bool]) ->
     new = [path for path, (_, name) in folders.items() if spec_folder.issue_of(name) == now.lower()]
     has = (f"{now} had another identifier in Linear before, and has spec folders by it: "
            f"{', '.join(f'`{path}`' for path in old)}")
-    features = {path.rsplit("/", 1)[1] for path in (*old.values(), *new)}
-    if len(features) > 1 or set(old.values()) & set(new):
+    after = [*old.values(), *new]
+    features = {path.rsplit("/", 1)[1] for path in after}
+    if len(features) > 1 or len(set(after)) < len(after):  # two features, or two folders that would become one
         return (f"{has}; and by this one: {', '.join(f'`{path}`' for path in new) or 'none'}. Next step: keep one "
                 "feature for the issue, move the folders of the others away, then start again.")
     intent = f"{spec_folder.INTENT}/{features.pop()}"

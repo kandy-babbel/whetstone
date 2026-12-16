@@ -81,9 +81,12 @@ branches may carry it in either.
 
 A Linear issue that moves to another team gets a new identifier, `XYZ-9` say. Scope it by
 either: when its spec is still under `abc-123-…`, the skill stops and names the folders to
-rename and the rescope that signs the spec again. A review cannot ask Linear, so until
-then a branch named by `XYZ-9` finds no spec, and afterwards one still named by `ABC-123`
-finds none: the review warns, and `--input spec=<issue>` names the other.
+rename and the rescope that signs the spec again. It knows this from Linear, so when you
+scope from a file of your own, look for such a folder first.
+
+A review cannot ask Linear. Before the rename a branch named by `XYZ-9` finds no spec, and
+after it one still named by `ABC-123` finds none: the review warns, and
+`--input spec=<issue>` names the other.
 
 The skill drives the run with `scripts/drive.py`, answers the premise with you,
 runs grill with you, shows you the draft, the critique and the ADR check, and
