@@ -6,8 +6,9 @@ It says no spec is needed and carries the question the pick rests on and the rea
 them. This module is the one writer of it. It tells it apart from a spec by its first line after any leading front
 matter block, which a person or another tool may have added.
 
-Usage: no_spec.py write <spec folder> <premise report>. Writes the folder's spec.md and nothing else, and exits 2
-when it could not.
+Usage: no_spec.py write <spec folder> <premise report>. Writes the folder's spec.md and nothing else. It replaces only
+a no-spec one: at any other spec.md, which the person may have written while the run waited for their pick, it exits 1
+and leaves it. Exits 2 when it could not write.
 """
 from __future__ import annotations
 
@@ -37,6 +38,17 @@ def is_no_spec(spec: str) -> bool:
     return lines[:1] == [TITLE]
 
 
+def in_the_way(target: Path) -> str | None:
+    """Why `target`, the folder's spec.md, is not written over, or None: no spec.md is there, or a no-spec one."""
+    moved = "move it away, and this step writes the no-spec one"
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        return f"`{target}` is not a regular file, so it is not written. Next step: {moved}."
+    if not target.exists() or is_no_spec(target.read_text(encoding="utf-8", errors="replace")):
+        return None
+    return (f"`{target}` is not one that says no spec is needed, so it is kept as it is. Next step: keep it, and "
+            f"rescope its folder to go on from it; or {moved}.")
+
+
 def write(folder: Path, spec: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "spec.md").write_text(spec)
@@ -55,6 +67,10 @@ def main() -> None:
               file=sys.stderr)
         sys.exit(2)
     try:
+        kept = in_the_way(folder / "spec.md")
+        if kept:
+            print(kept, file=sys.stderr)
+            sys.exit(1)
         write(folder, spec)
     except OSError as exc:
         print(f"The no-spec spec.md could not be written to {exc.filename or folder}: {type(exc).__name__}: "

@@ -60,6 +60,36 @@ class Folder(unittest.TestCase):
         self.assertIn("Reason: the request fixes it", lines)
         self.assertEqual([p.name for p in self.folder.iterdir()], ["spec.md"])
 
+    def assert_kept(self, *said):
+        done = self.run_cli("write", str(self.folder), str(self.report))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+        for phrase in (f"`{self.folder}/spec.md`", "Next step:", *said):
+            self.assertIn(phrase, done.stderr)
+
+    def test_a_spec_md_the_person_wrote_is_kept_naming_both_ways_on(self):
+        self.folder.mkdir(parents=True)
+        for spec in (SPEC.encode(), b"notes\r\n", b"", b"\xff\xfe not text"):
+            with self.subTest(spec=spec[:20]):
+                (self.folder / "spec.md").write_bytes(spec)
+                self.assert_kept("rescope", "move it away")
+                self.assertEqual((self.folder / "spec.md").read_bytes(), spec)
+
+    def test_a_spec_md_that_is_a_link_is_not_written_through(self):
+        """Not even one to a no-spec spec.md, or to nothing."""
+        self.folder.mkdir(parents=True)
+        target = self.root / "elsewhere.md"
+        (self.folder / "spec.md").symlink_to(target)
+        self.assert_kept("move it away")
+        self.assertFalse(target.exists())
+        target.write_text("# No spec needed\n")
+        self.assert_kept("move it away")
+        self.assertEqual(target.read_text(), "# No spec needed\n")
+
+    def test_a_folder_named_spec_md_is_kept(self):
+        (self.folder / "spec.md").mkdir(parents=True)
+        self.assert_kept("move it away")
+
     def test_a_report_without_the_question_or_the_reason_writes_nothing_and_names_the_next_step(self):
         for unreadable in (report(NO_SPEC, reason=REASON, wrong="no"),
                            report(NO_SPEC, rests_on="needs-spec", wrong="no"),

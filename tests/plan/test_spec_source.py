@@ -236,7 +236,8 @@ class ScopeSkill(unittest.TestCase):
         self.assertIn("- `step: write-no-spec` or `write-idea`, with a `stderr` line that names a Next step: show the person the "
                       "message. When it names a path to clear or make writable, the person does that, not you; resume "
                       "only once they say it is done. When it names `premise_report.py check`, complete the report as "
-                      "it says.", stops)
+                      "it says. When it names a spec.md it kept, ask the person which they want: to keep it, and then "
+                      "leave this run and rescope the folder; or to move it away themselves, and then resume.", stops)
 
     def test_verdicts_are_the_persons(self):
         self.assertIn("Never pass `approve`, or a premise pick, without the person saying so in this session.",
