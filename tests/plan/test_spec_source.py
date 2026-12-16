@@ -117,6 +117,19 @@ class ScopeSkill(unittest.TestCase):
                       "joined by single hyphens", new_scope)
         self.assertLess(new_scope.index("gh issue view"), new_scope.index("`<short name>` is 1 to 4 words"))
 
+    def test_a_new_scope_takes_the_name_of_a_folder_the_issue_already_has(self):
+        """The person's `#<issue>` names no folder, so only this leads to the one a stopped scope left."""
+        self.assertIn("When the issue already has a folder of this form, `specs/intent/<ISSUE>-<short name>` or "
+                      "`specs/design/<ISSUE>-<short name>`, take its short name instead", self.new_scope())
+
+    def test_a_run_that_already_waits_for_the_spec_is_the_persons_to_go_on_with_or_end(self):
+        stops = re.sub(r"\s+", " ", COMMAND.read_text().split("## Stops", 1)[1])
+        self.assertIn("To go on with that run, take its run id as `<run_id>` and go to step 4, with the draft it names as "
+                      "`<show>`, or to step 5 when the message says spec.md is there. To start over, pass that run's "
+                      "`reject`, then start again or rescope, as the message says.", stops)
+        for step in ("\n4. **Spec.** Show the person the draft", "\n5. **Spec verdict.**"):
+            self.assertIn(step, COMMAND.read_text())
+
     def test_a_title_with_no_word_stops_before_anything_is_written_saying_to_retitle_the_issue(self):
         self.assertIn("A title with no such word: stop before writing anything, and tell the person to retitle the "
                       "issue.", self.new_scope())

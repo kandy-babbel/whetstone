@@ -431,12 +431,17 @@ class Scope(unittest.TestCase):
                 self.assert_refused(self.start(folder), said)
                 self.assertEqual(self.project.folders(), [])
 
-    def test_a_new_scope_of_an_issue_that_has_a_folder_is_refused_naming_the_rescope_form(self):
+    def test_a_new_scope_of_an_issue_that_has_a_spec_is_refused_naming_the_rescope_form(self):
         self.project.add_folder(SPEC_DIR)
         for folder in (NEW, SPEC_DIR):
             with self.subTest(folder=folder):
                 self.assert_refused(self.start(folder), f"`rescope {SPEC_DIR} #{ISSUE}`")
                 self.assertEqual(self.project.folders(), ["7-demo"])
+
+    def test_a_new_scope_in_another_folder_than_the_one_left_is_refused_naming_that_one(self):
+        (self.project.root / SPEC_DIR).mkdir(parents=True)
+        self.assert_refused(self.start(NEW), f"on `{SPEC_DIR}`")
+        self.assertEqual(self.start(SPEC_DIR)["step"], "premise")
 
     def test_folders_of_other_issues_do_not_refuse_a_new_scope(self):
         for folder in ("specs/intent/70-x", "specs/design/17-y", "specs/70-old"):
@@ -587,6 +592,102 @@ class Draft(Driven):
         (self.project.root / "src").rmdir()
         self.expect(self.resume(), "paused", "write-spec")
         self.assertEqual(len(self.project.prompts_of("Draft ")), 1)
+
+
+class ScopedAgain(Driven):
+    """A run stopped before the person wrote spec.md leaves the folder with idea.md alone; the next scope of the issue
+    goes on there."""
+
+    def stopped_at_the_spec(self):
+        self.at_spec()
+        self.give("spec", "reject")
+        self.assertEqual(self.project.files(NEW), ["idea.md"])
+
+    def again(self, text=ISSUE_TEXT):
+        return self.go("start", self.project.spec_file(text), ISSUE, NEW)
+
+    def test_a_scope_stopped_before_the_spec_was_written_is_scoped_again_in_its_folder_to_the_end(self):
+        self.stopped_at_the_spec()
+        self.run_id = self.expect(self.again(), "paused", "premise")["run_id"]
+        self.project.premise(self.run_id).write_text(premise_report_text())
+        self.expect(self.give("premise", WRITE), "paused", "write-spec")
+        self.project.write(f"{NEW}/spec.md", INTENT)
+        self.expect(self.give("spec"), "paused", "grill")
+        self.expect(self.give("grill"), "paused", "review-critique")
+        self.expect(self.give("critique"), "paused", "review-adrs")
+        self.assertEqual(self.give("adrs")["status"], "completed")
+        self.assertEqual(self.project.folders(), ["7-new"])
+
+    def test_an_issue_that_changed_since_is_refused_before_the_premise_until_its_old_text_is_moved_away(self):
+        """The critique reads idea.md, and the draft is written from the issue as the run read it."""
+        self.stopped_at_the_spec()
+        changed = ISSUE_TEXT + "\nIt fails on Mondays.\n"
+        report = self.expect(self.again(changed), "failed", "check-folder")
+        self.assertIn(f"`{NEW}/idea.md`", report["stderr"])
+        self.assertEqual((self.project.root / NEW / "idea.md").read_text(), ISSUE_TEXT)
+        (self.project.root / NEW / "idea.md").unlink()
+        self.expect(self.again(changed), "paused", "premise")
+
+    def test_an_issue_found_to_need_no_spec_the_second_time_completes_in_the_folder_left(self):
+        self.stopped_at_the_spec()
+        self.run_id = self.expect(self.again(), "paused", "premise")["run_id"]
+        self.project.premise(self.run_id).write_text(
+            premise_report_text(NO_SPEC, rests_on="needs-spec", reason="a typo", wrong="no"))
+        self.assertEqual(self.give("premise", NO_SPEC)["status"], "completed")
+        self.assertEqual(self.project.files(NEW), ["idea.md", "spec.md"])
+        self.assertTrue(no_spec.is_no_spec((self.project.root / NEW / "spec.md").read_text()))
+
+    def test_a_run_that_waits_for_the_spec_is_named_in_place_of_a_second_one(self):
+        shown = self.at_spec()["show"]
+        before = self.project.runs()
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        self.assertNotEqual(proc.returncode, 0)
+        for said in (self.run_id, NEW, f"`{shown}`", f'`{VERDICT} {self.run_id} spec "reject"`', "Next step:"):
+            self.assertIn(said, proc.stderr)
+        self.assertNotIn("changed", proc.stderr)
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT + "\nMore.\n"), ISSUE, NEW)
+        self.assertIn("The issue has changed since", proc.stderr)
+        self.assertEqual(self.project.runs(), before)
+        self.give("spec", "reject")
+        self.expect(self.again(), "paused", "premise")
+
+    def test_a_run_whose_spec_is_already_written_is_to_be_approved_or_rescoped(self):
+        """The person wrote spec.md and left before the verdict: a new scope would be refused once the run is ended."""
+        self.at_spec()
+        self.project.write(f"{NEW}/spec.md", INTENT)
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        for said in (self.run_id, "verdict on the spec.md there", f"then `rescope {NEW} #{ISSUE}`"):
+            self.assertIn(said, proc.stderr)
+        self.assertNotIn("to write spec.md", proc.stderr)
+        self.give("spec", "reject")
+        self.expect(self.go("rescope", self.project.spec_file(RESCOPE), ISSUE, NEW), "paused", "grill")
+
+    def test_a_run_folder_that_is_damaged_or_a_copy_stops_no_new_scope(self):
+        self.at_spec()
+        run = self.project.run_dir(self.run_id)
+        shutil.copytree(run, run.with_name(f"{self.run_id}-bak"))
+        for name, text in (("state.json", "[]"), ("inputs.json", "null"), ("inputs.json", '{"inputs": []}'),
+                           ("state.json", "{")):
+            broken = run.with_name("0-" + str(len(self.project.runs())))
+            shutil.copytree(run, broken)
+            (broken / name).write_text(text)
+            state = json.loads((run / "state.json").read_text())
+            if name == "inputs.json":  # its own run but for the inputs
+                (broken / "state.json").write_text(json.dumps({**state, "run_id": broken.name}))
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        self.assertIn(f"run {self.run_id} already scopes", proc.stderr)
+        self.give("spec", "reject")
+        self.expect(self.again(), "paused", "premise")
+
+    def test_only_a_run_of_this_folder_that_a_verdict_can_still_end_is_named(self):
+        self.at_spec()
+        other = self.go("start", self.project.spec_file(ISSUE_TEXT), "8", "specs/intent/8-other")
+        self.expect(other, "paused", "premise")
+        old = self.project.run_dir(self.run_id) / "workflow.yml"
+        text = re.sub(r"(?m)^(  version:).*$", r"\1 0.0.1", old.read_text(), count=1)
+        self.assertNotEqual(text, old.read_text())
+        old.write_text(text)
+        self.expect(self.again(), "paused", "premise")
 
 
 class IntentChecks(Driven):

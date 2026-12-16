@@ -172,6 +172,13 @@ class LinearIssue(unittest.TestCase):
                 self.assert_stopped(result, 1, f"`{folder}`", "None holds a spec", "scope the issue as XYZ-9")
                 self.assertNotIn("rescope", result[2])
 
+    def test_a_spec_in_the_design_tier_under_an_earlier_identifier_is_a_spec_all_the_same(self):
+        """Renamed as any other: the rescope it names then says to move the spec.md to the intent tier."""
+        result = self.moved("XYZ-9", "specs/intent/abc-7-demo", specs=["specs/design/abc-7-demo"])
+        self.assert_stopped(result, 1, "`specs/design/abc-7-demo` to `specs/design/xyz-9-demo`",
+                            "`rescope specs/intent/xyz-9-demo XYZ-9`")
+        self.assertNotIn("None holds a spec", result[2])
+
     def test_any_other_answer_is_no_issue(self):
         limited = [{"message": "Rate limit\nexceeded\x1b[2J"}]
         for given, said in ((answer(errors=limited, status=400), "Rate limit exceeded"),

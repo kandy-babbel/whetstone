@@ -92,7 +92,7 @@ def moved(given: str, now: str, before: list[str], existing: dict[str, bool]) ->
         return (f"{has}; and by this one: {', '.join(f'`{path}`' for path in new) or 'none'}. Next step: keep one "
                 "feature for the issue, move the folders of the others away, then start again.")
     intent = f"{spec_folder.INTENT}/{features.pop()}"
-    if not any(existing[path] for path in (*old, *new) if old.get(path, path) == intent):
+    if not any(existing[path] for path in (*old, *new)):
         return f"{has}. None holds a spec. Next step: move them away, then scope the issue as {now}."
     return (f"{has}. Next step: rename {', '.join(f'`{a}` to `{b}`' for a, b in old.items())}; write {now} and the new "
             f"name where their files give the old ones; scope it again with `rescope {intent} {now}`; and commit the "

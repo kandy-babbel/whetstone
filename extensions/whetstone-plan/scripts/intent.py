@@ -161,6 +161,18 @@ def where() -> dict[str, str]:
             "adr_check": "run" if folders else "skip"}
 
 
+def issue_text(inputs: str) -> str:
+    """idea.md's text: the `spec` input in the run's inputs.json, the issue as the skill read it."""
+    try:
+        text = json.loads(Path(inputs).read_text(encoding="utf-8"))["inputs"]["spec"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise Stop(2, f"the run's issue text could not be read from `{inputs}`: {type(exc).__name__}: {exc}. Next "
+                      "step: start the scope again.") from None
+    if not isinstance(text, str) or not text.strip():
+        raise Stop(2, f"`{inputs}` holds no issue text. Next step: start the scope again.")
+    return text.rstrip("\n") + "\n"
+
+
 def idea(folder: str, inputs: str) -> None:
     """idea.md, from the run's `spec` input, the issue as the skill read it. An idea.md already there is kept."""
     target = Path(folder, IDEA)
@@ -169,15 +181,9 @@ def idea(folder: str, inputs: str) -> None:
                       "removes it.")
     if target.exists():
         return
-    try:
-        text = json.loads(Path(inputs).read_text(encoding="utf-8"))["inputs"]["spec"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise Stop(2, f"the run's issue text could not be read from `{inputs}`: {type(exc).__name__}: {exc}. Next "
-                      "step: start the scope again.") from None
-    if not isinstance(text, str) or not text.strip():
-        raise Stop(2, f"`{inputs}` holds no issue text. Next step: start the scope again.")
+    text = issue_text(inputs)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text.rstrip("\n") + "\n", encoding="utf-8")
+    target.write_text(text, encoding="utf-8")
 
 
 def _answer() -> tuple[str, list[str]]:
