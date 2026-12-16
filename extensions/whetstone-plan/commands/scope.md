@@ -49,8 +49,10 @@ first.
   `FEATURE` is `<ISSUE>-<short name>`, and `SPEC_DIR` is `specs/intent/<ISSUE>-<short name>`, the feature's intent
   folder, picked once, here, and never changed for the run. `<short name>` is 1 to 4 words of the issue title,
   lowercased, each a run of `[a-z0-9]`, joined by single hyphens: the words that name the change. A title with no
-  such word: stop before writing anything, and tell the person to retitle the issue. The feature's design folder is
-  `specs/design/<FEATURE>`.
+  such word: stop before writing anything, and tell the person to retitle the issue. When the issue already has a
+  folder of this form, `specs/intent/<ISSUE>-<short name>` or `specs/design/<ISSUE>-<short name>`, take its short name
+  instead: a scope that stopped before its spec was written goes on there, and the run refuses an issue that has a
+  spec. The feature's design folder is `specs/design/<FEATURE>`.
 - **`rescope <spec folder> #<issue>`**: re-scope that intent folder in place; both are required. `ISSUE` is as
   above, and `SPEC_DIR` is the folder, `specs/intent/<feature>`. The folder may hold the wrong scope, so the issue is
   re-read as first stated: write it to `SPEC_FILE` with the same `gh issue view` command, then append, with the Edit
@@ -154,7 +156,9 @@ asks the person before it runs: if they decline, ask them what they want. Never 
 ## Stops
 
 `DRIVE` or the verdict command exiting non-zero, or a report other than the one the step expects: show the person
-the message or the report (`stderr` included) and stop. The exceptions, each resumed with
+the message or the report (`stderr` included) and stop. When `DRIVE start` names a run that already scopes the folder,
+ask the person which they want: to go on with that run, take its run id as `<run_id>` and the draft it names as
+`<show>`, and go to step 4; to start over, pass that run's `reject`, then start. The other exceptions, each resumed with
 `python3 -I -B DRIVE resume <run_id>`:
 - `step: preflight`, with `stderr` lines that each name a Next step: show them to the person. The person takes
   each step, not you; resume only once they say it is done.

@@ -4,6 +4,8 @@ recorded after it ran, and the release of Spec Kit's pointer to it at the end of
 The checks are pure: they are handed what the project's `specs/`, the folder's spec.md and `.specify/feature.json`
 hold, and read nothing.
 """
+import itertools
+import json
 import os
 import re
 import subprocess
@@ -25,9 +27,9 @@ FEATURE = re.compile(r"^([1-9][0-9]*|[a-z][a-z0-9]*-[1-9][0-9]*)-[a-z0-9]+(-[a-z
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "init.defaultBranch=main")
 
 
-def problems(folder, issue, kind, existing, project=""):
+def problems(folder, issue, kind, existing, project="", left=()):
     """A project at the checkout's root, unless a test says where in the checkout it is."""
-    return spec_folder.problems(folder, issue, kind, existing, project)
+    return spec_folder.problems(folder, issue, kind, existing, project, list(left))
 
 
 class Layout(unittest.TestCase):
@@ -91,13 +93,94 @@ class Check(unittest.TestCase):
                     self.assert_one_problem(problems(folder, issue, kind, {folder: True}),
                                             f"does not start with `{issue}-`")
 
-    def test_a_new_scope_of_an_issue_that_has_a_folder_in_either_tier_is_refused_naming_the_rescope_form(self):
-        for existing in ({"specs/intent/7-demo": True}, {"specs/intent/7-demo": False},
-                         {"specs/design/7-demo": False}, {"specs/intent/7-demo": True, "specs/design/7-demo": False}):
+    def test_a_new_scope_of_an_issue_that_has_a_spec_is_refused_naming_the_rescope_form(self):
+        for existing in ({"specs/intent/7-demo": True}, {"specs/intent/7-demo": True, "specs/design/7-demo": False}):
             for folder in ("specs/intent/7-other", "specs/intent/7-demo"):
                 with self.subTest(folder=folder, existing=existing):
                     self.assert_one_problem(problems(folder, "7", "new", existing),
                                             "`rescope specs/intent/7-demo #7`")
+
+    def test_a_new_scope_refused_for_a_spec_names_only_the_folders_a_rescope_would_take(self):
+        found = problems("specs/intent/7-other", "7", "new", {"specs/intent/7-demo": True, "specs/intent/7-other": False})
+        self.assert_one_problem(found, "`rescope specs/intent/7-demo #7`")
+        self.assertNotIn("rescope specs/intent/7-other", found[0])
+        self.assert_one_problem(problems("specs/intent/7-a", "7", "new", {"specs/intent/7-a": True, "specs/intent/7-b": True}),
+                                "`rescope specs/intent/7-a #7`, `rescope specs/intent/7-b #7`")
+
+    EMPTY = ({"specs/intent/7-demo": False}, {"specs/design/7-demo": False},
+             {"specs/intent/7-demo": False, "specs/design/7-demo": False})
+
+    def test_a_new_scope_goes_on_in_the_folder_a_stopped_one_left(self):
+        for existing in self.EMPTY:
+            with self.subTest(existing=existing):
+                self.assertEqual(problems("specs/intent/7-demo", "7", "new", existing), [])
+
+    def test_a_new_scope_is_refused_while_the_folders_hold_more_naming_each(self):
+        """A design kept there would pass for the new intent's."""
+        left = ["specs/design/7-demo/plan.md", "specs/intent/7-demo/criticise.md"]
+        for folder in ("specs/intent/7-demo", "specs/intent/7-other"):
+            with self.subTest(folder):
+                found = problems(folder, "7", "new", self.EMPTY[2], left=left)
+                self.assert_one_problem(found, *(f"`{path}`" for path in left), "move each away", "with `#7`")
+
+    def test_a_new_scope_in_another_folder_than_the_one_left_is_refused_naming_that_one(self):
+        """One feature for the issue: a second one would stop its every later rescope."""
+        for existing in self.EMPTY:
+            with self.subTest(existing=existing):
+                found = problems("specs/intent/7-other", "7", "new", existing)
+                self.assert_one_problem(found, "with `#7`, on `specs/intent/7-demo`")
+                self.assertNotIn("rescope", found[0])
+
+    def test_a_new_scope_beside_two_features_with_no_spec_is_refused_until_one_is_kept(self):
+        """The one whose spec.md is in the design tier is named: it is the one to keep."""
+        existing = {"specs/intent/7-demo": False, "specs/design/7-other": True}
+        for folder in ("specs/intent/7-demo", "specs/intent/7-other", "specs/intent/7-third"):
+            with self.subTest(folder):
+                found = problems(folder, "7", "new", existing)
+                self.assert_one_problem(found, "`specs/design/7-other` (holds a spec.md), `specs/intent/7-demo`.",
+                                        "keep one feature", "with `#7`")
+                self.assertNotIn("rescope", found[0])
+
+    def test_a_spec_in_the_design_tier_is_moved_before_either_run(self):
+        """Neither run reads it there: passed over, it would be written a second time."""
+        for kind in ("new", "rescope"):
+            for existing in ({"specs/design/7-demo": True}, {"specs/design/7-demo": True, "specs/intent/7-demo": False}):
+                for folder in ("specs/intent/7-demo", "specs/intent/7-other"):
+                    with self.subTest(kind=kind, existing=existing, folder=folder):
+                        self.assert_one_problem(problems(folder, "7", kind, existing),
+                                                "create `specs/intent/7-demo/`",
+                                                "move `specs/design/7-demo/spec.md` into it",
+                                                "`rescope specs/intent/7-demo #7`")
+
+    def test_a_spec_in_the_design_tier_stops_nothing_beside_one_in_the_intent_tier(self):
+        existing = {"specs/intent/7-demo": True, "specs/design/7-demo": True}
+        self.assertEqual(problems("specs/intent/7-demo", "7", "rescope", existing), [])
+        self.assert_one_problem(problems("specs/intent/7-demo", "7", "new", existing), "already has a spec,")
+
+    def ways_out(self, folder, kind, existing, seen=()):
+        """Whether the next step a run's answer names, followed as written, ends in a run that starts or in files for
+        the person to move, and not back where it began."""
+        if (folder, kind) in seen:
+            return False
+        found = problems(folder, "7", kind, existing)
+        if not found or "keep one feature" in found[0] or "into it, then" in found[0]:
+            return True
+        seen = (*seen, (folder, kind))
+        named = [(path, "rescope") for path in re.findall(r"`rescope (\S+) #7`", found[0])]
+        if "scope the issue with `#7`" in found[0]:
+            # The skill takes the name of a folder the issue has, or one from the title when it has none.
+            names = {path.rsplit("/", 1)[1] for path in existing} or {"7-title"}
+            named += [(f"specs/intent/{name}", "new") for name in names]
+        return bool(named) and all(self.ways_out(path, then, existing, seen) for path, then in named)
+
+    def test_no_two_refusals_send_the_person_back_and_forth(self):
+        """Whatever folders the issue has in the two tiers, with or without a spec.md."""
+        paths = [f"{tier}/7-{name}" for tier in ("specs/intent", "specs/design") for name in ("a", "b")]
+        for states in itertools.product((None, False, True), repeat=len(paths)):
+            existing = {path: state for path, state in zip(paths, states) if state is not None}
+            for folder, kind in itertools.product(("specs/intent/7-a", "specs/intent/7-b"), ("new", "rescope")):
+                with self.subTest(existing=existing, folder=folder, kind=kind):
+                    self.assertTrue(self.ways_out(folder, kind, existing), problems(folder, "7", kind, existing))
 
     def test_an_issue_with_a_folder_in_the_0_9_0_layout_is_refused_naming_the_move(self):
         for kind in ("new", "rescope"):
@@ -111,8 +194,15 @@ class Check(unittest.TestCase):
         cases = {
             "form": (("specs/intent/7_x", "7", "new", {}), ["`dev/x/specs/intent/7_x`"]),
             "not this issue": (("specs/intent/8-x", "7", "new", {}), ["`dev/x/specs/intent/8-x`"]),
-            "rescope form": (("specs/intent/7-x", "7", "new", {"specs/design/7-demo": False}),
+            "rescope form": (("specs/intent/7-x", "7", "new", {"specs/intent/7-demo": True}),
                              ["`rescope dev/x/specs/intent/7-demo #7`"]),
+            "the folder left": (("specs/intent/7-x", "7", "new", {"specs/design/7-demo": False}),
+                                ["`dev/x/specs/intent/7-demo`"]),
+            "two left": (("specs/intent/7-x", "7", "new", {"specs/design/7-demo": False, "specs/intent/7-x": False}),
+                         ["`dev/x/specs/design/7-demo`, `dev/x/specs/intent/7-x`"]),
+            "spec in the design tier": (("specs/intent/7-demo", "7", "new", {"specs/design/7-demo": True}),
+                                        ["`dev/x/specs/design/7-demo/spec.md`", "`dev/x/specs/intent/7-demo/`",
+                                         "`rescope dev/x/specs/intent/7-demo #7`"]),
             "old layout": (("specs/intent/7-x", "7", "new", {"specs/7-demo": True}),
                            ["`dev/x/specs/7-demo`", "`dev/x/specs/intent/`"]),
             "no spec.md": (("specs/intent/7-demo", "7", "rescope", {"specs/intent/7-demo": False}),
@@ -124,6 +214,8 @@ class Check(unittest.TestCase):
         for refusal, (args, said) in cases.items():
             with self.subTest(refusal):
                 self.assert_one_problem(problems(*args, project="dev/x/"), *said)
+        self.assert_one_problem(problems("specs/intent/7-demo", "7", "new", {"specs/design/7-demo": False}, "dev/x/",
+                                         ["specs/design/7-demo/plan.md"]), "`dev/x/specs/design/7-demo/plan.md`")
 
     def test_a_rescope_of_the_issues_one_folder_passes_in_a_project_under_the_checkout(self):
         self.assertEqual(problems("specs/intent/7-demo", "7", "rescope",
@@ -180,9 +272,79 @@ class Cli(unittest.TestCase):
                                       text=True)
                 self.assertEqual((proc.returncode, proc.stdout), (code, said), proc.stderr)
 
-    def run_check(self, cwd, *args, env=None):
-        return subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", *args], cwd=cwd, env=env,
-                              capture_output=True, text=True)
+    ISSUE_TEXT = "https://github.test/acme/demo/issues/7\n# Demo\n\nIt fails."
+
+    def run_check(self, cwd, *args, env=None, text=ISSUE_TEXT):
+        """`text` is the issue as the run read it, None for an inputs.json that holds none."""
+        with tempfile.TemporaryDirectory() as run:
+            inputs = Path(run) / "inputs.json"
+            inputs.write_text(json.dumps({"inputs": {"spec": text} if text else {}}))
+            return subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", *args, str(inputs)], cwd=cwd,
+                                  env=env, capture_output=True, text=True)
+
+    def test_a_new_scope_goes_on_only_beside_the_idea_md_a_stopped_one_left(self):
+        intent, design = "specs/intent/7-demo", "specs/design/7-demo"
+        text = self.ISSUE_TEXT + "\n"
+
+        def put(path, said=text):
+            def write(root):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(said.encode())
+            return write
+
+        def link(path, to="../../../elsewhere"):
+            def write(root):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).symlink_to(to)
+            return write
+
+        passes = {
+            "idea.md as the issue reads": [put(f"{intent}/idea.md")],
+            "with CRLF line ends": [put(f"{intent}/idea.md", text.replace("\n", "\r\n"))],
+            "an empty intent folder": [lambda root: (root / intent).mkdir(parents=True)],
+            "an empty design folder beside it": [put(f"{intent}/idea.md"), lambda root: (root / design).mkdir(parents=True)],
+            "another issue's files": [put("specs/design/70-demo/plan.md"), put("specs/intent/8-x/criticise.md")],
+        }
+        refused = {
+            f"{intent}/idea.md": [put(f"{intent}/idea.md", "# Demo\n\nIt failed before.\n")],
+            f"{intent}/criticise.md": [put(f"{intent}/idea.md"), put(f"{intent}/criticise.md")],
+            f"{intent}/FREEZE": [put(f"{intent}/FREEZE")],
+            f"{intent}/spec.md": [link(f"{intent}/spec.md")],  # dangling, so it is no spec.md to rescope either
+            f"{design}/plan.md": [put(f"{design}/plan.md")],
+            f"{design}/idea.md": [put(f"{design}/idea.md")],
+            f"{design}/critiques": [put(f"{intent}/idea.md"), put(f"{design}/critiques/critique-1.md")],
+            f"{intent}": [lambda root: (root / "elsewhere").mkdir(), link(intent, "../../elsewhere")],
+        }
+        for case, writes in {**passes, **refused}.items():
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                subprocess.run([*GIT, "init", "-q", tmp], check=True)
+                for write in writes:
+                    write(root)
+                done = self.run_check(root, intent, "7", "new")
+                if case in passes:
+                    self.assertEqual((done.returncode, done.stderr), (0, ""))
+                else:
+                    self.assertEqual(done.returncode, 1, done.stdout)
+                    self.assertIn(f"would not have left: `{case}`. Next step:", done.stderr)
+
+    def test_an_idea_md_that_is_a_link_is_not_one_a_stopped_scope_left(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([*GIT, "init", "-q", tmp], check=True)
+            folder = Path(tmp, "specs/intent/7-demo")
+            folder.mkdir(parents=True)
+            Path(tmp, "notes.md").write_text(self.ISSUE_TEXT + "\n")
+            (folder / "idea.md").symlink_to("../../../notes.md")
+            done = self.run_check(tmp, "specs/intent/7-demo", "7", "new")
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn("would not have left: `specs/intent/7-demo/idea.md`.", done.stderr)
+
+    def test_a_new_scope_without_the_issues_text_cannot_be_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([*GIT, "init", "-q", tmp], check=True)
+            done = self.run_check(tmp, "specs/intent/7-demo", "7", "new", text=None)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("Next step:", done.stderr)
 
     def test_a_linear_issues_folder_on_disk_is_rescoped_and_not_scoped_again(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,13 +372,17 @@ class Cli(unittest.TestCase):
             root = Path(tmp)
             subprocess.run([*GIT, "init", "-q", str(root)], check=True)
             for folder, spec in (("specs/intent/7-demo", SPEC),
-                                 ("specs/design/8-x", None), ("specs/9-old", "# Old\n"), ("specs/intent/notes", None)):
+                                 ("specs/design/8-x", None), ("specs/9-old", "# Old\n"), ("specs/intent/notes", None),
+                                 ("specs/design/11-z", SPEC)):
                 (root / folder).mkdir(parents=True)
                 if spec is not None:
                     (root / folder / "spec.md").write_text(spec)
             for args, code, said in ((("specs/intent/7-demo", "7", "rescope"), 0, '{"starts_at": "grill"}'),
-                                     (("specs/intent/8-y", "8", "new"), 1, "`rescope specs/intent/8-x #8`"),
+                                     (("specs/intent/7-y", "7", "new"), 1, "`rescope specs/intent/7-demo #7`"),
+                                     (("specs/intent/8-y", "8", "new"), 1, "with `#8`, on `specs/intent/8-x`"),
+                                     (("specs/intent/8-x", "8", "new"), 0, '{"starts_at": "premise"}'),
                                      (("specs/intent/9-new", "9", "new"), 1, "`specs/9-old`"),
+                                     (("specs/intent/11-z", "11", "new"), 1, "move `specs/design/11-z/spec.md`"),
                                      (("specs/intent/10-new", "10", "new"), 0, '{"starts_at": "premise"}')):
                 with self.subTest(args=args):
                     done = self.run_check(root, *args)

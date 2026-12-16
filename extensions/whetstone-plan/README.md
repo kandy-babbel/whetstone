@@ -49,6 +49,14 @@ After every headless step, `lane.py` checks what it changed: an agent may change
 only the run's own state, and the critique also its report folder. Anything else
 fails the run, naming each path.
 
+A scope that stops before you have written `spec.md` leaves its folder with `idea.md`
+alone. Scope the issue again, with the same `#<issue>`: when that run still waits for
+your `spec.md`, the skill asks whether to go on with it; when you rejected it, a new run
+goes on in the same folder, from the premise. The run refuses, before it writes
+anything, when the issue's folders hold more than that (a design, a `criticise.md`, an
+`idea.md` of the issue as it read before): the new intent would take it for its own. It
+names each, for you to move away first.
+
 `not worth doing` ends the run and names the close for you to make: Whetstone
 closes no issue. `no spec needed` writes `idea.md` and a `spec.md` that says so,
 with the question it rests on and the reason, so that a later scope of the issue

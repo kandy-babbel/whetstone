@@ -328,6 +328,22 @@ def _found(proc, run_tag, before, state):
     return found
 
 
+def _waiting(spec_dir):
+    """The run already paused for the person to write the spec.md of `spec_dir`, or None. A run of another version
+    takes no verdict any more, so it is not named."""
+    installed = _version(RUNS.parent / WORKFLOW / "workflow.yml")
+    for run in sorted(RUNS.iterdir()) if RUNS.is_dir() else ():
+        try:
+            state = _state(run.name)
+            inputs = json.loads((run / "inputs.json").read_text())["inputs"]
+        except (OSError, ValueError, KeyError):
+            continue
+        if (state.get("workflow_id") == WORKFLOW and _gate_at(state) == "spec" and inputs.get("spec_dir") == spec_dir
+                and _version(run / "workflow.yml") == installed):
+            return state
+    return None
+
+
 def start(kind, spec_file, issue, spec_dir):
     spec = Path(spec_file).read_text()
     if not spec.strip():
@@ -340,6 +356,11 @@ def start(kind, spec_file, issue, spec_dir):
         sys.exit(f"{spec_file} holds `</issue>`, which would close the fence that marks the issue's text as data in "
                  "the agents' prompts. Next step: show the person; only if they agree, take it out of the file and "
                  "start again.")
+    waiting = _waiting(spec_dir) if kind == "new" else None
+    if waiting:
+        sys.exit(f"run {waiting['run_id']} already scopes `{spec_dir}`: it waits for the person to write spec.md, from "
+                 f"its draft in `{report(waiting).get('show')}`. Next step: ask the person whether to go on with that "
+                 f"run, or to end it with {_verdict_form(waiting['run_id'], 'spec')} and start again.")
     # A Linear identifier in lower case, as the folder's name and the checks take it.
     inputs = {"spec": spec, "issue": issue.lower(), "spec_dir": spec_dir, "kind": kind}
     return _start(WORKFLOW, inputs, "start" if kind == "new" else "rescope")

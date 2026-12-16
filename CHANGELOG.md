@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Fix: an issue whose spec folder holds no `spec.md` can be scoped again** (#5). Scope
+  and rescope each refused it and named the other. A scope stopped before its spec was
+  written is now taken up in its folder, when that holds only `idea.md` and the issue
+  still reads the same. Anything else in the issue's folders, in either tier, is named
+  for you to move away first.
+- `/speckit-whetstone-plan-scope` on an issue with a run that still waits for your
+  `spec.md` offers to go on with that run.
+- A `spec.md` in `specs/design/` of an issue with none in `specs/intent/` is named, with
+  where to move it. A Linear issue that moved to another team is no longer said to have
+  no spec then.
+
 ## 0.11.0
 
 - **Linear issues, in planning and review.** An issue is a GitHub number (`123`) or a
