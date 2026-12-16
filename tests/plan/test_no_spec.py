@@ -1,4 +1,5 @@
 """no_spec.py: the spec.md of a `no spec needed` pick, written from the premise report, and told apart from a spec."""
+import os
 import subprocess
 import tempfile
 import unittest
@@ -72,7 +73,7 @@ class Folder(unittest.TestCase):
         for spec in (SPEC.encode(), b"notes\r\n", b"", b"\xff\xfe not text"):
             with self.subTest(spec=spec[:20]):
                 (self.folder / "spec.md").write_bytes(spec)
-                self.assert_kept("rescope", "move it away")
+                self.assert_kept("rescope", "move it out of the folder")
                 self.assertEqual((self.folder / "spec.md").read_bytes(), spec)
 
     def test_a_spec_md_that_is_a_link_is_not_written_through(self):
@@ -80,15 +81,38 @@ class Folder(unittest.TestCase):
         self.folder.mkdir(parents=True)
         target = self.root / "elsewhere.md"
         (self.folder / "spec.md").symlink_to(target)
-        self.assert_kept("move it away")
+        self.assert_kept("move it out of the folder")
         self.assertFalse(target.exists())
         target.write_text("# No spec needed\n")
-        self.assert_kept("move it away")
+        self.assert_kept("move it out of the folder")
         self.assertEqual(target.read_text(), "# No spec needed\n")
 
     def test_a_folder_named_spec_md_is_kept(self):
         (self.folder / "spec.md").mkdir(parents=True)
-        self.assert_kept("move it away")
+        self.assert_kept("move it out of the folder")
+
+    def test_a_no_spec_spec_md_the_person_added_to_is_kept(self):
+        """Its first line still says no spec is needed, so a rescope from it would start at the premise again."""
+        self.folder.mkdir(parents=True)
+        written = no_spec.text(NO_SPEC_REPORT)
+        for spec in (written + "\n## Notes\n\nMine.\n", "---\nowner: platform\n---\n" + written,
+                     written.replace("Reason:", "Mine.\nReason:"), "# No spec needed\n" + SPEC):
+            with self.subTest(spec=spec[:40]):
+                (self.folder / "spec.md").write_text(spec)
+                self.assert_kept("take its line `# No spec needed` out", "rescope")
+                self.assertEqual((self.folder / "spec.md").read_text(), spec)
+
+    def test_a_spec_md_that_is_not_utf_8_is_to_be_saved_as_that_before_the_rescope_reads_it(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / "spec.md").write_bytes(SPEC.encode("utf-16"))
+        self.assert_kept("save it as UTF-8, leave this run and rescope")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_spec_md_that_cannot_be_read_is_to_be_made_readable(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / "spec.md").write_text(SPEC)
+        (self.folder / "spec.md").chmod(0o200)
+        self.assert_kept("make it readable, leave this run and rescope")
 
     def test_a_report_without_the_question_or_the_reason_writes_nothing_and_names_the_next_step(self):
         for unreadable in (report(NO_SPEC, reason=REASON, wrong="no"),

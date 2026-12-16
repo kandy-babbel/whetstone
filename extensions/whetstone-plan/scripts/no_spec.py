@@ -7,11 +7,12 @@ them. This module is the one writer of it. It tells it apart from a spec by its 
 matter block, which a person or another tool may have added.
 
 Usage: no_spec.py write <spec folder> <premise report>. Writes the folder's spec.md and nothing else. It replaces only
-a no-spec one: at any other spec.md, which the person may have written while the run waited for their pick, it exits 1
-and leaves it. Exits 2 when it could not write.
+a spec.md that holds what this module writes and no more: the person may have written one, or added to a no-spec one,
+while the run waited for their pick. At any other it exits 1 and leaves it. Exits 2 when it could not write.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -20,11 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import premise_report  # noqa: E402
 
 TITLE = "# No spec needed"
+FOUND = "The premise found that this issue needs no spec."
 
 
 def text(report: str) -> str:
     """The no-spec spec.md of the premise report `report`."""
-    return (f"{TITLE}\n\nThe premise found that this issue needs no spec.\n\n"
+    return (f"{TITLE}\n\n{FOUND}\n\n"
             f"{premise_report.RESTS_ON}: {premise_report.rested_on(report)}\n"
             f"{premise_report.REASON}: {premise_report.reason(report)}\n")
 
@@ -38,15 +40,33 @@ def is_no_spec(spec: str) -> bool:
     return lines[:1] == [TITLE]
 
 
+def _as_written(spec: str) -> bool:
+    """Whether `spec` is a no-spec spec.md with nothing added to what `text` writes."""
+    return re.fullmatch(rf"{re.escape(TITLE)}\n\n{re.escape(FOUND)}\n\n{premise_report.RESTS_ON}: [^\n]*\n"
+                        rf"{premise_report.REASON}: [^\n]*\n", spec) is not None
+
+
 def in_the_way(target: Path) -> str | None:
-    """Why `target`, the folder's spec.md, is not written over, or None: no spec.md is there, or a no-spec one."""
-    moved = "move it away, and this step writes the no-spec one"
+    """Why `target`, the folder's spec.md, is not written over, or None: nothing is there, or only what this module
+    wrote."""
+    move = "move it out of the folder, and this step writes the no-spec one"
     if target.is_symlink() or (target.exists() and not target.is_file()):
-        return f"`{target}` is not a regular file, so it is not written. Next step: {moved}."
-    if not target.exists() or is_no_spec(target.read_text(encoding="utf-8", errors="replace")):
+        return f"`{target}` is not a regular file, so it is not written. Next step: {move}."
+    if not target.exists():
         return None
-    return (f"`{target}` is not one that says no spec is needed, so it is kept as it is. Next step: keep it, and "
-            f"rescope its folder to go on from it; or {moved}.")
+    first = ""
+    try:
+        spec = target.read_text(encoding="utf-8")
+        if _as_written(spec):
+            return None
+        if is_no_spec(spec):
+            first = f"take its line `{TITLE}` out, "
+    except UnicodeDecodeError:
+        first = "save it as UTF-8, "
+    except PermissionError:
+        first = "make it readable, "
+    return (f"`{target}` holds more than this step writes, or something else, so it is kept as it is. Next step: to go "
+            f"on from it as the spec, {first}leave this run and rescope the folder; or {move}.")
 
 
 def write(folder: Path, spec: str) -> None:

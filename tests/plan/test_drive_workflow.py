@@ -647,6 +647,7 @@ class ScopedAgain(Driven):
         self.assertNotIn("changed", proc.stderr)
         proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT + "\nMore.\n"), ISSUE, NEW)
         self.assertIn("The issue has changed since", proc.stderr)
+        self.assertIn(f"once the person has moved `{NEW}/idea.md`", proc.stderr)
         self.assertEqual(self.project.runs(), before)
         self.give("spec", "reject")
         self.expect(self.again(), "paused", "premise")
@@ -661,6 +662,22 @@ class ScopedAgain(Driven):
         self.assertNotIn("to write spec.md", proc.stderr)
         self.give("spec", "reject")
         self.expect(self.go("rescope", self.project.spec_file(RESCOPE), ISSUE, NEW), "paused", "grill")
+
+    def test_a_rescope_that_waits_over_a_no_spec_spec_md_is_to_be_written_from_its_draft(self):
+        """The no-spec spec.md is not the person's answer to the draft, and the decision to rescope no change of the
+        issue."""
+        self.project.write(f"{NEW}/spec.md", no_spec.text(
+            premise_report_text(NO_SPEC, rests_on="needs-spec", reason="a typo", wrong="no")))
+        rescope = self.project.spec_file(ISSUE_TEXT + "\nOpen decision: it needs one after all.\n")
+        self.run_id = self.expect(self.go("rescope", rescope, ISSUE, NEW), "paused", "premise")["run_id"]
+        self.project.premise(self.run_id).write_text(premise_report_text())
+        shown = self.expect(self.give("premise", WRITE), "paused", "write-spec")["show"]
+        proc, _ = self.project.drive("start", self.project.spec_file(ISSUE_TEXT), ISSUE, NEW)
+        for said in (self.run_id, "to write spec.md", f"`{shown}`", f"then `rescope {NEW} #{ISSUE}`"):
+            self.assertIn(said, proc.stderr)
+        self.assertNotIn("changed", proc.stderr)
+        proc, _ = self.project.drive("start", self.project.spec_file("# Another\n"), ISSUE, NEW)
+        self.assertIn("The issue has changed since", proc.stderr)
 
     def test_a_run_folder_that_is_damaged_or_a_copy_stops_no_new_scope(self):
         self.at_spec()
@@ -1556,6 +1573,18 @@ class NoSpecRescope(unittest.TestCase):
             NO_SPEC, rests_on="change-alters", reason="the request fixes it", wrong="no"))
         self.assertEqual((report["status"], report["step"]), ("failed", "write-no-spec"), report)
         self.assertEqual(self.spec(), INTENT)
+
+    def test_a_spec_added_below_the_no_spec_title_is_kept_and_taken_up_once_that_line_is_out(self):
+        added = self.spec() + "\n" + INTENT
+        self.project.write(f"{SPEC_DIR}/spec.md", added)
+        report = self.verdict("premise", NO_SPEC, premise_report_text(
+            NO_SPEC, rests_on="change-alters", reason="the request fixes it", wrong="no"))
+        self.assertEqual((report["status"], report["step"]), ("failed", "write-no-spec"), report)
+        self.assertEqual(self.spec(), added)
+        self.project.write(f"{SPEC_DIR}/spec.md", added.replace(no_spec.TITLE + "\n", "", 1))
+        proc, report = self.project.drive("rescope", self.project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((report["status"], report["step"]), ("paused", "grill"), report)
 
     def test_no_spec_needed_again_has_the_writer_write_it_again_from_the_new_report(self):
         report = self.verdict("premise", NO_SPEC, premise_report_text(

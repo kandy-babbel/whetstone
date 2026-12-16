@@ -115,7 +115,7 @@ steps:
 
   # idea.md is the issue's text as the skill read it at the start, written once a pick keeps a folder, by Whetstone's
   # own step: no agent may write the intent tier. A rescope keeps the folder's idea.md. So does a new scope that goes on
-  # in a folder an earlier one left: check-folder has found it to be this same text.
+  # in a folder an earlier one left: check-folder found it to be this same text when the run started.
   - id: to-idea
     type: if
     condition: "{{ steps.premise.output.choice == 'write the spec' or steps.premise.output.choice == 'no spec needed' }}"
