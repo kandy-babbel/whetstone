@@ -12,6 +12,10 @@
 - A `spec.md` in `specs/design/` of an issue with none in `specs/intent/` is named, with
   where to move it. A Linear issue that moved to another team is no longer said to have
   no spec then.
+- **Fix: `no spec needed` no longer overwrites a `spec.md` you wrote** or added lines to
+  while the run waited at the premise (#6). The run stops and keeps it, for you to rescope from
+  it, or to move it out of the folder and resume. A `spec.md` that is a link is not
+  written through.
 
 ## 0.11.0
 

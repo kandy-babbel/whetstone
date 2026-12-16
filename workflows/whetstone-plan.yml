@@ -110,21 +110,12 @@ steps:
               shown=$(python3 -I -B ".specify/extensions/whetstone-plan/scripts/spec_folder.py" shown "$ISSUE")
               printf 'Close %s as not planned: %s\n' "$shown" "$reason"
 
-      # The folder lets a later scope of the issue see it was judged; the person signs it as any intent.
-      - id: no-spec-needed
-        type: if
-        condition: "{{ steps.premise.output.choice == 'no spec needed' }}"
-        then:
-          - id: write-no-spec
-            type: shell
-            run: python3 -I -B ".specify/extensions/whetstone-plan/scripts/no_spec.py" write "$SPECIFY_FEATURE_DIRECTORY" ".whetstone/runs/{{ context.run_id }}/premise-report.md"
-
   # Each step below is top-level and skips itself on a stop pick, instead of all of them sharing one block: some
   # versions of Spec Kit resume a run by re-running the whole top-level step it stopped in.
 
   # idea.md is the issue's text as the skill read it at the start, written once a pick keeps a folder, by Whetstone's
   # own step: no agent may write the intent tier. A rescope keeps the folder's idea.md. So does a new scope that goes on
-  # in a folder an earlier one left: check-folder has found it to be this same text.
+  # in a folder an earlier one left: check-folder found it to be this same text when the run started.
   - id: to-idea
     type: if
     condition: "{{ steps.premise.output.choice == 'write the spec' or steps.premise.output.choice == 'no spec needed' }}"
@@ -136,6 +127,17 @@ steps:
           - id: write-idea
             type: shell
             run: python3 -I -B .specify/extensions/whetstone-plan/scripts/intent.py idea "$SPECIFY_FEATURE_DIRECTORY" ".specify/workflows/runs/{{ context.run_id }}/inputs.json"
+
+  # The folder lets a later scope of the issue see it was judged; the person signs it as any intent. The run waited at
+  # the premise, so a spec.md may be there by now: the step keeps one the person wrote. It comes after idea.md, which a
+  # rescope that goes on from that spec.md reads and does not write.
+  - id: to-no-spec
+    type: if
+    condition: "{{ steps.premise.output.choice == 'no spec needed' }}"
+    then:
+      - id: write-no-spec
+        type: shell
+        run: python3 -I -B ".specify/extensions/whetstone-plan/scripts/no_spec.py" write "$SPECIFY_FEATURE_DIRECTORY" ".whetstone/runs/{{ context.run_id }}/premise-report.md"
 
   # Every headless step runs between a lane mark and a lane check: an agent may change only the run's own state, and
   # the critique only its report under the design folder. Each is top-level, so a resume after a failed check runs the

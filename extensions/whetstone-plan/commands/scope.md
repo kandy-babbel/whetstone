@@ -167,7 +167,9 @@ that run's `reject`, then start again or rescope, as the message says. The other
   answer only the person has is the person's to give.
 - `step: write-no-spec` or `write-idea`, with a `stderr` line that names a Next step: show the person the message.
   When it names a path to clear or make writable, the person does that, not you; resume only once they say it is
-  done. When it names `premise_report.py check`, complete the report as it says.
+  done. When it names `premise_report.py check`, complete the report as it says. When it
+  names a spec.md it kept, ask the person which they want: to go on from it, as the message says, and then leave this
+  run and rescope the folder; or to move it out of the folder themselves, and then resume.
 - `step: intent-written`, `intent-after-grill`, `intent-after-critique` or `intent-after-adrs`, with `stderr`
   lines that each name a Next step: show them to the person, who fixes the intent themselves; resume only once they
   say it is done. `open_markers: true` goes back to step 6 first: the person settles each marker with grill.

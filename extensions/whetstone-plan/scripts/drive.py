@@ -52,6 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate  # noqa: E402
 import linear_issue  # noqa: E402
 import plan_config  # noqa: E402
+import no_spec  # noqa: E402
 import spec_folder  # noqa: E402
 
 RUNS = Path(".specify/workflows/runs")
@@ -345,16 +346,34 @@ def _waiting(spec_dir):
     return None
 
 
+def _text(path):
+    """What `path` holds, or None when it is no file or cannot be read."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 def _already_scoped(state, inputs, spec, issue):
-    """What to ask the person when the run of `state` is at the spec gate of the folder a new scope is for. Once they
-    have written spec.md, starting over is a rescope: a new scope is refused."""
+    """What to ask the person when the run of `state` is at the spec gate of the folder a new scope is for. With any
+    spec.md there, starting over is a rescope: a new scope is refused. A no-spec one is still to be written over."""
     spec_dir = inputs["spec_dir"]
-    written = Path(spec_dir, "spec.md").is_file()
+    there = Path(spec_dir, "spec.md")
+    # One that cannot be read is the person's: Whetstone's own can.
+    written = there.is_file() and not no_spec.is_no_spec(_text(there) or "")
     waits = ("for the person's verdict on the spec.md there" if written else
              f"for the person to write spec.md, from its draft in `{report(state).get('show')}`")
-    changed = ("" if str(inputs.get("spec")).strip() == spec.strip() else
-               " The issue has changed since that run read it.")
-    over = f"`rescope {spec_dir} {spec_folder.shown(issue)}`" if written else "start again"
+    read, now = str(inputs.get("spec")).strip(), spec.strip()
+    if inputs.get("kind") == "rescope":  # its input is the issue with the decision to rescope after it
+        read = (read.rpartition("\nOpen decision:")[0] or read).strip()
+    changed = "" if read == now else " The issue has changed since that run read it."
+    idea = _text(Path(spec_dir, spec_folder.intent.IDEA))
+    if there.is_file():
+        over = f"`rescope {spec_dir} {spec_folder.shown(issue)}`"
+    elif idea is not None and idea.strip() != now:  # which the new run would refuse
+        over = f"start again, once the person has moved `{spec_dir}/idea.md`, the issue as it read before, away"
+    else:
+        over = "start again"
     return (f"run {state['run_id']} already scopes `{spec_dir}`, and waits {waits}.{changed} Next step: ask the person "
             f"whether to go on with that run, or to end it with `{VERDICT} {state['run_id']} spec \"reject\"` and then "
             f"{over}.")
