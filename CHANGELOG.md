@@ -14,7 +14,8 @@
   number.
 - A branch whose last part starts like a Linear identifier (`release-2-notes`) is now
   read as that issue. It has no spec folder, so the review still binds no spec; the
-  warning says so in place of "names no issue".
+  warning says so in place of "names no issue". It, too, now says how to name another
+  issue.
 
 ## 0.10.0
 

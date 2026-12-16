@@ -324,6 +324,15 @@ class Ready(Project):
         self.assertEqual(len(found), 1, found)
         self.assertIn("/speckit-whetstone-plan-scope ABC-7`", found[0])
 
+    def test_a_linear_feature_is_ready_beside_another_issue_of_its_team_and_not_beside_a_second_of_its_own(self):
+        for feature in ("abc-7-demo", "abc-8-other"):
+            self.write(Path("specs/intent") / feature / "spec.md", SPEC)
+        self.assertEqual(design.ready("abc-7-demo"), [])
+        self.write(Path("specs/intent/abc-7-two/spec.md"), SPEC)
+        [found] = design.ready("abc-7-demo")
+        self.assertIn("issue ABC-7 has other spec folders", found)
+        self.assertIn("`specs/intent/abc-7-two`", found)
+
     def test_a_no_spec_intent_names_the_rescope(self):
         self.write(INTENT / "spec.md", "# No spec needed\n\nThe premise found that this issue needs no spec.\n")
         self.assert_refused("nothing to design", "rescope specs/intent/7-demo #7")

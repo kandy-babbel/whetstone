@@ -1,5 +1,5 @@
 ---
-description: "Scope or re-scope a GitHub or Linear issue's intent with the person before it is designed and built, by running the whetstone-plan workflow, the planner's Intent mode (premise → draft → spec → grill → critique → ADR check; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all, and ends with the person signing the intent. Use for an issue that needs scoping (`#<issue>`, or `ABC-123` in Linear) or an intent folder that needs re-scoping (`rescope <spec folder> #<issue>`)."
+description: "Scope or re-scope a GitHub or Linear issue's intent with the person before it is designed and built, by running the whetstone-plan workflow, the planner's Intent mode (premise → draft → spec → grill → critique → ADR check; a re-scope of a spec starts at grill). It first asks whether the issue is worth a spec at all, and ends with the person signing the intent. Use for an issue that needs scoping (`#<issue>`, or `ABC-123` in Linear) or an intent folder that needs re-scoping (`rescope <spec folder> #<issue>`, or `rescope <spec folder> ABC-123`)."
 ---
 
 # Scope an issue with Whetstone

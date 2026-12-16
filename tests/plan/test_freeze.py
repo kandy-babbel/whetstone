@@ -145,6 +145,19 @@ class Base:
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("FREEZE checks", done.stdout)
 
+    def test_a_folder_renamed_to_a_linear_issues_feature_is_signed_again_under_its_new_name(self):
+        """A Linear issue that moved team has its folder renamed. The sign-off names the feature, so the old one does
+        not check under the new name, and signing again replaces it."""
+        self.project.sign()
+        self.project.stage()
+        renamed = "abc-7-demo"
+        git(self.project.root, "mv", str(INTENT), str(INTENT.with_name(renamed)))
+        self.assert_problem(self.project.run("check", renamed), 1)
+        done = self.project.run("sign", renamed)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = self.project.run("check", renamed)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_the_record_holds_the_intent_the_adrs_at_head_and_who_signed(self):
         self.project.sign()
         record = self.project.record()

@@ -615,6 +615,17 @@ class Skill(unittest.TestCase):
         self.assertNotRegex(text, r"`python3 DRIVE")
         self.assertNotIn("$(", self.text)
 
+    def test_a_linear_issue_is_taken_by_its_identifier_and_a_missing_intent_is_scoped_by_it(self):
+        text = re.sub(r"\s+", " ", self.text)
+        self.assertIn("with no `#` a Linear issue's identifier, `ABC-123`, whose folder's name has it in lower case", text)
+        self.assertIn("`/speckit-whetstone-plan-scope` and the issue as they gave it (`#123`, or `ABC-123` with no `#`)",
+                      text)
+
+    def test_the_steps_of_a_linear_features_run_read_its_whole_identifier(self):
+        self.assertEqual(drive._step_env(drive.DESIGN, {"feature": "abc-7-demo"}),
+                         {"ISSUE": "abc-7", "FEATURE": "abc-7-demo",
+                          "SPECIFY_FEATURE_DIRECTORY": "specs/design/abc-7-demo"})
+
     def test_the_skill_starts_the_run_through_the_driver_and_never_signs(self):
         self.assertIn("`python3 -I -B DRIVE design <FEATURE>`", self.text)
         self.assertIn("You run `freeze.py sign` only when the message the person typed to start this turn asks you to sign\n"

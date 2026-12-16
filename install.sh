@@ -124,7 +124,7 @@ for t in $TOOLS; do
 done
 command -v claude >/dev/null 2>&1 || say "note: claude is not on PATH; the runs need Claude Code 2.1.329 or later"
 if [ "$PLAN" = 1 ]; then
-    command -v gh >/dev/null 2>&1 || say "note: gh is not on PATH; planning reads the issue with it"
+    command -v gh >/dev/null 2>&1 || say "note: gh is not on PATH; planning reads a GitHub issue with it (a Linear one needs LINEAR_API_KEY instead)"
 fi
 
 # Git's repository variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like) would point

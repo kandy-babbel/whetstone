@@ -452,8 +452,11 @@ From your own Claude Code session, at the project root, on the branch you want t
 intent on:
 
 ```
-/speckit-whetstone-plan-scope #123        # a Linear issue: ABC-123
+/speckit-whetstone-plan-scope #123
 ```
+
+A Linear issue is given by its identifier, with no `#`:
+`/speckit-whetstone-plan-scope ABC-123`.
 
 It asks you first whether the issue is worth a spec (the premise). `not worth doing`
 ends the run and names the issue's close for you to make. `no spec needed` writes

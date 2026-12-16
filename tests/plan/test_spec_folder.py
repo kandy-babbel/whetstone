@@ -49,7 +49,7 @@ class Layout(unittest.TestCase):
 
     def test_a_feature_names_one_issue_shown_as_its_tracker_writes_it(self):
         for feature, issue, shown in (("7-x", "7", "#7"), ("7-8-x", "7", "#7"), ("abc-7-x", "abc-7", "ABC-7"),
-                                      ("abc-7-8-x", "abc-7", "ABC-7")):
+                                      ("abc-7-8-x", "abc-7", "ABC-7"), ("a2-7-x", "a2-7", "A2-7")):
             with self.subTest(feature):
                 self.assertEqual(spec_folder.issue_of(feature), issue)
                 self.assertEqual(spec_folder.shown(issue), shown)
@@ -181,6 +181,18 @@ class Cli(unittest.TestCase):
     def run_check(self, cwd, *args, env=None):
         return subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", *args], cwd=cwd, env=env,
                               capture_output=True, text=True)
+
+    def test_a_linear_issues_folder_on_disk_is_rescoped_and_not_scoped_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([*GIT, "init", "-q", tmp], check=True)
+            folder = "specs/intent/abc-7-demo"
+            (Path(tmp) / folder).mkdir(parents=True)
+            (Path(tmp) / folder / "spec.md").write_text(SPEC)
+            done = self.run_check(tmp, folder, "abc-7", "rescope")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            done = self.run_check(tmp, "specs/intent/abc-7-new", "abc-7", "new")
+            self.assertEqual(done.returncode, 1, done.stdout)
+            self.assertIn(f"`rescope {folder} ABC-7`", done.stderr)
 
     def test_a_check_outside_a_git_checkout_cannot_run_and_says_why(self):
         """The project's folder in the checkout comes from git, so git's own reason is what the step shows."""

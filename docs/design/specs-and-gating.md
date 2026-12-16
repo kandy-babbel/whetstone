@@ -129,7 +129,7 @@ A RESCOPE hold carries its question in the ledger and is released by a new FREEZ
 
 ### Intent mode: interactive, with you
 
-1. Whetstone's step copies the issue to `idea.md` (in Mode 1, from `repo/`'s origin).
+1. Whetstone's step copies the issue to `idea.md` (in Mode 1, a GitHub issue is read from `repo/`'s origin).
 2. Premise: is the issue worth a spec? You pick.
 3. The specify agent drafts a spec into the run's own state folder, never into `specs/intent/`. You write
    `spec.md` from it.
@@ -213,7 +213,7 @@ Ported from the reference's `builder` (the `issue-tackle` and `root-cause-check`
 managed settings.
 
 **What it keeps from the reference:**
-- It takes the issue number and the story, and derives the intent and design folders and the branch
+- It takes the issue and the story, and derives the intent and design folders and the branch
   (`<issue>-us<k>-<slug>`) from them, never from a folder or branch it is handed (builder ADR-0002).
 - It stops before writing code when FREEZE does not check or the design folder is missing.
 - It implements the story's tasks at the root cause `research.md` traces, and refuses shims and workarounds.

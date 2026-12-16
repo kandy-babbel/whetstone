@@ -1,14 +1,20 @@
-"""linear_issue.py: what the scope skill reads a Linear issue with. Linear's answers are stood in for; no test reaches
-the network."""
+"""linear_issue.py: what the scope skill reads a Linear issue with. Linear's answers are stood in for, by a server on
+this machine where the request itself is tested; no test reaches the network."""
 import contextlib
+import http.client
+import http.server
 import io
 import json
 import os
+import subprocess
+import tempfile
+import threading
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
-from paths import SCRIPTS  # noqa: F401  puts the scripts on the path
+from paths import PY, SCRIPTS
 
 import linear_issue
 
@@ -79,36 +85,129 @@ class LinearIssue(unittest.TestCase):
         for status in (400, 401):
             with self.subTest(status=status):
                 self.assert_stopped(self.run_main("ABC-7", given=answer(errors=errors, status=status)), 2,
-                                    "did not accept the key", "Authentication required")
+                                    "did not accept the key")
+        self.assert_stopped(self.run_main("ABC-7", given=(401, b"<html>")), 2, "did not accept the key")
+
+    def test_a_key_no_request_can_carry_is_refused_before_linear_is_asked(self):
+        for key in (f"{KEY} x", f"{KEY}\nx", f"{KEY}\u00e9"):
+            with self.subTest(key=key):
+                result = self.run_main("ABC-7", given=answer(ISSUE), key=key)
+                self.assert_stopped(result, 2, "a character no key has")
+                self.assertEqual(result[3], [])
 
     def test_an_issue_linear_does_not_show_exits_1(self):
-        for given in (answer(None), answer(errors=[{"message": "Entity not found: Issue"}])):
-            with self.subTest(given=given):
+        for status in (200, 400):
+            with self.subTest(status=status):
+                given = answer(errors=[{"message": "Entity not found: Issue"}], status=status)
                 self.assert_stopped(self.run_main("ABC-7", given=given), 1, "no issue ABC-7")
+
+    def test_a_failure_is_never_told_as_an_issue_that_is_not_there(self):
+        for status, body in ((503, b'{"message": "unavailable"}'), (500, b'{"data": null}'), (429, b"{}"),
+                             (403, b'{"error": "blocked"}'), (302, b"{}"), (200, b'{"data": {"issue": null}}'),
+                             (500, b'{"errors": [{"message": "upstream host not found"}]}')):
+            with self.subTest(status=status, body=body):
+                self.assert_stopped(self.run_main("ABC-7", given=(status, body)), 2, f"HTTP {status}",
+                                    "try again later")
+
+    def test_a_reason_linear_gives_is_to_be_fixed(self):
+        given = answer(errors=[{"message": "Invalid scope"}], status=403)
+        self.assert_stopped(self.run_main("ABC-7", given=given), 2, "Invalid scope. Next step: fix what it names")
+
+    def test_a_proxy_setting_that_is_no_url_is_named_and_not_quoted(self):
+        done = subprocess.run([*PY, str(SCRIPTS / "linear_issue.py"), "ABC-7"], capture_output=True, text=True,
+                              check=False, env={**os.environ, "LINEAR_API_KEY": KEY, "no_proxy": "",
+                                                "https_proxy": "http:/me:hunter2@proxy.test"})
+        self.assert_stopped((done.returncode, done.stdout, done.stderr), 2, "https_proxy")
+        self.assertNotIn("hunter2", done.stderr)
 
     def test_an_issue_moved_to_another_team_names_its_identifier_now(self):
         self.assert_stopped(self.run_main("ABC-7", given=answer({**ISSUE, "identifier": "XYZ-9"})), 1,
-                            "ABC-7 is now XYZ-9")
+                            "ABC-7 is now XYZ-9", "scope it as XYZ-9.")
+
+    def test_an_issue_moved_with_a_spec_names_each_rename_the_rescope_and_one_commit(self):
+        given = answer({**ISSUE, "identifier": "XYZ-9"})
+        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+            for folder in ("specs/intent/abc-7-demo", "specs/intent/abc-70-other", "specs/design/7-demo"):
+                Path(folder).mkdir(parents=True)
+            result = self.run_main("ABC-7", given=given)
+            self.assert_stopped(result, 1, "rename `specs/intent/abc-7-demo` to `specs/intent/xyz-9-demo`;",
+                                "`rescope specs/intent/xyz-9-demo XYZ-9`", "the old ones' removal and the new FREEZE")
+            Path("specs/design/abc-7-demo").mkdir()
+            self.assert_stopped(self.run_main("ABC-7", given=given), 1,
+                                "rename `specs/design/abc-7-demo` to `specs/design/xyz-9-demo`, "
+                                "`specs/intent/abc-7-demo` to `specs/intent/xyz-9-demo`;",
+                                "with `rescope specs/intent/xyz-9-demo XYZ-9`;")
 
     def test_any_other_answer_is_no_issue(self):
         limited = [{"message": "Rate limit\nexceeded\x1b[2J"}]
         for given, said in ((answer(errors=limited, status=400), "Rate limit exceeded"),
                             ((502, b"<html>"), "HTTP 502"), ((200, b"[]"), "HTTP 200"),
-                            ((200, b'{"errors": ["x"]}'), "HTTP 200"),
+                            ((200, b'{"errors": ["x"]}'), "HTTP 200"), ((200, b'{"errors": 5}'), "HTTP 200"),
+                            ((200, json.dumps({"data": {"issue": ISSUE}, "errors": limited}).encode()), "Rate limit"),
                             (answer("ABC-7"), "no identifier"), (answer({**ISSUE, "title": " "}), "no identifier")):
             with self.subTest(given=given):
                 result = self.run_main("ABC-7", given=given)
                 self.assert_stopped(result, 2, said)
                 self.assertNotIn("\x1b", result[2])
 
-    def test_a_request_that_fails_says_why_and_never_shows_the_key(self):
+    def test_a_request_that_fails_says_why(self):
         for raises, said in ((urllib.error.URLError("no route"), "no route"), (TimeoutError(), "TimeoutError"),
-                             (ValueError(f"Invalid header value b'{KEY}'"), "not a key a request can carry")):
+                             (http.client.IncompleteRead(b""), "IncompleteRead")):
             with self.subTest(raises=raises):
                 self.assert_stopped(self.run_main("ABC-7", raises=raises), 2, said)
 
+    def test_the_script_runs_as_the_skill_runs_it(self):
+        done = subprocess.run([*PY, str(SCRIPTS / "linear_issue.py"), "7"], capture_output=True, text=True, check=False)
+        self.assert_stopped((done.returncode, done.stdout, done.stderr), 2, "Usage: linear_issue.py")
+
+
+class Ask(unittest.TestCase):
+    """The one request, against a server on this machine in Linear's place."""
+
+    def asked(self, status, body=b"{}", **headers):
+        """(what ask returned, the requests the server got) when the server answers so."""
+        got = []
+
+        class Linear(http.server.BaseHTTPRequestHandler):
+            def answer(self):
+                got.append((self.command, self.headers, self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+                self.send_response(status)
+                for name, value in {**headers, "Content-Length": str(len(body))}.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = answer
+
+            def log_message(self, *_):
+                pass
+
+        with http.server.HTTPServer(("127.0.0.1", 0), Linear) as server:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with mock.patch.object(linear_issue, "API", f"http://127.0.0.1:{server.server_port}/graphql"), \
+                        mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+                    return linear_issue.ask("ABC-7", KEY), got
+            finally:
+                server.shutdown()
+
+    def test_it_posts_the_identifier_with_the_key_as_it_is_and_asks_for_what_is_printed(self):
+        returned, [(method, headers, sent)] = self.asked(200, b'{"data": 1}')
+        self.assertEqual(returned, (200, b'{"data": 1}'))
+        self.assertEqual((method, headers["Authorization"], headers["Content-Type"]), ("POST", KEY, "application/json"))
+        sent = json.loads(sent)
+        self.assertEqual(sent["variables"], {"id": "ABC-7"})
+        self.assertRegex(sent["query"], r"\{ identifier url title description \}")
+
+    def test_the_body_of_an_error_is_returned_with_its_status(self):
+        self.assertEqual(self.asked(400, b'{"errors": []}')[0], (400, b'{"errors": []}'))
+
     def test_a_redirect_is_not_followed_with_the_key(self):
-        self.assertIsNone(linear_issue._NoRedirect().redirect_request(None, None, 302, "", {}, "https://else.test/"))
+        for status in (301, 302, 303, 307, 308):
+            for to in ("/else", "http://[bad/x"):
+                with self.subTest(status=status, to=to):
+                    returned, got = self.asked(status, Location=to)
+                    self.assertEqual((returned[0], len(got)), (status, 1))
 
 
 if __name__ == "__main__":

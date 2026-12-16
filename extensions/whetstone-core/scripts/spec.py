@@ -372,7 +372,8 @@ def bind(base: str, branch: str, files: list[str], cfg: dict, spec_input: str = 
         if mode == "issue":
             raise Refusal(f"no spec folder for issue {issue} at {src.where} ({INTENT}/{issue}-<name>/); check the "
                           f"issue, or run with {NONE}")
-        warn(f"no spec folder for issue {issue} at {src.where}: no spec is bound")
+        warn(f"no spec folder for issue {issue} at {src.where}: no spec is bound; if the change is for another issue, "
+             "name it with --input spec=<issue>")
         return unbound(f"no spec folder for issue {issue} is at {src.where}")
     feature = found[0]
     binding["feature"] = feature

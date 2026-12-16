@@ -149,6 +149,9 @@ class ScopeSkill(unittest.TestCase):
         self.assertIn("`ABC-123`, or `rescope <spec folder> ABC-123`", text)
         self.assertIn(f"`python3 -I -B {SCRIPT_DIR}linear_issue.py <ISSUE> > <SPEC_FILE>`", text)
         self.assertTrue((REPO / "extensions" / "whetstone-plan" / "scripts" / "linear_issue.py").is_file())
+        self.assertIn("`ISSUE` is then the identifier in lower case", text)
+        self.assertIn("When it exits non-zero, show the person its message and stop.", text)
+        self.assertIn("copy it first when a rescope appends to it", text)
         self.assertIn("Never write the issue's text yourself, from a Linear tool's answer or from memory", text)
 
     def test_a_completed_run_ends_with_the_intent_folder_and_leaves_the_sign_off_and_commit_to_the_person(self):

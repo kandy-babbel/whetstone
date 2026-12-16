@@ -235,9 +235,11 @@ folder from the run's environment.
   shell's environment. `linear_issue.py` sends Linear one query, the identifier, and
   prints the URL, title and description, never the comments. The skill runs it into a
   file, so for this step the gate sends the Decision API the command, not the issue's
-  text. What your session later writes about the issue, the premise report say, does go.
-  Without a key, save the URL, `# <title>`, a blank line and the description in a file
-  yourself, and name that file to your session.
+  text. What your session later writes about the issue does go: the premise report, or
+  on a rescope the decision it appends, with the line of the issue it appends to.
+  Without a key, run the skill all the same. When it says the key is not set, save the
+  URL, `# <title>`, a blank line and the description in a file yourself, and name that
+  file to your session.
 - No Spec Kit hook on specify, plan or tasks. Spec Kit's `git` extension registers
   hooks that create or switch a branch and can commit; disable it while you plan
   (`specify extension disable git`), and any other extension that hooks those

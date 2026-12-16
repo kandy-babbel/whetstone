@@ -46,7 +46,8 @@ first.
 - **`#<issue>`**: the issue's number, or with no `#` a Linear issue's identifier, `ABC-123`, whose folder's name has
   it in lower case, `abc-123-<short-name>`. `FEATURE` is the name of the one folder under `specs/intent/` whose name
   starts with `<issue>-`. When there is none, tell the person to scope the issue first, with
-  `/speckit-whetstone-plan-scope #<issue>`, and stop; when there are several, ask the person which one.
+  `/speckit-whetstone-plan-scope` and the issue as they gave it (`#123`, or `ABC-123` with no `#`), and stop; when
+  there are several, ask the person which one.
 
 Anything else: tell the person the two forms and stop. The design folder is `specs/design/<FEATURE>`.
 

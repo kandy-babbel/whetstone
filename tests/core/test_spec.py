@@ -219,6 +219,12 @@ class InRepo(Case):
         b = self.bound(project)
         self.assertEqual((b["feature"], b["kind"], b["issue"]), (None, None, "77"))
         self.warned(b, "no spec folder for issue 77 at the merge-base")
+        # A name that only looks like a Linear issue's binds nothing either, and the warning says how to name one.
+        project, _ = self.in_repo(branch="release-2-notes")
+        b = self.bound(project)
+        self.assertEqual((b["feature"], b["kind"], b["issue"]), (None, None, "release-2"))
+        self.warned(b, "no spec folder for issue release-2 at the merge-base")
+        self.warned(b, "name it with --input spec=<issue>")
 
     def test_none_while_a_folder_exists(self):
         project, _ = self.in_repo()
