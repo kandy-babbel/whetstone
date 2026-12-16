@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - **Linear issues, in planning and review.** An issue is a GitHub number (`123`) or a
   Linear identifier (`ABC-123`). A Linear issue's feature is `abc-123-<short-name>`, in

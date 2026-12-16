@@ -28,7 +28,7 @@
 # yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
-VERSION=0.10.0
+VERSION=0.11.0
 CATALOG=https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog
 SPECKIT=https://raw.githubusercontent.com/github/spec-kit/main
 HARNESS=
