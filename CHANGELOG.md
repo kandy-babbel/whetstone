@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 - **Fix: an issue whose spec folder holds no `spec.md` can be scoped again** (#5). Scope
   and rescope each refused it and named the other. A scope stopped before its spec was

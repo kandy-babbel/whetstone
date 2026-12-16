@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-16T16:30:27Z",
+ "updated_at": "2026-12-16T18:02:27Z",
  "catalog_url": "https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog/extensions.json",
  "extensions": {
   "whetstone-claim-check": {
@@ -8,9 +8,9 @@
    "name": "Whetstone: claim check",
    "description": "Quotes every claim the text of a change makes and has a judge try to break each claim about the repo's own code or about what a test checks. Reads only.",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-claim-check-0.11.0.zip",
-   "sha256": "1cedfc09c22896c7ca50feeb7935ad35fd5c0235f7354a7aa3af1bf558bc7a5e",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-claim-check-0.11.1.zip",
+   "sha256": "c11a540ddd7d4280002676f37f8cca77c663c06a9091f08cb4bd7f32859d8cd2",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -88,6 +88,13 @@
      "requires": {
       "speckit_version": ">=1.3.3"
      }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-claim-check-0.11.0.zip",
+     "sha256": "1cedfc09c22896c7ca50feeb7935ad35fd5c0235f7354a7aa3af1bf558bc7a5e",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
     }
    }
   },
@@ -96,9 +103,9 @@
    "name": "Whetstone: core",
    "description": "Schemas for the modules' contracts and the deterministic checker that validates them, applies fallbacks for switched-off modules, takes the agents' answers from the run state, and writes the report.",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-core-0.11.0.zip",
-   "sha256": "1f2cf6fd40da81e8a9d2cf71ce95f7cc0cc0d71273d8a23b18b660475a590335",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-core-0.11.1.zip",
+   "sha256": "92e2be18de87ae336a56359105ae5a83f9b136a86a821a81c7b814f50f6e5c66",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -183,6 +190,13 @@
      "requires": {
       "speckit_version": ">=1.3.3"
      }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-core-0.11.0.zip",
+     "sha256": "1f2cf6fd40da81e8a9d2cf71ce95f7cc0cc0d71273d8a23b18b660475a590335",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
     }
    }
   },
@@ -191,9 +205,9 @@
    "name": "Whetstone: plan",
    "description": "The planner's Intent mode scopes a GitHub or Linear issue's intent with the person before it is designed and built (premise, draft, spec, grill, critique, ADR check), each step gated by a check. Agents draft and raise; the person writes the intent and signs it. Its interactive Design mode then plans the design from the signed intent (requirements, plan, tasks), every part traced to the intent and read by the person. Commits, pushes, signs and posts nothing.",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-plan-0.11.0.zip",
-   "sha256": "6ded490b126e69062b4483be450eac9090d7336346fc9380a902e62b48fcbf72",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-plan-0.11.1.zip",
+   "sha256": "81a7d775bc223c84b9175f089540b2719dbede9256df5b1233f060e801ab2839",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -215,6 +229,13 @@
      "requires": {
       "speckit_version": ">=1.3.3"
      }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-plan-0.11.0.zip",
+     "sha256": "6ded490b126e69062b4483be450eac9090d7336346fc9380a902e62b48fcbf72",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
     }
    }
   },
@@ -223,9 +244,9 @@
    "name": "Whetstone: review",
    "description": "Instructions that turn a pr-review-toolkit review into findings.json (cc-review Finding format).",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-review-0.11.0.zip",
-   "sha256": "07818ec9e12ca5a3b0aa7ac7819c805fbbdabb8e594e72d167164f76a873483f",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-review-0.11.1.zip",
+   "sha256": "4b838dd18e63ff9de2cefd6765b971e132ac30639e290acf60b3a71b2aa3994d",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -310,6 +331,13 @@
      "requires": {
       "speckit_version": ">=1.3.3"
      }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-review-0.11.0.zip",
+     "sha256": "07818ec9e12ca5a3b0aa7ac7819c805fbbdabb8e594e72d167164f76a873483f",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
     }
    }
   },
@@ -318,9 +346,9 @@
    "name": "Whetstone: shim check",
    "description": "Finds where else each actionable finding's defect class occurs and decides between a local fix, a class fix, or a fix simpler than the reviewer suggested.",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-shim-check-0.11.0.zip",
-   "sha256": "5590ab81aef97c47f05d103edbef21cd07a1521a6cec6a0ce91148d5afe5a355",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-shim-check-0.11.1.zip",
+   "sha256": "1f13eb0e25b0d0cc9f410d5ef69d2cb7cbb061ab338797116b629dea7a4b0eda",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -405,6 +433,13 @@
      "requires": {
       "speckit_version": ">=1.3.3"
      }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-shim-check-0.11.0.zip",
+     "sha256": "5590ab81aef97c47f05d103edbef21cd07a1521a6cec6a0ce91148d5afe5a355",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
     }
    }
   },
@@ -413,9 +448,9 @@
    "name": "Whetstone: triage",
    "description": "Evidence gathering and result collection for deciding, with a decision model, whether each blocking finding is bikeshedding.",
    "author": "Kirill Andriychuk",
-   "version": "0.11.0",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-triage-0.11.0.zip",
-   "sha256": "69cafb976b148168f7e002a741bac63c40aacbe8a33794844e2e80fa21b28275",
+   "version": "0.11.1",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-triage-0.11.1.zip",
+   "sha256": "ea5d8ce691158e19dc259c98dfa5af29a705bb28fddecdb80fc69615d7d03402",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -497,6 +532,13 @@
     "0.10.0": {
      "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.10.0/whetstone-triage-0.10.0.zip",
      "sha256": "f32728d9c090e883b6e08307c45d50c96723a34e9d648f93fe960833f5cd9bfb",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
+    },
+    "0.11.0": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-triage-0.11.0.zip",
+     "sha256": "69cafb976b148168f7e002a741bac63c40aacbe8a33794844e2e80fa21b28275",
      "requires": {
       "speckit_version": ">=1.3.3"
      }
