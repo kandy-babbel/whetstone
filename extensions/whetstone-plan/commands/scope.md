@@ -57,14 +57,15 @@ first.
   tool, a blank line and `Open decision: …`, the decision to re-scope as this conversation states it. If the
   conversation states none, ask the person for it.
 
-A Linear issue is given by its identifier, with no `#`, in either form: `ABC-123`, or `rescope <spec folder> ABC-123`.
-`ISSUE` is then the identifier in lower case, `abc-123`, so `SPEC_DIR` is `specs/intent/abc-123-<short name>`; the rest
-of the form holds as written. In place of the `gh issue view` command, write the issue to `SPEC_FILE` with
+A Linear issue is given by its identifier, in upper or lower case and with no `#`, in either form: `ABC-123`, or
+`rescope <spec folder> ABC-123`. `ISSUE` is then the identifier in lower case, `abc-123`, so on a new scope `SPEC_DIR`
+is `specs/intent/abc-123-<short name>`; the rest of the form holds as written. `#ABC-123` is neither form: say that it
+is given as `ABC-123`. In place of the `gh issue view` command, write the issue to `SPEC_FILE` with
 `python3 -I -B .specify/extensions/whetstone-plan/scripts/linear_issue.py <ISSUE> > <SPEC_FILE>`, which reads it with the
-person's own `LINEAR_API_KEY`. When it exits non-zero, show the person its message and stop. Only when the person then
-names a file of their own that holds the issue, take that file as `SPEC_FILE`, and copy it first when a rescope appends
-to it. Never write the issue's text yourself, from a Linear tool's answer or from memory: the person signs it as the
-issue was stated.
+person's own `LINEAR_API_KEY`. When it exits non-zero, show the person its message and stop. Only after an exit of 2,
+and only when the person then names a file of their own that holds the issue, take that file as `SPEC_FILE`, and copy it
+first when a rescope appends to it. Never write the issue's text yourself, from a Linear tool's answer or from memory:
+the person signs it as the issue was stated.
 
 Anything else, a folder whose parent is not `specs/intent` included: tell the person the two forms and stop. A
 folder in 0.9.0's layout, `specs/<feature>`, is moved before it is scoped again: tell the person so, pointing to

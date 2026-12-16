@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import threading
@@ -19,7 +20,7 @@ from paths import PY, SCRIPTS
 import linear_issue
 
 ISSUE = {"identifier": "ABC-7", "url": "https://linear.test/acme/issue/ABC-7/demo", "title": "Demo",
-         "description": "It fails.\n\n- `x` is “lost”\n"}
+         "previousIdentifiers": [], "description": "It fails.\n\n- `x` is “lost”\n"}
 KEY = "lin_api_secret"
 
 
@@ -53,9 +54,9 @@ class LinearIssue(unittest.TestCase):
             self.assertIn(phrase, result[2])
 
     def test_it_prints_the_issue_word_for_word_as_gh_issue_view_gives_one(self):
-        for given in ("ABC-7", "abc-7"):
+        for given, key in (("ABC-7", KEY), ("abc-7", f"{KEY}\n")):
             with self.subTest(given):
-                code, out, err, calls = self.run_main(given, given=answer(ISSUE))
+                code, out, err, calls = self.run_main(given, given=answer(ISSUE), key=key)
                 self.assertEqual((code, err), (0, ""))
                 self.assertEqual(out, f"{ISSUE['url']}\n# Demo\n\nIt fails.\n\n- `x` is “lost”\n")
                 self.assertEqual(calls, [mock.call("ABC-7", KEY)])
@@ -106,37 +107,63 @@ class LinearIssue(unittest.TestCase):
                              (403, b'{"error": "blocked"}'), (302, b"{}"), (200, b'{"data": {"issue": null}}'),
                              (500, b'{"errors": [{"message": "upstream host not found"}]}')):
             with self.subTest(status=status, body=body):
-                self.assert_stopped(self.run_main("ABC-7", given=(status, body)), 2, f"HTTP {status}",
-                                    "try again later")
+                result = self.run_main("ABC-7", given=(status, body))
+                self.assert_stopped(result, 2, f"HTTP {status}", "try again later")
+                self.assertEqual("fix what it names" in result[2], b"upstream" in body)
 
     def test_a_reason_linear_gives_is_to_be_fixed(self):
         given = answer(errors=[{"message": "Invalid scope"}], status=403)
         self.assert_stopped(self.run_main("ABC-7", given=given), 2, "Invalid scope. Next step: fix what it names")
 
-    def test_a_proxy_setting_that_is_no_url_is_named_and_not_quoted(self):
-        done = subprocess.run([*PY, str(SCRIPTS / "linear_issue.py"), "ABC-7"], capture_output=True, text=True,
-                              check=False, env={**os.environ, "LINEAR_API_KEY": KEY, "no_proxy": "",
-                                                "https_proxy": "http:/me:hunter2@proxy.test"})
-        self.assert_stopped((done.returncode, done.stdout, done.stderr), 2, "https_proxy")
-        self.assertNotIn("hunter2", done.stderr)
+    def test_a_proxy_setting_that_cannot_be_read_is_named_and_not_quoted(self):
+        for proxy in ("http:/me:hunter2@proxy.test", "http://me:hunter2", "http://proxy.test:hunter2"):
+            with self.subTest(proxy):
+                done = subprocess.run([*PY, str(SCRIPTS / "linear_issue.py"), "ABC-7"], capture_output=True, text=True,
+                                      check=False, env={**os.environ, "LINEAR_API_KEY": KEY, "no_proxy": "",
+                                                        "NO_PROXY": "", "https_proxy": proxy})
+                self.assert_stopped((done.returncode, done.stdout, done.stderr), 2, "https_proxy")
+                self.assertNotIn("hunter2", done.stderr)
 
-    def test_an_issue_moved_to_another_team_names_its_identifier_now(self):
-        self.assert_stopped(self.run_main("ABC-7", given=answer({**ISSUE, "identifier": "XYZ-9"})), 1,
-                            "ABC-7 is now XYZ-9", "scope it as XYZ-9.")
-
-    def test_an_issue_moved_with_a_spec_names_each_rename_the_rescope_and_one_commit(self):
-        given = answer({**ISSUE, "identifier": "XYZ-9"})
+    def moved(self, given, *folders, specs=()):
+        """A run on ABC-7, now XYZ-9, in a project with these spec folders; `specs` are those with a spec.md."""
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
-            for folder in ("specs/intent/abc-7-demo", "specs/intent/abc-70-other", "specs/design/7-demo"):
+            for folder in (*folders, *specs):
                 Path(folder).mkdir(parents=True)
-            result = self.run_main("ABC-7", given=given)
-            self.assert_stopped(result, 1, "rename `specs/intent/abc-7-demo` to `specs/intent/xyz-9-demo`;",
-                                "`rescope specs/intent/xyz-9-demo XYZ-9`", "the old ones' removal and the new FREEZE")
-            Path("specs/design/abc-7-demo").mkdir()
-            self.assert_stopped(self.run_main("ABC-7", given=given), 1,
-                                "rename `specs/design/abc-7-demo` to `specs/design/xyz-9-demo`, "
-                                "`specs/intent/abc-7-demo` to `specs/intent/xyz-9-demo`;",
-                                "with `rescope specs/intent/xyz-9-demo XYZ-9`;")
+            for folder in specs:
+                Path(folder, "spec.md").write_text("# Intent\n")
+            return self.run_main(given, given=answer({**ISSUE, "identifier": "XYZ-9", "previousIdentifiers": ["ABC-7"]}))
+
+    def test_an_issue_that_moved_team_is_read_by_its_identifier_now(self):
+        self.assert_stopped(self.moved("ABC-7"), 1, "ABC-7 is now XYZ-9 in Linear. Next step: give the issue as XYZ-9.")
+        for specs in ((), ("specs/intent/xyz-9-demo",), ("specs/intent/abc-70-x", "specs/intent/7-demo")):
+            with self.subTest(specs=specs):
+                self.assertEqual(self.moved("XYZ-9", specs=specs)[0], 0)
+
+    def test_a_spec_under_an_earlier_identifier_is_to_be_renamed_whichever_one_is_given(self):
+        intent = "`specs/intent/abc-7-demo` to `specs/intent/xyz-9-demo`"
+        rest = ("with `rescope specs/intent/xyz-9-demo XYZ-9`;", "the old ones' removal and the new FREEZE together")
+        for given in ("ABC-7", "XYZ-9"):
+            with self.subTest(given):
+                self.assert_stopped(self.moved(given, specs=["specs/intent/abc-7-demo"]), 1, f"rename {intent};", *rest)
+                self.assert_stopped(self.moved(given, "specs/design/abc-7-demo", specs=["specs/intent/abc-7-demo"]), 1,
+                                    f"rename `specs/design/abc-7-demo` to `specs/design/xyz-9-demo`, {intent};", *rest)
+                # The intent is renamed already, the design is not.
+                self.assert_stopped(self.moved(given, "specs/design/abc-7-demo", specs=["specs/intent/xyz-9-demo"]), 1,
+                                    "rename `specs/design/abc-7-demo` to `specs/design/xyz-9-demo`;", *rest)
+
+    def test_folders_under_both_identifiers_are_never_renamed_onto_each_other(self):
+        for new in ("specs/intent/xyz-9-demo", "specs/intent/xyz-9-other"):
+            with self.subTest(new):
+                result = self.moved("XYZ-9", specs=["specs/intent/abc-7-demo", new])
+                self.assert_stopped(result, 1, "`specs/intent/abc-7-demo`", f"`{new}`", "keep one feature")
+                self.assertNotIn("rename", result[2])
+
+    def test_folders_under_an_earlier_identifier_that_hold_no_spec_are_not_to_be_rescoped(self):
+        for folder in ("specs/intent/abc-7-demo", "specs/design/abc-7-demo"):
+            with self.subTest(folder):
+                result = self.moved("XYZ-9", folder)
+                self.assert_stopped(result, 1, f"`{folder}`", "None holds a spec", "scope the issue as XYZ-9")
+                self.assertNotIn("rescope", result[2])
 
     def test_any_other_answer_is_no_issue(self):
         limited = [{"message": "Rate limit\nexceeded\x1b[2J"}]
@@ -144,7 +171,9 @@ class LinearIssue(unittest.TestCase):
                             ((502, b"<html>"), "HTTP 502"), ((200, b"[]"), "HTTP 200"),
                             ((200, b'{"errors": ["x"]}'), "HTTP 200"), ((200, b'{"errors": 5}'), "HTTP 200"),
                             ((200, json.dumps({"data": {"issue": ISSUE}, "errors": limited}).encode()), "Rate limit"),
-                            (answer("ABC-7"), "no identifier"), (answer({**ISSUE, "title": " "}), "no identifier")):
+                            (answer("ABC-7"), "lacks"), (answer({**ISSUE, "title": " "}), "lacks"),
+                            (answer({**ISSUE, "url": None}), "lacks"), (answer({**ISSUE, "identifier": "x"}), "lacks"),
+                            (answer({k: v for k, v in ISSUE.items() if k != "previousIdentifiers"}), "lacks")):
             with self.subTest(given=given):
                 result = self.run_main("ABC-7", given=given)
                 self.assert_stopped(result, 2, said)
@@ -197,7 +226,17 @@ class Ask(unittest.TestCase):
         self.assertEqual((method, headers["Authorization"], headers["Content-Type"]), ("POST", KEY, "application/json"))
         sent = json.loads(sent)
         self.assertEqual(sent["variables"], {"id": "ABC-7"})
-        self.assertRegex(sent["query"], r"\{ identifier url title description \}")
+        self.assertRegex(sent["query"], r"\{ identifier previousIdentifiers url title description \}")
+
+    def test_a_server_that_never_answers_is_not_waited_for(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            api = f"http://127.0.0.1:{silent.getsockname()[1]}/graphql"
+            closing = threading.Timer(10, silent.close)  # so that a request with no timeout fails instead of hanging
+            closing.start()
+            self.addCleanup(closing.cancel)
+            with mock.patch.object(linear_issue, "API", api), mock.patch.object(linear_issue, "TIMEOUT", 0.2), \
+                    mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}), self.assertRaises(TimeoutError):
+                linear_issue.ask("ABC-7", KEY)
 
     def test_the_body_of_an_error_is_returned_with_its_status(self):
         self.assertEqual(self.asked(400, b'{"errors": []}')[0], (400, b'{"errors": []}'))

@@ -308,6 +308,14 @@ class Rescope(unittest.TestCase):
         self.assertEqual((inputs["spec"], inputs["issue"], inputs["spec_dir"], inputs["kind"]),
                          (RESCOPE, ISSUE, SPEC_DIR, "rescope"))
 
+    def test_a_rescope_of_a_linear_issue_takes_it_as_linear_writes_it(self):
+        folder = "specs/intent/abc-7-demo"
+        (self.project.root / SPEC_DIR).rename(self.project.root / folder)
+        proc, report = self.project.drive("rescope", self.project.spec_file(RESCOPE), "ABC-7", folder)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual((report["status"], report["step"]), ("paused", "grill"), report)
+        self.assertEqual(self.project.inputs(report["run_id"])["issue"], "abc-7")
+
     def test_a_rescope_keeps_the_folder_as_the_person_left_it_and_drafts_nothing(self):
         """The person edits the intent and signs it again; no idea.md is written over theirs, and no agent runs."""
         proc, _ = self.project.drive("rescope", self.project.spec_file(RESCOPE), ISSUE, SPEC_DIR)
@@ -891,6 +899,15 @@ class Installed(unittest.TestCase):
                 mock.patch.object(drive.plan_config, "read_adr_folders", return_value=["docs/adr"]):
             drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW}, "t1")
         self.assertEqual(run.call_args.kwargs["env"]["WHETSTONE_GATE_RUN"], "t1")
+
+    def test_the_persons_linear_key_stays_out_of_the_runs_environment(self):
+        with mock.patch.object(drive.subprocess, "run") as run, \
+                mock.patch.dict(os.environ, {"LINEAR_API_KEY": "lin_api_secret", "OTHER": "kept"}), \
+                mock.patch.object(drive.plan_config, "read_adr_folders", return_value=["docs/adr"]):
+            drive._specify(["resume", "r1"], {"SPECIFY_FEATURE_DIRECTORY": NEW}, "t1")
+        env = run.call_args.kwargs["env"]
+        self.assertNotIn("LINEAR_API_KEY", env)
+        self.assertEqual(env["OTHER"], "kept")
 
     def test_specify_runs_with_a_pycache_prefix_outside_the_project(self):
         """Spec Kit imports the bundle's decision step on every run; compiled next to it, under .specify/, it would

@@ -79,6 +79,12 @@ the intent on: the repository (Mode 2), or a harness around a clone of it at
 `ABC-123` is a Linear issue. Its folders carry the identifier in lower case, and its
 branches may carry it in either.
 
+A Linear issue that moves to another team gets a new identifier, `XYZ-9` say. Scope it by
+either: when its spec is still under `abc-123-…`, the skill stops and names the folders to
+rename and the rescope that signs the spec again. A review cannot ask Linear, so until
+then a branch named by `XYZ-9` finds no spec, and afterwards one still named by `ABC-123`
+finds none: the review warns, and `--input spec=<issue>` names the other.
+
 The skill drives the run with `scripts/drive.py`, answers the premise with you,
 runs grill with you, shows you the draft, the critique and the ADR check, and
 passes each verdict you give with `drive.py verdict`.
@@ -231,8 +237,9 @@ folder from the run's environment.
 - For GitHub issues, `gh`, logged in. The skill names the issue's repository by
   the `origin` of the repository, or in a harness of the clone at `repo/`.
 - For Linear issues, `LINEAR_API_KEY`, a personal API key of yours, in the shell you
-  start Claude Code from. Give it read access only: the planning agents inherit the
-  shell's environment. `linear_issue.py` sends Linear one query, the identifier, and
+  start Claude Code from. Give it read access only: your session and everything started
+  from that shell can read it, a review's agents included. The planning agents do not
+  get it. `linear_issue.py` sends Linear one query, the identifier, and
   prints the URL, title and description, never the comments. The skill runs it into a
   file, so for this step the gate sends the Decision API the command, not the issue's
   text. What your session later writes about the issue does go: the premise report, or

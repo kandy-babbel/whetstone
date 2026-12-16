@@ -159,11 +159,13 @@ class Check(unittest.TestCase):
         self.assertEqual(problems("specs/intent/7-x", "7", "new", {"specs/intent/abc-7-demo": True}), [])
         self.assert_one_problem(problems("specs/intent/abc-7-x", "abc-7", "new", {"specs/intent/abc-7-demo": True}),
                                 "issue ABC-7 already", "`rescope specs/intent/abc-7-demo ABC-7`")
+        self.assert_one_problem(problems("specs/intent/abc-7-x", "abc-7", "rescope", {}), "scope the issue with `ABC-7`")
 
     def test_an_issue_that_is_neither_a_github_number_nor_a_linear_identifier_is_refused(self):
         for issue in ("", "07", "x", "#7", "7 ", "ABC-7", "abc-07", "abc-", "abc-7-x"):
             with self.subTest(issue=issue):
-                self.assert_one_problem(problems("specs/intent/7-demo", issue, "new", {}), "issue")
+                self.assert_one_problem(problems("specs/intent/7-demo", issue, "new", {}),
+                                        "neither a GitHub issue's number")
 
     def test_a_kind_other_than_new_or_rescope_cannot_be_checked(self):
         with self.assertRaises(ValueError):

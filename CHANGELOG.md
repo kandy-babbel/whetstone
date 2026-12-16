@@ -10,8 +10,10 @@
     with your own `LINEAR_API_KEY`, as `gh issue view` reads a GitHub issue.
   - A review binds the spec of the Linear issue that starts the branch name's last part,
     in either case (`feature/ABC-123-x`), and `--input spec=ABC-123` names one.
-- **`issue` in `.review/current/spec.json` is a string** (`"123"`, `"abc-123"`); it was a
-  number.
+  - A Linear issue that moved to another team is recognized by its earlier identifiers.
+    The skill names the spec folders to rename, so that the issue keeps one feature.
+- **`issue` in `.review/current/spec.json`, and under `spec` in `.review/report.json`, is a
+  string** (`"123"`, `"abc-123"`); it was a number.
 - A branch whose last part starts like a Linear identifier (`release-2-notes`) is now
   read as that issue. It has no spec folder, so the review still binds no spec; the
   warning says so in place of "names no issue". It, too, now says how to name another

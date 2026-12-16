@@ -150,7 +150,7 @@ class ScopeSkill(unittest.TestCase):
         self.assertIn(f"`python3 -I -B {SCRIPT_DIR}linear_issue.py <ISSUE> > <SPEC_FILE>`", text)
         self.assertTrue((REPO / "extensions" / "whetstone-plan" / "scripts" / "linear_issue.py").is_file())
         self.assertIn("`ISSUE` is then the identifier in lower case", text)
-        self.assertIn("When it exits non-zero, show the person its message and stop.", text)
+        self.assertIn("When it exits non-zero, show the person its message and stop. Only after an exit of 2,", text)
         self.assertIn("copy it first when a rescope appends to it", text)
         self.assertIn("Never write the issue's text yourself, from a Linear tool's answer or from memory", text)
 

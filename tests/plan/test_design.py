@@ -328,6 +328,8 @@ class Ready(Project):
         for feature in ("abc-7-demo", "abc-8-other"):
             self.write(Path("specs/intent") / feature / "spec.md", SPEC)
         self.assertEqual(design.ready("abc-7-demo"), [])
+        self.write(Path("specs/intent/abc-8-other/spec.md"), "# No spec needed\n")
+        self.assertIn("rescope specs/intent/abc-8-other ABC-8`", design.ready("abc-8-other")[0])
         self.write(Path("specs/intent/abc-7-two/spec.md"), SPEC)
         [found] = design.ready("abc-7-demo")
         self.assertIn("issue ABC-7 has other spec folders", found)
