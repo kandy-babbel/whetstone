@@ -1,6 +1,6 @@
 # Whetstone: planner (`whetstone-planner`)
 
-Scopes a GitHub issue's intent with you before it is designed and built. It first asks
+Scopes a GitHub or Linear issue's intent with you before it is designed and built. It first asks
 whether the issue is worth a spec at all. Then an agent drafts the intent, you write
 it, grill and a critique raise questions you settle, and an agent names the decisions
 no ADR makes. You sign the intent with `freeze.py sign`. Then it plans the design

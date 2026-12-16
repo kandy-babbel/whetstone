@@ -128,9 +128,10 @@ serves your own sessions (`gate.py you PreToolUse`). The repository README's
 
 `setup` binds the change to the spec it is graded against, or to none:
 
-- **The feature.** `spec=auto` (the default) takes the issue from the leading
-  `<N>-` of the branch name's last part (`feature/123-x`: 123); `spec=<N>` names it;
-  `spec=none` binds nothing. The feature is the one folder `<N>-<name>` under
+- **The feature.** `spec=auto` (the default) takes the issue from the start
+  of the branch name's last part: a number (`feature/123-x`: 123) or a Linear
+  identifier in either case (`feature/ABC-123-x`: abc-123); `spec=<issue>` names it;
+  `spec=none` binds nothing. The feature is the one folder `<issue>-<name>` under
   `specs/intent/` or `specs/design/`.
 - **The source.** `spec_source: repo` reads `specs/` from the repository under review
   at the merge-base; `spec_source: harness` reads it from the harness at `spec_ref`.
@@ -146,7 +147,7 @@ serves your own sessions (`gate.py you PreToolUse`). The repository README's
 
 It refuses, naming the next step: a `FREEZE` missing or not matching; the pinned
 commit missing from the repository under review (exit 2: fetch it); several folders
-for the issue; `spec=<N>` with no folder; a feature on the branch (or in the harness's
+for the issue; `spec=<issue>` with no folder; a feature on the branch (or in the harness's
 working tree) but not at the source, unless the change touches only `specs/`, which
 is then reviewed unbound as a `spec-change`; in a repository, a change that edits
 any intent alongside other files; `require_spec: true` with nothing bound (a `no_spec` or a

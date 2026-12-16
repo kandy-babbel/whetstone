@@ -1,11 +1,13 @@
 # Intent: [FEATURE NAME]
 
-**Feature**: `[###-feature-name]` | **Issue**: #[ISSUE] | **Created**: [DATE]
+**Feature**: `[###-feature-name]` | **Issue**: [ISSUE] | **Created**: [DATE]
 
 <!--
   The intent tier: what must be true once the change is done. A person writes it and signs it with FREEZE; every
   agent reads it and none may write it. It holds no functional requirements, no design and no root cause: the
   planner writes those in specs/design/<feature>/, and each traces back to an id here.
+
+  Write the issue as its tracker does: `#123` on GitHub, `ABC-123` in Linear.
 
   Number each list from 001 in the order written. Once FREEZE is signed, never renumber an id or reuse one: the
   design tier cites them.

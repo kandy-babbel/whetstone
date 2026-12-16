@@ -1,6 +1,6 @@
 # whetstone-plan
 
-Scopes a GitHub issue's intent with you before anyone designs or builds it: the
+Scopes a GitHub or Linear issue's intent with you before anyone designs or builds it: the
 planner's Intent mode. Reviews sharpen a change after it is written; planning
 settles what the change is before it is written. The `whetstone-plan` workflow runs
 its steps in a fixed order, and a check stands between each step and the next.
@@ -59,8 +59,8 @@ premise.
 **It writes `idea.md`, a no-spec `spec.md`, the critique's report,
 `.specify/feature.json` while it lasts, and the run's own state, and nothing
 else.** It commits nothing, pushes nothing, signs nothing, and posts nothing on
-GitHub. The skill reads the issue with your own `gh`; no step of the workflow
-reaches GitHub.
+GitHub or Linear. The skill reads the issue with your own `gh`, or a Linear issue with
+your own Linear key; no step of the workflow reaches either.
 
 ## Run
 
@@ -72,7 +72,12 @@ the intent on: the repository (Mode 2), or a harness around a clone of it at
 ```
 /speckit-whetstone-plan-scope #123
 /speckit-whetstone-plan-scope rescope specs/intent/123-ledger-binding #123
+/speckit-whetstone-plan-scope ABC-123
+/speckit-whetstone-plan-scope rescope specs/intent/abc-123-ledger-binding ABC-123
 ```
+
+`ABC-123` is a Linear issue. Its folders carry the identifier in lower case, and its
+branches may carry it in either.
 
 The skill drives the run with `scripts/drive.py`, answers the premise with you,
 runs grill with you, shows you the draft, the critique and the ADR check, and
@@ -111,7 +116,8 @@ a failed check found open clarification markers (`open_markers`), the close a
 completes, the sign-off you run (`sign`), and once a design run completes, the
 design folder (`design`).
 
-A change with no issue yet: open one first (`gh issue create`), then scope it.
+A change with no issue yet: open one first (`gh issue create`, or in
+Linear), then scope it.
 
 ## Design mode
 
@@ -122,6 +128,7 @@ else; you read each part before the next is written.
 ```
 /speckit-whetstone-plan-design 123-ledger-binding
 /speckit-whetstone-plan-design #123
+/speckit-whetstone-plan-design ABC-123
 ```
 
 1. **preflight**, as in Intent mode, without grill and critique, which Design mode
@@ -221,8 +228,16 @@ folder from the run's environment.
   ```
 
   Commit what they install, like the rest of `.specify/` and `.claude/`.
-- `gh`, logged in, to read the issue. The skill names the issue's repository by
+- For GitHub issues, `gh`, logged in. The skill names the issue's repository by
   the `origin` of the repository, or in a harness of the clone at `repo/`.
+- For Linear issues, `LINEAR_API_KEY`, a personal API key of yours, in the shell you
+  start Claude Code from. Give it read access only: the planning agents inherit the
+  shell's environment. `linear_issue.py` sends Linear one query, the identifier, and
+  prints the URL, title and description, never the comments. The skill runs it into a
+  file, so for this step the gate sends the Decision API the command, not the issue's
+  text. What your session later writes about the issue, the premise report say, does go.
+  Without a key, save the URL, `# <title>`, a blank line and the description in a file
+  yourself, and name that file to your session.
 - No Spec Kit hook on specify, plan or tasks. Spec Kit's `git` extension registers
   hooks that create or switch a branch and can commit; disable it while you plan
   (`specify extension disable git`), and any other extension that hooks those
@@ -320,7 +335,8 @@ every planning run.
 
 ## Spec tiers and FREEZE
 
-A feature is `<issue>-<short-name>`. Its specs have two tiers, under `specs/` at the
+A feature is `<issue>-<short-name>`, `<issue>` a GitHub number (`123`) or a Linear
+identifier in lower case (`abc-123`). Its specs have two tiers, under `specs/` at the
 project root (the repository's, or the harness's):
 
 | Tier | Folder | Who writes it |

@@ -40,7 +40,7 @@ KINDS = {SCENARIOS: "AS", CRITERIA: "SC"}
 TEMPLATE = ".specify/scripts/bash/resolve-template.sh intent-spec-template"
 # What the template asks to be replaced; a line still holding one was never written.
 PLACEHOLDERS = ("[initial state]", "[action]", "[observable outcome]", "[Measurable outcome", "[What is out of scope",
-                "[FEATURE NAME]", "[###-feature-name]", "#[ISSUE]", "[DATE]")
+                "[FEATURE NAME]", "[###-feature-name]", "[ISSUE]", "[DATE]")
 MARKER, OPEN_MARKERS = "NEEDS CLARIFICATION", "Open clarification markers remain"
 NONE_MISSING = "No decision lacks an ADR."
 _ITEM = re.compile(r"- \*\*(?P<id>[A-Z]{2}-[0-9]{3})\*\*: \S")

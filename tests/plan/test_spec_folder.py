@@ -21,7 +21,7 @@ from test_design import SPEC
 
 FORM = "specs/intent/<issue>-<short-name>"
 # K1: the form of a feature's name.
-FEATURE = re.compile(r"^[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*$")
+FEATURE = re.compile(r"^([1-9][0-9]*|[a-z][a-z0-9]*-[1-9][0-9]*)-[a-z0-9]+(-[a-z0-9]+)*$")
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "init.defaultBranch=main")
 
 
@@ -38,13 +38,21 @@ class Layout(unittest.TestCase):
         self.assertEqual(spec_folder.intent_folder("7-demo"), "specs/intent/7-demo")
         self.assertEqual(spec_folder.design_folder("7-demo"), "specs/design/7-demo")
 
-    def test_a_feature_name_is_the_issue_number_as_github_writes_it_then_a_short_name(self):
+    def test_a_feature_name_is_the_issue_then_a_short_name(self):
         for name in ("7-x", "79-spec-folder-by-issue", "7-a1-b2", "10-0", "7", "07-x", "0-x", "7-", "7-X", "7-a_b",
-                     "7-a--b", "7--a", "7-a-", "x-7", "7-a b", "7-x/y", "", "-7-x", "7-x\n"):
+                     "7-a--b", "7--a", "7-a-", "x-7", "7-a b", "7-x/y", "", "-7-x", "7-x\n", "abc-7-x", "a2-7-x-y", "abc-7",
+                     "abc-07-x", "ABC-7-x", "abc-x-7", "2a-7-x", "abc--7-x", "abc-7-", "7-8-x"):
             with self.subTest(name=name):
                 self.assertEqual(bool(spec_folder.FEATURE.fullmatch(name)), bool(FEATURE.fullmatch(name)))
         # `$` alone would let a trailing newline through.
         self.assertIsNone(spec_folder.FEATURE.fullmatch("7-x\n"))
+
+    def test_a_feature_names_one_issue_shown_as_its_tracker_writes_it(self):
+        for feature, issue, shown in (("7-x", "7", "#7"), ("7-8-x", "7", "#7"), ("abc-7-x", "abc-7", "ABC-7"),
+                                      ("abc-7-8-x", "abc-7", "ABC-7")):
+            with self.subTest(feature):
+                self.assertEqual(spec_folder.issue_of(feature), issue)
+                self.assertEqual(spec_folder.shown(issue), shown)
 
 
 class Check(unittest.TestCase):
@@ -58,7 +66,7 @@ class Check(unittest.TestCase):
 
     def test_a_new_intent_folder_named_by_its_issue_passes(self):
         for folder, issue in (("specs/intent/79-spec-folder-by-issue", "79"), ("specs/intent/7-a1-b2", "7"),
-                              ("specs/intent/7-x", "7")):
+                              ("specs/intent/7-x", "7"), ("specs/intent/abc-7-x", "abc-7")):
             with self.subTest(folder):
                 self.assertEqual(problems(folder, issue, "new", {}), [])
 
@@ -76,7 +84,9 @@ class Check(unittest.TestCase):
     def test_a_folder_numbered_for_another_issue_is_refused_naming_the_prefix_it_needs(self):
         """The hyphen is part of the prefix."""
         for kind in ("new", "rescope"):
-            for folder, issue in (("specs/intent/79-x", "7"), ("specs/intent/7-x", "79")):
+            for folder, issue in (("specs/intent/79-x", "7"), ("specs/intent/7-x", "79"),
+                                  ("specs/intent/abc-7-x", "7"), ("specs/intent/7-x", "abc-7"),
+                                  ("specs/intent/abc-79-x", "abc-7")):
                 with self.subTest(kind=kind, folder=folder, issue=issue):
                     self.assert_one_problem(problems(folder, issue, kind, {folder: True}),
                                             f"does not start with `{issue}-`")
@@ -144,8 +154,14 @@ class Check(unittest.TestCase):
                 found = problems("specs/intent/7-demo", "7", "rescope", {"specs/intent/7-demo": True, other: False})
                 self.assert_one_problem(found, other)
 
-    def test_an_issue_that_is_not_a_number_as_github_writes_it_is_refused(self):
-        for issue in ("", "07", "x", "#7", "7 "):
+    def test_a_linear_issue_is_told_from_the_github_issue_of_its_number_and_named_as_linear_writes_it(self):
+        self.assertEqual(problems("specs/intent/abc-7-x", "abc-7", "new", {"specs/intent/7-demo": True}), [])
+        self.assertEqual(problems("specs/intent/7-x", "7", "new", {"specs/intent/abc-7-demo": True}), [])
+        self.assert_one_problem(problems("specs/intent/abc-7-x", "abc-7", "new", {"specs/intent/abc-7-demo": True}),
+                                "issue ABC-7 already", "`rescope specs/intent/abc-7-demo ABC-7`")
+
+    def test_an_issue_that_is_neither_a_github_number_nor_a_linear_identifier_is_refused(self):
+        for issue in ("", "07", "x", "#7", "7 ", "ABC-7", "abc-07", "abc-", "abc-7-x"):
             with self.subTest(issue=issue):
                 self.assert_one_problem(problems("specs/intent/7-demo", issue, "new", {}), "issue")
 
@@ -155,6 +171,13 @@ class Check(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_shown_prints_the_issue_as_its_tracker_writes_it_and_refuses_anything_else(self):
+        for issue, code, said in (("7", 0, "#7\n"), ("abc-7", 0, "ABC-7\n"), ("abc-7-x", 1, "")):
+            with self.subTest(issue):
+                proc = subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "shown", issue], capture_output=True,
+                                      text=True)
+                self.assertEqual((proc.returncode, proc.stdout), (code, said), proc.stderr)
+
     def run_check(self, cwd, *args, env=None):
         return subprocess.run([*PY, str(SCRIPTS / "spec_folder.py"), "check", *args], cwd=cwd, env=env,
                               capture_output=True, text=True)

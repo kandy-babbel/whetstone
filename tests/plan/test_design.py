@@ -319,6 +319,11 @@ class Ready(Project):
         (self.root / INTENT / "spec.md").unlink()
         self.assert_refused("no intent to design from", "/speckit-whetstone-plan-scope #7")
 
+    def test_a_linear_feature_names_its_issue_as_linear_writes_it(self):
+        found = design.ready("abc-7-demo")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("/speckit-whetstone-plan-scope ABC-7`", found[0])
+
     def test_a_no_spec_intent_names_the_rescope(self):
         self.write(INTENT / "spec.md", "# No spec needed\n\nThe premise found that this issue needs no spec.\n")
         self.assert_refused("nothing to design", "rescope specs/intent/7-demo #7")

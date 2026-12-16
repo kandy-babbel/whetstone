@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The run's spec folders. A feature is `<issue>-<short-name>`, one per issue, with two tiers under `specs/` at the
-project root (the repository's, or the harness's):
+project root (the repository's, or the harness's). `<issue>` is a GitHub issue's number (`123`) or a Linear issue's
+identifier in lower case (`abc-123`):
 
 - the intent tier, `specs/intent/<feature>/`, which a person writes and signs off with FREEZE;
 - the design tier, `specs/design/<feature>/`, which the planner writes.
@@ -12,12 +13,12 @@ layout, `specs/<feature>`, stops both until it is moved. `recorded` grades the f
 one it is given. A leading `./`, or the project root's absolute path, is not a difference: Spec Kit writes either.
 `release` removes `.specify/feature.json` at the end of a run when it names the run's folder: left behind, it is a
 file under `.specify/` that HEAD does not hold, and a Whetstone review refuses to start beside one. A pointer to
-another folder is not the run's, and is left as it is.
+another folder is not the run's, and is left as it is. `shown` prints the issue as its tracker writes it.
 
-Usage: spec_folder.py check <folder> <issue> new|rescope | recorded <folder> | release <folder>. Run in the project,
-in a git checkout. Prints one problem per line and exits 1 when there are any, 2 when the check cannot run. A folder
-that passes `check` prints `{"starts_at": "premise" | "grill"}`, where the run starts, for the workflow's steps to
-branch on.
+Usage: spec_folder.py check <folder> <issue> new|rescope | recorded <folder> | release <folder> | shown <issue>. Run
+in the project, in a git checkout. Prints one problem per line and exits 1 when there are any, 2 when the check cannot
+run. A folder that passes `check` prints `{"starts_at": "premise" | "grill"}`, where the run starts, for the workflow's
+steps to branch on.
 """
 from __future__ import annotations
 
@@ -37,11 +38,23 @@ SPECS = "specs"
 INTENT = f"{SPECS}/intent"
 DESIGN = f"{SPECS}/design"
 FORM = f"{INTENT}/<issue>-<short-name>"
-# The number as GitHub writes it, so `079-` never stands for #79.
-_ISSUE = re.compile(r"[1-9][0-9]*")
-FEATURE = re.compile(r"[1-9][0-9]*-[a-z0-9]+(?:-[a-z0-9]+)*")
+# A GitHub number as GitHub writes it, so `079-` never stands for #79, or a Linear identifier in lower case. A number
+# starts with a digit and a Linear key with a letter, so a feature's name gives its issue in one way only.
+LINEAR = re.compile(r"[a-z][a-z0-9]*-[1-9][0-9]*")
+ISSUE = re.compile(r"(?:[a-z][a-z0-9]*-)?[1-9][0-9]*")
+FEATURE = re.compile(rf"{ISSUE.pattern}(?:-[a-z0-9]+)+")
 _FOLDER = re.compile(rf"{INTENT}/(?P<name>{FEATURE.pattern})")
 FEATURE_JSON = Path(".specify/feature.json")
+
+
+def issue_of(feature: str) -> str:
+    """The issue a feature's name starts with; `feature` matches FEATURE."""
+    return ISSUE.match(feature)[0]
+
+
+def shown(issue: str) -> str:
+    """An issue as its tracker writes it: `#123` on GitHub, `ABC-123` in Linear."""
+    return issue.upper() if LINEAR.fullmatch(issue) else f"#{issue}"
 
 
 def intent_folder(feature: str) -> str:
@@ -52,6 +65,11 @@ def design_folder(feature: str) -> str:
     return f"{DESIGN}/{feature}"
 
 
+def not_an_issue(issue: str) -> str:
+    return (f"the issue is `{issue}`, neither a GitHub issue's number (`123`) nor a Linear issue's identifier in lower "
+            "case (`abc-123`). Next step: start the run with one of them.")
+
+
 def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], project: str) -> list[str]:
     """`existing` maps each feature folder under the project's `specs/` (`specs/intent/<feature>`,
     `specs/design/<feature>`, or 0.9.0's `specs/<feature>`) to whether it holds a spec.md. `project` is the project's
@@ -59,9 +77,8 @@ def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], proj
     folders from there."""
     if kind not in ("new", "rescope"):
         raise ValueError(f"the kind of run is new or rescope, got {kind!r}")
-    if not _ISSUE.fullmatch(issue):
-        return [f"the issue is `{issue}`, not an issue number as GitHub writes it. Next step: start the run with the "
-                "issue's number."]
+    if not ISSUE.fullmatch(issue):
+        return [not_an_issue(issue)]
 
     def in_checkout(path):
         return f"{project}{path}"
@@ -73,27 +90,27 @@ def problems(folder: str, issue: str, kind: str, existing: dict[str, bool], proj
                 "joined by single hyphens. Next step: start the run with a folder of that form."]
     prefix = f"{issue}-"
     if not found["name"].startswith(prefix):
-        return [f"`{given}` is not issue #{issue}'s: its name does not start with `{prefix}`. Next step: "
+        return [f"`{given}` is not issue {shown(issue)}'s: its name does not start with `{prefix}`. Next step: "
                 f"start the run with a folder named `{prefix}<short-name>`."]
     # The issue's folders in either tier or in 0.9.0's `specs/`, each as (parent, feature).
     mine = {path: tuple(path.rsplit("/", 1)) for path in existing if path.rsplit("/", 1)[-1].startswith(prefix)}
     old = sorted(in_checkout(path) for path, (parent, _) in mine.items() if parent == SPECS)
     if old:
-        return [f"issue #{issue} has a spec folder in 0.9.0's layout: {', '.join(f'`{p}`' for p in old)}. Next "
+        return [f"issue {shown(issue)} has a spec folder in 0.9.0's layout: {', '.join(f'`{p}`' for p in old)}. Next "
                 f"step: move it into `{in_checkout(INTENT)}/` and `{in_checkout(DESIGN)}/` as the whetstone-plan "
                 "README says, then start the run again."]
     names = sorted({name for _, name in mine.values()})
     if kind == "new":
         if names:
-            forms = ", ".join(f"`rescope {in_checkout(intent_folder(name))} #{issue}`" for name in names)
-            return [f"issue #{issue} already has a spec folder, so it is not scoped again. Next step: {forms}."]
+            forms = ", ".join(f"`rescope {in_checkout(intent_folder(name))} {shown(issue)}`" for name in names)
+            return [f"issue {shown(issue)} already has a spec folder, so it is not scoped again. Next step: {forms}."]
         return []
     if not existing.get(folder):
         return [f"`{given}` holds no spec.md, so there is no spec to rescope. Next step: rescope the folder "
-                f"that holds issue #{issue}'s spec, or scope the issue with `#{issue}`."]
+                f"that holds issue {shown(issue)}'s spec, or scope the issue with `{shown(issue)}`."]
     others = sorted(f"`{in_checkout(path)}`" for path, (_, name) in mine.items() if name != found["name"])
     if others:
-        return [f"issue #{issue} has another spec folder besides `{given}`: {', '.join(others)}. Next step: "
+        return [f"issue {shown(issue)} has another spec folder besides `{given}`: {', '.join(others)}. Next step: "
                 "keep one feature for the issue, then rescope it."]
     return []
 
@@ -176,6 +193,10 @@ def main() -> None:
                 print(json.dumps({"starts_at": starts_at(args[3], spec)}))
         elif len(args) == 2 and args[0] == "recorded":
             found = recorded_problems(args[1], _recorded(), _roots())
+        elif len(args) == 2 and args[0] == "shown":
+            found = [] if ISSUE.fullmatch(args[1]) else [not_an_issue(args[1])]
+            if not found:
+                print(shown(args[1]))
         elif len(args) == 2 and args[0] == "release":
             found = []
             if release(args[1], _recorded(), _roots()):

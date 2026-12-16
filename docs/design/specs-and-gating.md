@@ -65,7 +65,8 @@ consent with a model.
 | | `specs/design/<feature>/plan.md`: approach, structure, trade-offs, user stories (one story is one PR) | The planner |
 | | `specs/design/<feature>/tasks.md`: ordered tasks grouped by story | The planner |
 
-`<feature>` is `<issue>-<short-name>`, as the planner names spec folders today.
+`<feature>` is `<issue>-<short-name>`, as the planner names spec folders today; `<issue>` is a GitHub number or a
+Linear identifier in lower case.
 
 **The write barrier.** Every agent, the planner's included, may read the intent tier and never write it. Deny
 rules for `specs/intent/**` and every ADR folder are in the planning agents' flags and in your own

@@ -204,7 +204,7 @@ def _step_env(workflow, inputs):
     run's is the design folder."""
     if workflow == DESIGN:
         feature = inputs["feature"]
-        return {"ISSUE": feature.split("-", 1)[0], "FEATURE": feature,
+        return {"ISSUE": spec_folder.issue_of(feature), "FEATURE": feature,
                 "SPECIFY_FEATURE_DIRECTORY": spec_folder.design_folder(feature)}
     return {"ISSUE": inputs["issue"], "SPECIFY_FEATURE_DIRECTORY": inputs["spec_dir"]}
 
@@ -337,7 +337,8 @@ def start(kind, spec_file, issue, spec_dir):
         sys.exit(f"{spec_file} holds `</issue>`, which would close the fence that marks the issue's text as data in "
                  "the agents' prompts. Next step: show the person; only if they agree, take it out of the file and "
                  "start again.")
-    inputs = {"spec": spec, "issue": issue, "spec_dir": spec_dir, "kind": kind}
+    # A Linear identifier in lower case, as the folder's name and the checks take it.
+    inputs = {"spec": spec, "issue": issue.lower(), "spec_dir": spec_dir, "kind": kind}
     return _start(WORKFLOW, inputs, "start" if kind == "new" else "rescope")
 
 

@@ -70,8 +70,8 @@ echo "exit=$?"
   inputs only when the person asked.
 - Never add `--input spec=...` unless the person asked for it: `spec=<issue>` to grade
   against another issue's spec, `spec=none` to grade against none. By default the run
-  binds the spec of the issue whose number starts the branch name's last part
-  (`feature/123-x`: issue 123). Do not fetch, commit, sign or move a spec, or
+  binds the spec of the issue that starts the branch name's last part
+  (`feature/123-x`: issue 123; `feature/ABC-123-x`: ABC-123 in Linear). Do not fetch, commit, sign or move a spec, or
   `spec_ref`, yourself.
 - A run takes from a few minutes to over half an hour. Run it in the background if
   your tools allow, or with the longest timeout they allow, and wait for it. Do not
