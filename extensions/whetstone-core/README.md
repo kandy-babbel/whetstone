@@ -112,7 +112,7 @@ The two hooks in the agents' flags run `gate.py agent UserPromptSubmit` and `gat
 agent PreToolUse`. On `UserPromptSubmit` it records which agent the session is, from
 the start of the prompt Whetstone wrote. On `PreToolUse` it denies, without asking, a
 Write, Edit, MultiEdit or NotebookEdit outside the agent's folder (its `TMPDIR`, the
-feature's design folder, or none), and sends every other call of an agent it knows,
+feature's design folder, for the builder its clone and its `TMPDIR`, or none), and sends every other call of an agent it knows,
 with its permission, to the Decision API at api.typesafe.ai; it answers `allow` when
 the answer is `allowed`, and `deny` otherwise and on any error, an event it cannot read
 included. An agent it does not know, or whose folder is not set, is denied every call.
@@ -121,7 +121,7 @@ and no allow rule. `runstate.py` takes no answer from an agent the gate did not 
 `gate_denials_in_all` in all is stopped. Session records and the decision log, which
 logs every decision and is rotated at 10 MB, are under `$XDG_STATE_HOME/whetstone/gate/`,
 readable by you alone. whetstone-plan ships the same file, which also
-serves your own sessions (`gate.py you PreToolUse`). The repository README's
+serves the builder's two agents and your own sessions (`gate.py you PreToolUse`). The repository README's
 [The tool gate](../../README.md#the-tool-gate) says what is sent.
 
 ## The spec (`scripts/spec.py`)

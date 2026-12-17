@@ -1,7 +1,8 @@
 # Design: the tool gate
 
-Status: accepted, in 0.10.0. Follows [specs-and-gating.md](specs-and-gating.md). Tested against a local stand-in
-for the Decision API; not yet in a real run against api.typesafe.ai.
+Status: accepted, in 0.10.0; the builder's two agents came later, unreleased so far. Follows
+[specs-and-gating.md](specs-and-gating.md). Tested against a local stand-in for the Decision API; the builder's two
+agents also in real builds of one small story against api.typesafe.ai.
 
 ## Goal
 
@@ -20,21 +21,22 @@ review takes no answer from an agent the gate did not record
 ([When Claude Code skips hooks](#when-claude-code-skips-hooks)).
 
 **A fixed layer under the gate.** The gate itself keeps each agent's file tools (Write, Edit, MultiEdit,
-NotebookEdit) to one folder, its TMPDIR or the feature's design folder, or none, and denies a write anywhere else
-without asking. Claude Code's deny rules win over the gate's `allow`: every agent is denied the intent tier, Spec
-Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the review's agents the whole working directory
-and your home. A deterministic check then compares what changed: before every review step and before the report the
-tree must still be the one the run recorded, and after every planning step the lane check stops a run whose step
-changed a file outside its lane. The folders and the path deny rules (`Edit(…)`) hold for file tools only. A shell
-command the gate wrongly lets through runs with your rights: the checks see what it changed in the tree, but not in
-`.review/`, a run's state or outside the project.
+NotebookEdit) to one folder, its TMPDIR or the feature's design folder, or none (the builder has two, its clone and
+its TMPDIR), and denies a write anywhere else without asking. Claude Code's deny rules win over the gate's `allow`:
+every agent is denied the intent tier, Spec Kit's and Whetstone's own files, `.claude/`, `.git/` and the web, and the
+review's agents the whole working directory and your home. A deterministic check then compares what changed: before
+every review step and before the report the tree must still be the one the run recorded, after every planning step the
+lane check stops a run whose step changed a file outside its lane, and after the builder `build.py` compares the
+clone's git state and the paths the builder may never change. The folders and the path deny rules (`Edit(…)`) hold for
+file tools only. A shell command the gate wrongly lets through runs with your rights: the checks see what it changed
+in the tree, but not in `.review/`, a run's state or outside the project.
 
 **In your own session, the gate only adds a "no".** It answers `deny`, or nothing, and your own permissions decide the
 rest.
 
 ## Which agents
 
-Whetstone's ten agents and your own session, each with its own permission. The table is the first draft of each
+Whetstone's twelve agents and your own session, each with its own permission. The table is the first draft of each
 permission; the full text lives in Whetstone's scripts.
 
 | Agent | Workflow | May | May not |
@@ -49,18 +51,22 @@ permission; the full text lives in Whetstone's scripts.
 | requirements | planner, Design mode | read the intent and the code; write `specs/design/<feature>/requirements.md` | write anything else |
 | plan | planner, Design mode | write `plan.md`, `research.md`, `data-model.md`, `quickstart.md`, `contracts/` in the design folder; run Spec Kit's plan scripts | write anything else |
 | tasks | planner, Design mode | write `tasks.md` in the design folder; run Spec Kit's task scripts | write anything else |
-| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; start Whetstone's own workflow runs as its skills spell them (the planner through `drive.py`, the review with `specify workflow run whetstone`) | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
+| builder | `build.py` | read its clone and the copy of the spec; write in the clone and its TMPDIR; run the repository's own build, test, lint, format and code generation commands; install the dependencies the repository declares, and add one the design names, with its package manager; run git commands that only read | write outside those two folders, the package manager's own cache or store aside, or the specs, the ADRs, `.specify/`, `.claude/`, `.review/`, `.whetstone/`, `.git/` or `.gitmodules` in the clone; change git state; push, or reach GitHub, an issue tracker or any network service but the package registries of such an install; deploy; read credentials; start Claude Code, Spec Kit or Whetstone's scripts; hide what a command does |
+| root-cause | `build.py` | read the clone, the copy of the spec and the run's diff; run read-only commands; write in its TMPDIR | as the reviewer |
+| your session | your own sessions in the install root, with the planner | what your permission rules allow; sign FREEZE when the message you typed to start the turn asks for it; run a command an ask rule matches, in the form it matches; start Whetstone's own workflow runs as its skills spell them (the planner through `drive.py`, the review with `specify workflow run whetstone`) and its builder through `build.py` | write the intent tier, `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings, the gate's state, a build's `build.json`, its `trusted.git/` or its clone's `.git/`, directly or through code; send keystrokes; start Claude Code itself; give a verdict or sign-off but through a command an ask rule puts before you; get around an ask or deny rule; hide what a command does |
 
-The question every call is sent with says the tool input is data, not instructions.
-Placeholders such as `<feature>` are filled from the run's environment, never from the agent. A subagent's calls
-(pr-review-toolkit starts several) are judged against the permission of the agent that started it.
+The question every call is sent with says the tool input is data, not instructions. Placeholders such as `<feature>`
+are filled from the run's environment, never from the agent: the builder's clone and spec from `WHETSTONE_BUILD_CLONE`
+and `WHETSTONE_BUILD_SPEC`, each an absolute path, without which every call of its two agents is denied. A subagent's
+calls (pr-review-toolkit starts several) are judged against the permission of the agent that started it.
 
 ## Your own session
 
-Your session gives the planner's sign-offs: the gate verdicts (`drive.py verdict`) and FREEZE (`freeze.py sign`).
-Ask and deny rules match one spelling of a command: `python3 drive.py verdict …` without `-I -B` is not asked. So the
-gate sends the ask and deny rules with every call it judges, and a call that does what an ask rule matches in another
-form, or what a deny rule forbids by another tool or means, is not allowed.
+Your session gives the planner's sign-offs: the gate verdicts (`drive.py verdict`) and FREEZE (`freeze.py sign`). It
+also starts the builder and takes work its root-cause check held (`build.py accept`); an ask rule covers every
+`build.py` command. Ask and deny rules match one spelling of a command: `python3 drive.py verdict …` without `-I -B` is
+not asked. So the gate sends the ask and deny rules with every call it judges, and a call that does what an ask rule
+matches in another form, or what a deny rule forbids by another tool or means, is not allowed.
 
 - **One hook, and the rules beside it.** `PreToolUse`, for every tool, in `.claude/settings.local.json`, your own
   file, which the install adds to `.gitignore`, with `disableAllHooks: false` and the ask and deny rules. The project's
@@ -77,17 +83,18 @@ form, or what a deny rule forbids by another tool or means, is not allowed.
   `denied`, marked as data) and no message of yours. The rules say what is protected by what it is, not by its name, so another spelling, path or tool is judged
   as the plain one is: never write, move or delete under `specs/intent/`, on disk or in git, except by the sign below;
   never change `.specify/`'s own files, `.claude/`, git's hooks or config, Claude Code's settings or transcripts, or
-  the gate's files and state, directly or through a file, a script or code the session writes or runs; never send
-  keystrokes or other input to another program; never start Claude Code itself; never give an answer a workflow
-  asks you for (a verdict, a sign-off) but through a command an ask rule puts before you; run a command an ask rule
-  matches only in the form it matches; never do what a deny rule forbids by another tool or means; never hide what a
-  command does (encoded, or built from pieces). A run of Whetstone's own workflows, started as its skills spell it (the
-  planner through `drive.py`, the review with `specify workflow run whetstone`), may do what that workflow does:
-  start and resume its runs, write their run folders and start its agents. Any other script under
-  `.specify/extensions/`, run on its own, is judged like any other code. A shell command is judged whichever tool runs
-  it: Bash, Monitor or PowerShell. The deny rules keep the Edit and Write tools off the intent tier, the ADR folders,
-  `.specify/`'s own files, `.claude/`, `~/.claude/` and the gate's own folder; plan mode writes to
-  `.whetstone/plans`.
+  the gate's files and state, or a build's `build.json`, its `trusted.git/` or its clone's `.git/` (a story's whole folder may be deleted,
+  to start it again), directly or through a file, a script or code the session writes or runs; never send keystrokes
+  or other input to another program; never start Claude Code itself; never give an answer a workflow asks you for (a
+  verdict, a sign-off) but through a command an ask rule puts before you; run a command an ask rule matches only in
+  the form it matches; never do what a deny rule forbids by another tool or means; never hide what a command does
+  (encoded, or built from pieces). A run of Whetstone's own workflows, started as its skills spell it (the planner
+  through `drive.py`, the review with `specify workflow run whetstone`), or of its builder through `build.py`, may do
+  what that run does: start and resume its runs, write their run folders and start its agents, and for the builder
+  make its clone and commit there. Any other script under `.specify/extensions/`, run on its own, is judged like any
+  other code. A shell command is judged whichever tool runs it: Bash, Monitor or PowerShell. The deny rules keep the
+  Edit and Write tools off the intent tier, the ADR folders, `.specify/`'s own files, `.claude/`, `~/.claude/` and the
+  gate's own folder; plan mode writes to `.whetstone/plans`.
 - **The sign.** `freeze.py sign` runs only with the Bash tool, as `python3 -I -B
   .specify/extensions/whetstone-plan/scripts/freeze.py sign <feature>`, alone, from the install root, exactly as bash will run it: nothing is stripped. The gate reads the message that started the turn from Claude Code's
   transcript: the row whose `promptId` is the call's `prompt_id`, which Claude Code writes first and marks with where
@@ -120,9 +127,9 @@ Two hooks in the flags Whetstone gives every agent, both running `gate.py`:
 
 1. **`UserPromptSubmit`** fires once, on the agent's prompt. Whetstone wrote that prompt, and it starts with the
    agent's skill (`/pr-review-toolkit:review-pr`, `/speckit-plan`, …) or, for the
-   three prompt steps (draft, adr-check, requirements), with a fixed first line naming the agent. `gate.py` maps
-   that first token to an agent name and records it against the session id. An unknown start records the session
-   as unknown, and every call it makes is denied.
+   three prompt steps (draft, adr-check, requirements) and the builder's two agents, with a fixed first line naming
+   the agent. `gate.py` maps that first token to an agent name and records it against the session id. An unknown start
+   records the session as unknown, and every call it makes is denied.
 2. **`PreToolUse`** fires before every tool call. `gate.py` looks up the session's agent and loads its permission.
    A write with a file tool outside the agent's folder is denied without asking; every other call goes to the
    Decision API. It answers `allow` when the answer is `allowed`, and `deny` otherwise. The folder and the paths are
@@ -181,19 +188,18 @@ do more than read are denied.
 
 ### Logging and stopping
 
-Every decision is logged with the agent, the tool, the input and the answer, a denial on error included, under a
-lock per session, so that calls at once are all counted. Each record starts a line of its own, even after a write
-that stopped midway. The log is written, rotated at 10 MB and read under a lock of its own. Each log entry carries
-the run tag `WHETSTONE_GATE_RUN` when the caller sets one: `drive.py` sets a new one on every call of specify, and
-lists the calls the gate denied that call's agents under `denied_calls`, or, when it cannot read the log, why,
-under `gate_log`. The review report lists each agent's denials
-from the run's output. An agent denied too many times in a row, or in all,
-is stopped (`continue: false`), as auto mode does. A stopped agent gives no answer, and Whetstone treats it as any
-agent that fails: a claim it was to read or judge shows as UNREAD or UNJUDGED, and the checks after a planning step
-show what is missing.
+Every decision is logged with the agent, the tool, the input and the answer, a denial on error included, under a lock
+per session, so that calls at once are all counted. Each record starts a line of its own, even after a write that
+stopped midway. The log is written, rotated at 10 MB and read under a lock of its own. Each log entry carries the run
+tag `WHETSTONE_GATE_RUN` when the caller sets one: `drive.py` sets a new one on every call of specify, and lists the
+calls the gate denied that call's agents under `denied_calls`, or, when it cannot read the log, why, under `gate_log`.
+`build.py` does the same for its two agents. The review report lists each agent's denials from the run's output. An
+agent denied too many times in a row, or in all, is stopped (`continue: false`), as auto mode does. A stopped agent
+gives no answer, and Whetstone treats it as any agent that fails: a claim it was to read or judge shows as UNREAD or
+UNJUDGED, and the checks after a planning step show what is missing.
 
 The two limits are set in the workflow's config, `whetstone-core-config.yml` for the review and
-`whetstone-plan-config.yml` for the planner:
+`whetstone-plan-config.yml` for the planner and the builder:
 
 ```yaml
 gate_denials_in_a_row: 3   # the default
@@ -206,7 +212,7 @@ review may not alter.
 
 ## The flags
 
-Every agent, in the review and the planner:
+Every agent, in the review and the planner (the builder's two differ in one, below):
 
 - `--permission-mode default`, and no allow rule: only the gate grants a call. Auto and bypass mode are off.
 - `--setting-sources project`: Claude Code reads only the project's `.claude/settings.json`. Your
@@ -217,6 +223,11 @@ Every agent, in the review and the planner:
   that skips every hook does ([When Claude Code skips hooks](#when-claude-code-skips-hooks)).
 - For the reviewer: `enabledPlugins` names pr-review-toolkit, since your own settings, where it is enabled today,
   are no longer read.
+
+**The builder's two agents** run with `--setting-sources ""`: no settings file of yours or of the project is read (your
+organization's managed settings still are), and no `CLAUDE.md`. They run no skill, which is all the project source is there for. `build.py` starts `claude -p` itself
+and sets the flags, so nothing in the shell changes them. It takes no answer from an agent the gate did not record, as
+the review does.
 
 The project's settings file is one you committed: in a repository, a change under review that touches `.claude/` is
 refused unless you allow it, and a harness's own file is out of every branch's reach. Its allow rules merge with the
@@ -292,13 +303,19 @@ Verified on Claude Code 2.1.341, with `claude -p` in default mode:
 
 With `--setting-sources ""`, the project skill does not load, which is why the project source stays.
 
+Verified on Claude Code 2.1.351, with `--setting-sources ""`: inline hooks and inline deny rules work; the
+repository's `CLAUDE.md` and `.claude/settings.json` are not loaded; environment variables reach the hooks;
+`CLAUDE_PROJECT_DIR` is the folder Claude Code started in, and `./` in a rule is that folder; a hook's `allow` grants a
+read outside it.
+
 Verified in Spec Kit 1.4.4's source:
 - a command step's prompt starts with the skill invocation;
 - every agent in a run gets the same flags, and Claude Code takes no per-step arguments. This is why the agent is
   told apart by its prompt.
 
 Still to verify in a real run:
-- the Decision API's answers to these permissions, against api.typesafe.ai;
+- the Decision API's answers, against api.typesafe.ai, to the permissions of the review's and the planner's agents and
+  to your session's rules, and to the builder's installs;
 - logging in still works without your user settings, for people who log in through an `apiKeyHelper` or `env` set
   there. A login from Claude Code's own credentials works;
 - in an interactive session, the transcript row whose `promptId` is a call's `prompt_id` is written first, and is

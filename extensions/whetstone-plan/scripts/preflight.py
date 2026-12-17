@@ -193,16 +193,16 @@ def stops(issue: str, layout: list[str], registry: dict, hooks: str, needed: dic
 
 
 def gate_stops() -> list[str]:
-    """Why the tool gate could not judge the planning agents' calls; empty when it can."""
+    """Why the tool gate could not judge the agents' calls, the planner's or the builder's; empty when it can."""
     found = []
     if not os.environ.get(gate.KEY_ENV):
-        found.append(f"`{gate.KEY_ENV}` is not set: the tool gate asks the Decision API before every tool call a "
-                     "planning agent makes, and without it denies them all. Next step: set it in the shell Claude "
-                     "Code runs in, then start the run again.")
+        found.append(f"`{gate.KEY_ENV}` is not set: the tool gate asks the Decision API before every tool call an "
+                     "agent makes, and without it denies them all. Next step: set it in the shell Claude "
+                     "Code runs in, then run this again.")
     try:
         gate.limits()
     except ValueError as exc:
-        found.append(f"the tool gate's stop limits: {exc}. Next step: fix it, then resume the run.")
+        found.append(f"the tool gate's stop limits: {exc}. Next step: fix it, then run this again.")
     return found
 
 

@@ -35,6 +35,7 @@ PLAN_ASK = ["Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive
             "Bash(specify workflow run whetstone-plan*)",
             "Bash(specify workflow run whetstone-design*)",
             "Bash(specify workflow resume *)",
+            "Bash(python3 -I -B .specify/extensions/whetstone-build/scripts/build.py *)",
             "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)"]
 REVIEW_ASK = ["Bash(specify workflow resume *)"]
 INTENT = "Edit(./specs/intent/**)"
@@ -72,6 +73,10 @@ elif args[:2] in (["bundle", "install"], ["bundle", "update"]):
         gate = spec / "extensions" / "whetstone-plan" / "scripts" / "gate.py"
         gate.parent.mkdir(parents=True, exist_ok=True)
         gate.write_bytes(Path(GATE).read_bytes())
+        if not Path(NO_BUILDER).exists():  # the one script the install looks for, to say the builder is there
+            build = spec / "extensions" / "whetstone-build" / "scripts" / "build.py"
+            build.parent.mkdir(parents=True, exist_ok=True)
+            build.write_text("# build.py\\n")
     records = spec / "bundle-records.json"
     kept = json.loads(records.read_text())["bundles"] if records.exists() else []
     kept = [b for b in kept if b["bundle_id"] != bundle] + [{"bundle_id": bundle, "version": version}]
@@ -129,7 +134,7 @@ class Sandbox:
         (self.dir / "configs.json").write_text(json.dumps(CONFIGS))
         self.stand_in("specify", SPECIFY.replace("PYTHON", sys.executable).replace("CALLS", repr(str(self.calls)))
                       .replace("CONFIGS", repr(str(self.dir / "configs.json"))).replace("VERSION", repr(VERSION))
-                      .replace("GATE", repr(str(GATE))))
+                      .replace("GATE", repr(str(GATE))).replace("NO_BUILDER", repr(str(self.dir / "no-builder"))))
         for name in ("uv", "claude", "gh"):
             self.stand_in(name, f'#!/bin/sh\nprintf "%s\\n" "{name} $*" >> "{self.others}"\nexit 1\n')
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.dir / "home"),
@@ -239,7 +244,9 @@ class PlanInAHarness(Case):
         agents = (h / "AGENTS.md").read_text()
         self.assertIn("## Planning with Whetstone", agents)
         self.assertIn("/speckit-whetstone-plan-scope #<issue>", agents)
+        self.assertIn("`/speckit-whetstone-build-story <feature> US1`", agents)
         self.assertNotIn("## Code review with Whetstone", agents)
+        self.assertIn("/speckit-whetstone-build-story <feature> US1", result.stdout)
         self.assertIn("@AGENTS.md", (h / "CLAUDE.md").read_text().splitlines())
         self.assertEqual(self.box.commits(h), [f"Whetstone {VERSION} planning harness"])
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
@@ -263,9 +270,44 @@ class PlanInAHarness(Case):
         self.assertIn(f"whetstone-planner {VERSION} is already installed here.", again.stdout)
         self.assertNotIn("added to", again.stdout)
         self.assertEqual((h / LOCAL).read_bytes(), before)
-        self.assertEqual((h / "AGENTS.md").read_text().count("## Planning with Whetstone"), 1)
+        for section in ("## Planning with Whetstone", "## Building a story with Whetstone"):
+            self.assertEqual((h / "AGENTS.md").read_text().count(section), 1)
         self.assertEqual(len(self.box.commits(h)), 1)
         self.assertEqual(self.box.git("-C", str(h), "status", "--porcelain"), "")
+
+    def test_an_upgrade_adds_the_builders_section_to_the_agents_file_and_keeps_the_rest(self):
+        h = self.box.harness_by_hand()
+        old = "# Mine\n\n## Planning with Whetstone\n\nUse `speckit-whetstone-plan-scope`.\n"
+        (h / "AGENTS.md").write_text(old)
+        self.assertInstalled(self.box.install(h, "--plan"))
+        agents = (h / "AGENTS.md").read_text()
+        self.assertTrue(agents.startswith(old + "\n## Building a story with Whetstone\n"), agents)
+        self.assertEqual(agents.count("## Planning with Whetstone"), 1)
+
+    def test_an_install_without_the_builder_names_none_until_a_later_one_brings_it(self):
+        """This version's bundle from a catalog older than the builder: installed, then found already installed."""
+        h, rule = self.box.harness_by_hand(), PLAN_ASK[4]
+        (self.box.dir / "no-builder").touch()
+        for said in ("", "is already installed here."):
+            with self.subTest(said=said):
+                result = self.box.install(h, "--plan")
+                self.assertInstalled(result)
+                self.assertIn(said, result.stdout)
+                self.assertNotIn("build-story", result.stdout + (h / "AGENTS.md").read_text())
+                self.assertEqual(settings(h)["permissions"]["ask"], [each for each in PLAN_ASK if each != rule])
+        (self.box.dir / "no-builder").unlink()
+        (h / ".specify/bundle-records.json").write_text(
+            json.dumps({"bundles": [{"bundle_id": "whetstone-planner", "version": "0.1.0"}]}))
+        result = self.box.install(h, "--plan")
+        self.assertInstalled(result)
+        self.assertIn("/speckit-whetstone-build-story", result.stdout)
+        self.assertIn("## Building a story with Whetstone", (h / "AGENTS.md").read_text())
+        self.assertIn(rule, settings(h)["permissions"]["ask"])
+
+    def test_the_planner_bundle_installs_the_builder_and_the_review_does_not(self):
+        for bundle, has in (("whetstone-planner", True), ("whetstone", False)):
+            with self.subTest(bundle):
+                self.assertEqual("- id: whetstone-build\n" in BUNDLES[bundle].read_text(), has)
 
     def test_plan_inside_an_existing_harness_installs_there_without_cloning(self):
         h = self.box.harness_by_hand()

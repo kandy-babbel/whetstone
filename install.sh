@@ -7,8 +7,9 @@
 #   sh install.sh --plan --harness <repository> [dir]   # planning only, in a harness of your own
 #
 # Options:
-#   --plan          install Whetstone's planning (the whetstone-planner bundle) instead
-#                   of its review; it can share a repository or a harness with the review or not
+#   --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder
+#                   from the release after 0.11.1 on, instead of its review; it can share a
+#                   repository or a harness with the review or not
 #   --adr-folder P  with --plan: a folder of the repository that holds its ADRs, relative
 #                   to its root; repeat it for several (default: the folders already
 #                   configured, else docs/adr)
@@ -50,8 +51,9 @@ Installs Whetstone into a repository, or into a harness around a clone of one.
   sh install.sh --plan --harness <repository> [dir]   # planning only, in a harness of your own
 
 Options:
-  --plan          install Whetstone's planning (the whetstone-planner bundle) instead
-                  of its review; it can share a repository or a harness with the review or not
+  --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder
+                  from the release after 0.11.1 on, instead of its review; it can share a
+                  repository or a harness with the review or not
   --adr-folder P  with --plan: a folder of the repository that holds its ADRs, relative
                   to its root; repeat it for several (default: the folders already
                   configured, else docs/adr)
@@ -454,6 +456,10 @@ elif [ -n "$OLD" ]; then
 else
     specify bundle install "$BUNDLE" --version "$VERSION"
 fi
+# The builder came after the planner: a $VERSION installed, or in a catalog, from before it has
+# none. Its rule and what is said of it below come only with the extension itself.
+BUILDER=
+[ ! -f .specify/extensions/whetstone-build/scripts/build.py ] || BUILDER=1
 
 # config_set file key value: sets a key of a YAML config to a single-quoted string, so a
 # branch named like a number or a boolean (2024, on) is read as the string it is. The key's
@@ -613,8 +619,9 @@ fi
 # stays out of git: no checkout changes them, and the project's shared settings are left as
 # they are. Ask rules make Claude Code ask you before every direct specify workflow resume
 # (drive.py resume is not asked, but refuses a run paused at a gate) and, with --plan, every
-# planning verdict, every direct specify workflow run of a planning workflow and freeze sign;
-# no permission mode approves them on its own. With --plan, deny rules keep the Edit and
+# planning verdict, every direct specify workflow run of a planning workflow, every build.py
+# command where the builder is installed (it starts an agent that runs the repository's code, or
+# is your own decision) and freeze sign; no permission mode approves them on its own. With --plan, deny rules keep the Edit and
 # Write tools off the intent tier, the ADR folders, Spec Kit's and Whetstone's own files,
 # Claude Code's settings and the tool gate's own folder, and the tool gate's hook sends every
 # tool call that may change something to the Decision API, with your sessions' rules and
@@ -630,6 +637,7 @@ if [ "$PLAN" = 1 ]; then
         "Bash(specify workflow run whetstone-plan*)" \
         "Bash(specify workflow run whetstone-design*)" \
         "Bash(specify workflow resume *)" \
+        ${BUILDER:+"Bash(python3 -I -B .specify/extensions/whetstone-build/scripts/build.py *)"} \
         "Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)" \
         deny "Edit(./specs/intent/**)" "$@" "Edit(./.specify/scripts/**)" "Edit(./.specify/extensions/**)" \
         "Edit(./.specify/workflows/**)" "Edit(./.specify/presets/**)" "Edit(./.specify/templates/**)" \
@@ -662,6 +670,19 @@ signed the intent with `freeze sign`, design it with the
 The code under `repo/` is read-only: read it there, and never write, switch
 branches or commit in it. Never write `specs/intent/` or the ADR folders: a person
 writes those.
+EOF
+        fi
+        # A section of its own, so that an upgrade adds it to the AGENTS.md of an older install.
+        if [ -n "$BUILDER" ] && ! grep -qs 'speckit-whetstone-build-story' AGENTS.md; then
+            printf '\n' >> AGENTS.md
+            cat >> AGENTS.md <<'EOF'
+## Building a story with Whetstone
+
+When a person asks to build a story of a designed feature, use the
+`speckit-whetstone-build-story` skill (`/speckit-whetstone-build-story <feature> US1`).
+Its agent writes the code in a clone of its own, outside this harness: do not edit that
+clone. Only when the person asks, run the command its report gives as `bring`, which
+fetches the built branch into `repo/`. Never push it.
 EOF
         fi
     elif ! grep -qs 'speckit-whetstone-core-review' AGENTS.md; then
@@ -717,6 +738,7 @@ if [ "$PLAN" = 1 ]; then
     say "     it by their full paths: if you move the folder, or upgrade Whetstone, run this again."
     say "  4. In Claude Code, from $ROOT:  /speckit-whetstone-plan-scope #<issue>  (Linear: ABC-123)"
     say "     Once you have signed its intent:  /speckit-whetstone-plan-design <feature>"
+    [ -z "$BUILDER" ] || say "     Once you have committed its design:  /speckit-whetstone-build-story <feature> US1"
     exit 0
 fi
 

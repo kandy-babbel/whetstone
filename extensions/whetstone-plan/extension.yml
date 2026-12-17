@@ -17,6 +17,7 @@ provides:
   - name: whetstone-plan-config.yml
     template: whetstone-plan-config.template.yml
     description: The ADR folders of the repository the work is on, and when the tool gate stops a planning agent
+      or one of the builder's
   scripts:
   - name: drive
     file: scripts/drive.py
@@ -27,9 +28,10 @@ provides:
     - python
   - name: gate
     file: scripts/gate.py
-    description: the tool gate, run by the planning agents' hooks and by your own sessions' hook; for an agent, denies a
-      file-tool write outside its folder and asks the Decision API about each other call, granting it if allowed; in
-      your sessions, asks about each call but those that only read, and denies what is not allowed
+    description: the tool gate, run by the hooks of the planning agents, of the builder's two agents and of your own
+      sessions; for an agent, denies a file-tool write outside its folders and asks the Decision API about each other
+      call, granting it if allowed; in your sessions, asks about each call but those that only read, and denies what
+      is not allowed
     runtimes: *id001
   - name: preflight
     file: scripts/preflight.py

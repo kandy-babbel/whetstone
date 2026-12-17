@@ -308,16 +308,18 @@ def covered(scenarios: list[str], cites: dict[str, set[str]], built: dict[str, s
     return found
 
 
-def mount_paths(design: Path) -> list[str]:
-    """Each line of a design file, critiques aside, that writes a path from the harness, `repo/...`."""
+def mount_paths(design: Path, root: Path = Path()) -> list[str]:
+    """Each line of a design file, critiques aside, that writes a path from the harness, `repo/...`. A file is named
+    from `root`, the project or a copy of it."""
     found = []
     for path in sorted(design.rglob("*")) if design.is_dir() else []:
         if path.is_symlink() or not path.is_file() or path.relative_to(design).parts[0] == CRITIQUES:
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if _MOUNT_PATH.search(line):
-                found.append(f"`{path}` line {number} writes a path from the harness: `{line.strip()[:60]}`. Next "
-                             f"step: write it relative to the repository the work is on, without `{MOUNT}/`.")
+                found.append(f"`{path.relative_to(root)}` line {number} writes a path from the harness: "
+                             f"`{line.strip()[:60]}`. Next step: write it relative to the repository the work is on, "
+                             f"without `{MOUNT}/`.")
     return found
 
 

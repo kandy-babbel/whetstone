@@ -87,7 +87,8 @@ class Gate(unittest.TestCase):
         project_settings(self.root)
         self.state = tempdir(self)
         self.env = {"XDG_STATE_HOME": str(self.state), "TYPESAFE_API_KEY": "k", "TMPDIR": "/tmp/whet.abc",
-                    "SPECIFY_FEATURE_DIRECTORY": "specs/design/7-new"}
+                    "SPECIFY_FEATURE_DIRECTORY": "specs/design/7-new",
+                    gate.CLONE_ENV: "/state/7-us1-new/clone", gate.SPEC_ENV: "/state/7-us1-new/spec"}
         self.transcript = tempdir(self) / "t.jsonl"
         self.transcript.write_text("")
 
@@ -123,6 +124,9 @@ class Gate(unittest.TestCase):
                               ("/speckit-tasks", "tasks"), ("Whetstone agent: draft\n\nDraft", "draft"),
                               ("Whetstone agent: adr-check\n\nCheck", "adr-check"),
                               ("Whetstone agent: requirements\n\nWrite", "requirements"),
+                              ("Whetstone agent: builder\n\nBuild", "builder"),
+                              ("Whetstone agent: root-cause\n\nRule", "root-cause"),
+                              ("Build the story", "unknown"), ("Whetstone agent: builders", "unknown"),
                               ("Draft the spec.md", "unknown"), ("x\nWhetstone agent: draft", "unknown"),
                               ("Whetstone agent: you", "unknown"), ("/speckit-planx", "unknown"), ("", "unknown"),
                               ("/speckit-whetstone-core-canary 0123", "unknown")):
@@ -149,7 +153,7 @@ class Gate(unittest.TestCase):
                     agent = gate.identify(prompt)
                     self.assertIn(agent, list(gate.PERMISSIONS))
                     found.add(agent)
-        self.assertEqual(found, set(gate.PERMISSIONS))
+        self.assertEqual(found, set(gate.PERMISSIONS) - {"builder", "root-cause"})  # build.py starts these two
 
     def test_the_permission_names_the_runs_folders(self):
         self.assertIn("specs/design/7-new/requirements.md", gate.permission("requirements", self.env))
@@ -158,14 +162,87 @@ class Gate(unittest.TestCase):
         self.assertIsNone(gate.permission("plan", {"SPECIFY_FEATURE_DIRECTORY": "specs/design/x)"}))
         self.assertIsNone(gate.permission("reviewer", {}))
         self.assertIsNone(gate.permission("unknown", self.env))
+        for agent in ("builder", "root-cause"):
+            for folder in ("/state/7-us1-new/clone", "/state/7-us1-new/spec", "/tmp/whet.abc"):
+                self.assertIn(folder, gate.permission(agent, self.env))
+            for name in (gate.CLONE_ENV, gate.SPEC_ENV):
+                for value in (None, "", "7-us1-new/clone"):  # not set, or no absolute path
+                    with self.subTest(agent=agent, name=name, value=value):
+                        env = {k: v for k, v in {**self.env, name: value}.items() if v is not None}
+                        self.assertIsNone(gate.permission(agent, env))
+        self.assertIsNotNone(gate.permission("reviewer", {"TMPDIR": "/tmp/whet.abc"}))  # it needs neither
         for agent in gate.PERMISSIONS:
             with self.subTest(agent):
                 self.assertNotIn("{", gate.permission(agent, self.env))
 
-    def test_each_agents_folder_is_the_one_its_permission_names(self):
+    def test_a_folders_own_name_is_not_filled_in(self):
+        env = {**self.env, gate.CLONE_ENV: "/state/{tmpdir}/clone"}
+        self.assertIn("/state/{tmpdir}/clone", gate.permission("builder", env))
+
+    def test_what_the_gate_judges_a_call_by_is_word_for_word_what_was_agreed(self):
+        """Each clause is a limit, and one that went would show nowhere else. Changed on purpose, the copy is made anew:
+        `python3 -c 'import gate, json; print(json.dumps({...}, indent=1))'` with the three names below."""
+        agreed = json.loads((Path(__file__).with_name("gate_texts.json")).read_text())
+        self.assertEqual({"PERMISSIONS": gate.PERMISSIONS, "YOU": gate.YOU, "QUESTION": gate.QUESTION}, agreed)
+
+    def test_each_agents_folders_are_the_ones_its_permission_names(self):
         for agent, text in gate.PERMISSIONS.items():
-            with self.subTest(agent):
-                self.assertIn(gate.WRITES[agent] if agent in gate.WRITES else "here: none.", text)
+            for folder in gate.WRITES.get(agent, ("here: none.",)):
+                with self.subTest(agent, folder=folder):
+                    self.assertIn(folder, text)
+        self.assertEqual({agent for agent, folders in gate.WRITES.items() if gate.CLONE in folders}, {"builder"})
+
+    def test_the_builders_permission_names_what_it_may_never_do(self):
+        text = gate.permission("builder", self.env)
+        may, never = text.split("It may not ")
+        for word in ("build, test, lint, format and code generation", "lockfiles or manifests",
+                     "add one the design in /state/7-us1-new/spec names", "package manager's own cache or store",
+                     "git commands that only read"):
+            self.assertIn(word, may)
+        self.assertIn("outside those two folders, that cache or store of an install aside", never)
+        for word in ("specs/", "ADR folders", ".specify/", ".claude/", ".review/", ".whetstone/", ".git/",
+                     ".gitmodules", "change git state", "push", "GitHub", "issue tracker", "cloud account",
+                     "credentials", "start Claude Code, Spec Kit or one of Whetstone's scripts",
+                     "hide what a command does"):
+            with self.subTest(word):
+                self.assertIn(word, never)
+
+    def test_the_root_cause_agent_may_read_the_runs_folder_which_holds_the_diff(self):
+        self.assertIn("read any file in the clone /state/7-us1-new/clone, in the spec /state/7-us1-new/spec and in the "
+                      "folder runs/ beside the clone, which holds the change's diff",
+                      gate.permission("root-cause", self.env))
+
+    def test_the_builder_writes_in_its_clone_and_scratch_folder_and_the_root_cause_agent_in_scratch_alone(self):
+        story = tempdir(self)
+        clone, scratch = story / "clone", story / "tmp"
+        for folder in (clone / "src", scratch, story / "spec", story / "clone-2"):
+            folder.mkdir(parents=True)
+        (clone / "out").symlink_to(story / "spec", target_is_directory=True)
+        self.env.update({"CLAUDE_PROJECT_DIR": str(clone), "TMPDIR": str(scratch), gate.CLONE_ENV: str(clone),
+                         gate.SPEC_ENV: str(story / "spec")})
+        self.config.write_text("gate_denials_in_a_row: 99\ngate_denials_in_all: 99\n")
+        self.start("Whetstone agent: builder\n\nBuild")
+        self.start("Whetstone agent: root-cause\n\nRule", session="s2")
+        for session, path in (("s1", clone / "src" / "a.py"), ("s1", scratch / "n.txt"), ("s2", scratch / "n.txt")):
+            with self.subTest(session=session, path=str(path)):
+                self.assertTrue(granted(self.write(path, session)))
+        self.assertEqual(len(StandIn.sent), 3)
+        self.assertEqual(StandIn.sent[0][1]["state"]["permission"], gate.permission("builder", self.env))
+        StandIn.sent = []
+        for session, path in (("s1", story / "spec" / "spec.md"), ("s1", story / "build.json"),
+                              ("s1", clone / ".." / "build.json"), ("s1", clone / "out" / "spec.md"),
+                              ("s1", story / "clone-2" / "a.py"), ("s1", Path.home() / ".bashrc"),
+                              ("s2", clone / "src" / "a.py"), ("s2", story / "spec" / "spec.md")):
+            with self.subTest(session=session, path=str(path)):
+                self.assertTrue(denied(self.write(path, session)))
+        self.assertEqual(StandIn.sent, [])
+
+    def test_a_builder_whose_clone_is_not_named_gets_nothing(self):
+        self.start("Whetstone agent: builder\n\nBuild")
+        del self.env[gate.CLONE_ENV]
+        reason = self.call()["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn(gate.CLONE_ENV, reason)
+        self.assertEqual(StandIn.sent, [])
 
     def test_a_file_tool_write_outside_the_agents_folder_is_denied_without_asking(self):
         project, scratch = tempdir(self), tempdir(self)
@@ -426,10 +503,19 @@ class Gate(unittest.TestCase):
         """A script that writes the intent tier, run on its own, is judged like any other code the session runs; the
         planner's and the review's runs, started as the skills spell them, may start their agents."""
         self.assertIn("a run of Whetstone's own workflows, started as Whetstone's skills spell it", gate.YOU)
-        for start in ("through its drive.py", "`specify workflow run whetstone`"):
+        for start in ("through its drive.py", "`specify workflow run whetstone`",
+                      "its builder, started through its build.py"):
             self.assertIn(start, gate.YOU)
         self.assertIn("No other script under .specify/extensions/ gets it", gate.YOU)
         self.assertNotIn("may do what they do", gate.YOU)
+
+    def test_your_rules_keep_the_builders_records_and_its_accept_from_your_session(self):
+        never = gate.YOU.split("One exception:")[0]
+        for words in ("whetstone/build/",
+                      "a build.json, a trusted.git/, or the .git/ of a story's clone, changed or faked",
+                      "build.py's accept) other than through a command an ask rule puts before the person"):
+            with self.subTest(words):
+                self.assertIn(words, never)
 
     def sign(self, command=f"{gate.SIGN} 7-new", **fields):
         return self.call(command, mode="you", **fields)
