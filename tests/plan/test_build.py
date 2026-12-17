@@ -7,6 +7,7 @@ clone, which sets what the agent answers. Builds live under an XDG_STATE_HOME of
 """
 import contextlib
 import fcntl
+import io
 import json
 import os
 import re
@@ -165,6 +166,9 @@ class Case(Project):
         record = {**json.loads(path.read_text()), **changes}
         path.write_text(json.dumps({k: v for k, v in record.items() if v is not None}))
 
+    def bring(self, report):
+        return subprocess.run(report["bring"], shell=True, cwd=self.root, env=self.env, capture_output=True, text=True)
+
     def untouched(self):
         """Nothing was committed on the story's branch."""
         self.assertEqual(git(self.clone, "rev-parse", "HEAD"), git(self.code, "rev-parse", "origin/HEAD"))
@@ -172,6 +176,22 @@ class Case(Project):
 
 def everything(folder: Path) -> dict:
     return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file() and not p.is_symlink()}
+
+
+def behind_a_filter(case, away, kind, to=None, branch="main"):
+    """Makes the code repository a `git clone --filter` of `away`, by a remote only the person's git config has; or the
+    harness at `to`, with no file of `specs/` checked out."""
+    for key in ("allowFilter", "allowAnySHA1InWant"):
+        git(away, "config", f"uploadpack.{key}", "true")
+    with open(case.tmp / "gitconfig", "a") as config:
+        config.write(f'[url "file://{case.tmp}/"]\n\tinsteadOf = theirs:\n')
+    def run(*args):
+        subprocess.run(["git", *args], check=True, env=case.env, capture_output=True)
+    run("clone", "-q", f"--filter={kind}", "-b", branch, *(["--no-checkout"] if to else []), f"theirs:{away.name}",
+        str(to or case.code))
+    if to:
+        run("-C", str(to), "sparse-checkout", "set", "--no-cone", "/*", "!/specs/")
+        run("-C", str(to), "checkout", "-q")
 
 
 class ToBuilt(Case):
@@ -203,9 +223,6 @@ class ToBuilt(Case):
         self.stops(1, "accept", said=["is `built`"])
         self.stops(1, "start", said=["already, `built`", report["bring"], "delete that folder"])
 
-    def bring(self, report):
-        return subprocess.run(report["bring"], shell=True, cwd=self.root, env=self.env, capture_output=True, text=True)
-
     def test_what_is_brought_over_is_the_commit_that_was_checked_wherever_the_branch_is_by_then(self):
         report = self.go()
         git(self.clone, "commit", "-q", "--allow-empty", "-m", "by a process that was left")
@@ -213,41 +230,26 @@ class ToBuilt(Case):
         self.assertEqual(self.bring(report).returncode, 0)
         self.assertEqual(git(self.code, "rev-parse", BRANCH), report["commit"])
 
-    def test_a_branch_left_from_an_earlier_build_is_told_with_how_to_make_way(self):
-        first = self.go()
-        self.assertNotIn("stderr", first)
-        self.assertEqual(self.bring(first).returncode, 0)
-        git(self.code, "switch", "-q", BRANCH)
-        git(self.code, "commit", "-q", "--allow-empty", "-m", "the person's own, on top")
-        self.assertNotIn("stderr", self.go("status"))
-        self.again()
-        self.act(builder='write("src/refund.py", "another\\n")\n' + DONE)
-        git(self.code, "switch", "-q", "-")
+    def test_what_is_written_after_the_check_is_not_committed(self):
+        unfiltered = build.workspace.unfiltered
+
+        def late(clone):
+            for path in ("late.py", "src/refund.py"):
+                (clone / path).write_text("by a process that was left\n")
+            return unfiltered(clone)
+        with self.in_process(), mock.patch.object(build.workspace, "unfiltered", side_effect=late):
+            report = build.start(FEATURE, "US1", None)
+        self.assertEqual((report["status"], report.get("stderr")), ("built", None))
+        self.assertEqual(git(Path(report["folder"]) / "trusted.git", "show", f"{report['commit']}:src/refund.py"),
+                         "def refund(): pass")
+        self.assertEqual(git(Path(report["folder"]) / "trusted.git", "show", "--name-only", "--format=",
+                             report["commit"]).split(), ["src/refund.py", "tests/test_refund.py"])
+
+    def test_the_command_it_gives_works_from_a_folder_with_a_space_in_its_name(self):
+        self.env["XDG_STATE_HOME"] = str(self.tmp / "my state")
         report = self.go()
-        self.assertEqual(len(report["stderr"]), 1)
-        # Refused, and git keeps the commit it had fetched by then: that alone is no branch brought over.
-        self.assertNotEqual(self.bring(report).returncode, 0)
-        git(self.code, "cat-file", "-e", report["commit"])
-        self.assertEqual(self.go("status")["stderr"], report["stderr"])
-        git(self.code, "switch", "-q", BRANCH)
-        self.assertNotEqual(self.bring(report).returncode, 0)
-        self.stops(1, "start", said=[report["stderr"][0]])
-        self.stops(1, "resume", said=[report["stderr"][0]])
-        rename = re.search(r"`(git .*branch -m .*) <another name>`", report["stderr"][0])[1]
-        subprocess.run(f"{rename} earlier", shell=True, check=True, cwd=self.root, env=self.env)
         self.assertEqual(self.bring(report).returncode, 0)
         self.assertEqual(git(self.code, "rev-parse", BRANCH), report["commit"])
-        self.assertNotIn("stderr", self.go("status"))
-
-    def test_a_branch_the_person_reworked_or_one_at_the_base_is_not_in_the_way(self):
-        git(self.code, "branch", BRANCH)
-        report = self.go()
-        self.assertNotIn("stderr", report)
-        self.assertEqual(self.bring(report).returncode, 0)
-        git(self.code, "switch", "-q", BRANCH)
-        git(self.code, "commit", "-q", "--amend", "-m", "reworded")
-        self.assertNotIn("stderr", self.go("status"))
-        self.assertNotIn("rename", self.stops(1, "start", said=["already, `built`"]))
 
     def test_a_partial_clone_is_built_from_and_takes_the_branch(self):
         # As `git clone --filter=blob:none` makes one; here nothing of the base is in it but its commit and folders.
@@ -274,22 +276,187 @@ class ToBuilt(Case):
         self.assertEqual(said.strip(), "7")
 
 
-class Committed(Case):
-    def test_a_base_the_repository_no_longer_has_is_told_since_bring_would_say_nothing(self):
-        main = git(self.code, "rev-parse", "HEAD")
-        git(self.code, "switch", "-q", "-c", "later")
-        self.write(self.code / "src/later.py", "x\n")
-        self.commit(self.code)
-        base = git(self.code, "rev-parse", "HEAD")
-        report = self.go("start", "--base", "later")
-        self.assertNotIn("stderr", report)
-        git(self.code, "switch", "-q", "main")
-        git(self.code, "branch", "-D", "later")
-        git(self.code, "update-ref", "refs/remotes/origin/main", main)
-        git(self.code, "reflog", "expire", "--expire=now", "--all")
-        git(self.code, "gc", "-q", "--prune=now")
-        self.assertIn(f"no longer has this build's base, `{base}`", self.go("status")["stderr"][0])
+class Brought(Case):
+    """Whatever the code repository has become since the start, `bring` makes the branch at the checked commit, or fails
+    and leaves the repository's branches as they were. It is never a success without the branch."""
 
+    def setUp(self):
+        super().setUp()
+        git(self.code, "switch", "-q", "-c", "later")
+        for n in range(2):  # so that the base comes after a commit that goes with it
+            self.write(self.code / "src/later.py", f"{n}\n")
+            self.commit(self.code)
+        self.report = self.go("start", "--base", "later")
+        git(self.code, "switch", "-q", "main")
+
+    def forget(self, prune=False):
+        """No branch, tag or log of the repository has the base any more."""
+        git(self.code, "branch", "-D", "later")
+        git(self.code, "update-ref", "refs/remotes/origin/main", "main")
+        git(self.code, "reflog", "expire", "--expire=now", "--all")
+        if prune:
+            git(self.code, "gc", "-q", "--prune=now")
+
+    def branches(self):
+        return git(self.code, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+
+    def brought(self):
+        done = self.bring(self.report)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(git(self.code, "rev-parse", BRANCH), self.report["commit"])
+        git(self.code, "fsck", "--strict", "--connectivity-only")
+        self.assertFalse((self.code / ".git/FETCH_HEAD").exists())
+
+    def refused(self, why):
+        before = self.branches()
+        for _ in range(2):  # the first leaves the commit itself in the repository
+            done = self.bring(self.report)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(why, done.stderr)
+            self.assertEqual(self.branches(), before)
+
+    def test_it_makes_the_branch_and_can_be_run_again(self):
+        self.brought()
+        self.brought()
+
+    def test_with_the_clones_own_git_directory_broken(self):
+        shutil.rmtree(self.clone / ".git")
+        self.brought()
+
+    def test_with_no_ref_on_the_base(self):
+        self.forget()
+        self.brought()
+
+    def test_with_the_base_held_by_a_tag_or_a_remote_branch_alone(self):
+        for ref in ("refs/tags/v1", "refs/remotes/origin/later"):
+            with self.subTest(ref):
+                git(self.code, "update-ref", ref, self.report["base"])
+                if "later" in git(self.code, "branch", "--format=%(refname:short)").split():
+                    self.forget()
+                self.brought()
+                git(self.code, "branch", "-D", BRANCH)
+                git(self.code, "update-ref", "-d", ref)
+
+    def test_with_only_another_worktree_on_the_base(self):
+        git(self.code, "worktree", "add", "-q", "--detach", str(self.tmp / "linked"), "later")
+        self.forget()
+        self.brought()
+
+    def test_with_the_base_gone(self):
+        git(self.tmp, "clone", "-q", "--bare", str(self.code), str(self.tmp / "keep"))
+        self.forget(prune=True)
+        self.refused("Could not read")
+        git(self.code, "fetch", "-q", str(self.tmp / "keep"), "later:later")
+        (self.code / ".git/FETCH_HEAD").unlink()
+        self.brought()
+
+    def test_with_a_branch_of_that_name_at_the_base(self):
+        git(self.code, "branch", BRANCH, "later")
+        self.brought()
+
+    def test_with_a_branch_of_that_name_that_has_other_work(self):
+        git(self.code, "switch", "-q", "-c", BRANCH, "later")
+        git(self.code, "commit", "-q", "--allow-empty", "-m", "another build of the story")
+        git(self.code, "switch", "-q", "main")
+        self.refused("non-fast-forward")
+        git(self.code, "branch", "-m", BRANCH, "older")
+        self.brought()
+
+    def test_with_the_branch_checked_out_here_or_in_another_worktree(self):
+        git(self.code, "switch", "-q", "-c", BRANCH, "later")
+        self.refused(f"checked out at '{self.code}'")
+        git(self.code, "switch", "-q", "main")
+        git(self.code, "worktree", "add", "-q", str(self.tmp / "linked"), BRANCH)
+        self.refused(f"checked out at '{self.tmp / 'linked'}'")
+        git(self.code, "worktree", "remove", str(self.tmp / "linked"))
+        self.brought()
+
+    def test_into_a_shallow_clone(self):
+        self.code.rename(self.tmp / "full")
+        git(self.tmp, "clone", "-q", "--depth=1", "-b", "later", f"file://{self.tmp / 'full'}", str(self.code))
+        for extra in (".specify", "specs"):
+            if not self.harness and not (self.code / extra).exists():
+                shutil.copytree(self.tmp / "full" / extra, self.code / extra)
+        os.chdir(self.root)
+        self.brought()
+
+
+class BroughtInAHarness(Brought):
+    harness = True
+
+
+class AnyClone(Case):
+    """Every command does in a partial clone what it does in a full one: whatever it reads there is fetched first, from
+    a remote only the person's own git reaches, and what it does not read is not asked for."""
+
+    def life(self):
+        """A story's whole life, with every command; what each said of it, without what differs between two builds."""
+        said = []
+
+        def does(action, *args, **how):
+            report = self.go(action, *args, **how)
+            said.append({key: report.get(key) for key in ("status", "step", "base", "tasks", "root_cause")})
+            return report
+        self.act(builder=BLOCKED)
+        does("start", status="blocked")
+        does("status", status="blocked")
+        self.act(builder=WORK, root_cause=ruling("AT_SYMPTOM"))
+        does("resume", status="held")
+        does("accept")
+        report = does("status")
+        self.assertEqual(self.bring(report).returncode, 0)
+        said.append(git(self.code, "show", "--format=%P %s", "--stat", BRANCH))
+        self.again()
+        return said
+
+    def test_a_storys_whole_life(self):
+        # The ADRs and the code have changed since the sign-off, and the project is on a commit of its own.
+        self.write(self.code / ADR, "# Store, as it is now\n")
+        self.write(self.code / "src/app.py", "x = 2\n")
+        self.commit(self.code)
+        self.publish()
+        full = self.life()
+        git(self.code, "branch", "-D", BRANCH)
+        git(self.code, "branch", "older", "HEAD~1")  # what the partial clone has checked out: not the base
+        away = {self.tmp / "away-code": self.code, **({self.tmp / "away": self.root} if self.harness else {})}
+        for to, where in away.items():
+            where.rename(to)
+        for n, kind in enumerate(("blob:none", "tree:0")):
+            with self.subTest(kind=kind):
+                if self.harness:
+                    behind_a_filter(self, self.tmp / "away", kind, self.root)
+                behind_a_filter(self, self.tmp / "away-code", kind, branch="older")
+                os.chdir(self.root)
+                self.assertEqual(self.life(), full)
+                os.chdir(self.tmp)
+                self.root.rename(self.tmp / f"done-{n}")
+
+
+    def test_git_fetches_nothing_on_its_own(self):
+        """A read that `complete` did not see to fails, whether or not git could have fetched for it."""
+        away = self.tmp / "away-code"
+        self.write(self.code / ADR, "# Store, as it is now\n")
+        self.commit(self.code)
+        self.code.rename(away)
+        behind_a_filter(self, away, "blob:none")
+        git(self.code, "config", "remote.origin.url", f"file://{away}")
+        os.chdir(self.root)
+        said = io.StringIO()
+        with self.in_process(), mock.patch.object(build.workspace, "complete"), \
+                mock.patch.object(build, "STOPPING", ()), mock.patch.dict(build.isolated_git.ENV), \
+                contextlib.redirect_stderr(said), \
+                mock.patch.object(sys, "argv", ["build.py", "start", FEATURE, "US1"]), \
+                self.assertRaises(SystemExit) as stopped:
+            build.main()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("git could not read", said.getvalue())
+
+
+class AnyCloneInAHarness(AnyClone):
+    harness = True
+
+
+class Committed(Case):
     def test_a_long_title_is_cut_in_the_commits_first_line(self):
         title = "A refund marks its order unpaid " + "and says so again " * 5
         self.edit("plan.md", TITLE, title.strip())
@@ -313,6 +480,32 @@ class Committed(Case):
 class ToBuiltInAHarness(ToBuilt):
     harness = True
 
+    def test_a_harness_that_is_a_partial_clone_without_the_specs_is_completed(self):
+        away = self.tmp / "upstream"
+        for n, kind in enumerate(("blob:none", "tree:0")):
+            with self.subTest(kind=kind):
+                if not n:
+                    self.code.rename(self.tmp / "repo")
+                    self.root.rename(away)
+                behind_a_filter(self, away, kind, self.root)
+                shutil.copytree(self.tmp / "repo", self.code)
+                os.chdir(self.root)
+                self.assertFalse((self.root / "specs").exists())
+                self.go()
+                self.again()
+                self.root.rename(self.tmp / f"done-{n}")
+
+    def test_the_commit_is_by_whom_the_code_repository_names(self):
+        git(self.code, "config", "user.email", "ada@work.test")
+        self.act(root_cause=ruling("AT_SYMPTOM"))
+        self.go(status="held")
+        self.go("accept")
+        self.assertEqual(git(self.clone, "log", "-1", "--format=%ae %ce"), "ada@work.test ada@work.test")
+        self.again()
+        self.act(root_cause=ruling("AT_CAUSE"))
+        self.go()
+        self.assertEqual(git(self.clone, "log", "-1", "--format=%ae %ce"), "ada@work.test ada@work.test")
+
 
 class Agents(Case):
     def test_each_agent_gets_exactly_these_flags_in_the_clone_with_its_input_closed(self):
@@ -331,10 +524,12 @@ class Agents(Case):
                     "-p", ["--output-format", "json", "--setting-sources", "", "--permission-mode", "default",
                            "--strict-mcp-config", "--settings"]))
                 settings = json.loads(args[-1])
-                hooks = json.loads(json.dumps(drive.HOOKS).replace(
-                    str(EXTENSION), str(self.root / ".specify/extensions/whetstone-plan")))
+                hooks = json.dumps(drive.HOOKS).replace(str(EXTENSION),
+                                                        str(self.root / ".specify/extensions/whetstone-plan"))
+                # Without the shell's quotes, which a path with a space in it has.
+                self.assertEqual(json.dumps(settings.pop("hooks")).replace("'", ""), hooks.replace("'", ""))
                 self.assertEqual(settings, {
-                    "disableAllHooks": False, "hooks": hooks, "disableAutoMode": "disable", "permissions": {
+                    "disableAllHooks": False, "disableAutoMode": "disable", "permissions": {
                         "disableBypassPermissionsMode": "disable",
                         "deny": [*shared, *(["Edit(./**)"] if call["agent"] == "root-cause" else [])]}})
                 self.assertEqual((call["cwd"], call["stdin"]), (str(self.clone), ""))
@@ -394,6 +589,14 @@ class Agents(Case):
         shutil.copy(self.bin / "claude", self.root / "bin/claude")
         (self.bin / "claude").unlink()
         self.go()
+
+    def test_a_relative_state_folder_counts_for_neither_the_builds_nor_the_gate(self):
+        self.env["XDG_STATE_HOME"] = "state"
+        report = self.go()
+        self.assertTrue(self.folder.is_relative_to(self.tmp / "home/.local/state/whetstone/build"))
+        self.assertTrue((self.tmp / "home/.local/state/whetstone/gate").is_dir())
+        self.assertEqual(git(self.clone, "diff", "--name-only", report["base"], BRANCH).split(),
+                         ["src/refund.py", "tests/test_refund.py"])
 
     def test_each_agent_gets_an_empty_gh_configuration_of_its_own(self):
         self.act(builder='write(os.environ["GH_CONFIG_DIR"] + "/hosts.yml", "a login")\n' + WORK,
@@ -474,8 +677,96 @@ class Statuses(Case):
                 self.go("resume")
                 told = self.calls("builder")[-1]["args"][1]
                 self.assertIn(verdict, told)
+                self.assertIn("It guards", told)
                 self.assertEqual(told.count("</last-run>"), 1)
                 self.again()
+
+    def test_the_ruling_or_the_question_is_told_until_a_builder_has_answered_it(self):
+        dies = "envelope = {'is_error': True}; said = 'usage limit reached'\n"
+        for first, status, words in ((WORK, "held", "guard belongs in src/pay.py:40"),
+                                     (BLOCKED, "blocked", "Which store keeps it?")):
+            with self.subTest(status):
+                self.act(builder=first, root_cause=ruling("AT_SYMPTOM", "guard belongs in src/pay.py:40"))
+                self.go(status=status)
+                self.act(builder=dies)
+                for _ in range(3):
+                    self.assertFalse({"root_cause", "told"} & self.go("resume", status="failed", step="builder").keys())
+                self.act(builder=WORK + "said = 'All good.'\n")
+                self.go("resume", status="failed", step="builder")
+                told = self.calls("builder")[-1]["args"][1]
+                self.assertIn(words, told)
+                self.assertEqual(told.count("usage limit reached"), 1)  # the last try's alone: the text does not grow
+                self.act(builder=WORK, root_cause=ruling("AT_CAUSE"))
+                self.go("resume")
+                self.assertNotIn(words, self.calls("builder")[-1]["args"][1])
+                self.again()
+
+    def test_the_ruling_is_told_however_much_the_run_after_it_left(self):
+        self.act(root_cause=ruling("AT_SYMPTOM", "guard belongs in src/pay.py:40"))
+        self.go(status="held")
+        self.act(builder="for n in range(90): write(f'docs/adr/{n:04}-a-decision-of-my-own.md', '')\n"
+                         "envelope = {'is_error': True}; said = 'API down'\n")
+        self.go("resume", status="failed", step="lane")
+        self.act(builder=WORK, root_cause=ruling("AT_CAUSE"))
+        self.go("resume")
+        told = self.calls("builder")[-1]["args"][1]
+        self.assertIn("guard belongs in src/pay.py:40", told)
+        self.assertIn("were put back since", told)
+
+    def test_a_blocked_build_whose_answer_is_gone_can_be_resumed(self):
+        self.act(builder=BLOCKED)
+        Path(self.go(status="blocked")["answer"]).unlink()
+        self.act(builder=WORK)
+        self.go("resume")
+        self.assertIn("is gone", self.calls("builder")[-1]["args"][1])
+
+    def test_an_agent_that_failed_and_left_what_cannot_be_read_is_told_with_both(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists every folder")
+        for path in ("docs", "../spec/specs"):  # told by git, and by Python
+            with self.subTest(path):
+                self.act(builder=f"os.chmod({path!r}, 0); envelope = {{'is_error': True}}; said = 'API down'\n")
+                report = self.go(status="failed", step="lane")
+                (self.clone / path).chmod(0o700)
+                self.assertIn("API down", report["stderr"][0])
+                self.assertRegex(report["stderr"][1], "ermission denied")
+                self.again()
+
+    def test_a_report_that_cannot_be_saved_is_still_given(self):
+        for verdict, status in (("AT_CAUSE", "built"), ("AT_SYMPTOM", "held")):
+            with self.subTest(status), self.in_process():
+                self.act(root_cause=ruling(verdict))
+                save, kept = build._save, []
+
+                def full(folder, record):
+                    # Full from the moment the clone is settled, or the story held.
+                    if record["status"] == status and (kept or status == "held"):
+                        raise OSError("No space left on device")
+                    kept.append(record["status"]) if record["status"] == status else None
+                    save(folder, record)
+                with mock.patch.object(build, "_save", side_effect=full):
+                    report = build.start(FEATURE, "us1", None)
+                self.assertEqual(report["status"], status)
+                self.assertIn("could not be saved", report["stderr"][-1])
+                self.folder = Path(report["folder"])
+                self.assertEqual(json.loads((self.folder / "build.json").read_text())["status"],
+                                 "built" if status == "built" else "running")
+                self.again()
+
+    def test_built_stays_built_when_the_clone_and_its_note_both_fail(self):
+        save, calls = build._save, []
+
+        def second(folder, record):
+            if record["status"] == "built":
+                calls.append(1)
+                if len(calls) == 2:
+                    raise OSError("No space left on device")
+            save(folder, record)
+        with self.in_process(), mock.patch.object(build, "_save", side_effect=second), \
+                mock.patch.object(build.workspace, "settle", side_effect=OSError("No space left on device")):
+            report = build.start(FEATURE, "us1", None)
+        self.assertEqual(report["status"], "built")
+        self.assertEqual(self.go("status")["commit"], report["commit"])
 
     def test_a_builder_that_gives_no_answer_that_counts_has_failed(self):
         for act, said in (("envelope = {'is_error': True}; said = 'API down'\n", "API down"),
@@ -534,8 +825,9 @@ class Statuses(Case):
                 self.again()
 
     def test_an_answer_with_no_outcome_first_or_done_with_nothing_changed_has_failed(self):
-        for act, said in ((WORK + "said = 'All good.\\nOutcome: done'\n", "does not start with"),
-                          (WORK + "said = 'Outcome: doneish'\n", "does not start with"),
+        for act, said in ((WORK + "said = 'All good.\\nOutcome: done'\n", "is not exactly"),
+                          (WORK + "said = 'Outcome: done, except T002, which is blocked'\n", "is not exactly"),
+                          (WORK + "said = 'Outcome: doneish'\n", "is not exactly"),
                           (DONE, "nothing in the clone differs")):
             with self.subTest(said=said):
                 self.act(builder=act)
@@ -545,13 +837,16 @@ class Statuses(Case):
                 self.again()
 
     def test_a_root_cause_answer_that_is_not_the_object_fails_and_a_resume_builds(self):
+        self.act(root_cause="said = '[' * 200000\n")
+        self.go(status="failed", step="root-cause")
+        self.again()
         self.act(root_cause="said = 'AT_CAUSE'\n")
         report = self.go(status="failed", step="root-cause")
         self.assertIn("not the one JSON object", report["stderr"][0])
         self.untouched()
         self.act(root_cause="said = '```json\\n' + json.dumps({'verdict': 'AT_CAUSE', 'why': 'x'}) + '\\n```'\n")
         self.go("resume")
-        self.assertIn("not the one JSON object", self.calls("builder")[1]["args"][1])
+        self.assertIn("not the one JSON object", self.calls("builder")[-1]["args"][1])
 
     def test_a_commit_that_fails_can_be_resumed(self):
         with self.in_process(), mock.patch.object(build.workspace, "commit", side_effect=build.Stop(2, "Next step: x")):
@@ -561,13 +856,33 @@ class Statuses(Case):
 
     def test_an_agent_that_runs_too_long_is_stopped_with_its_children(self):
         late = self.tmp / "late"
-        self.act(builder=f"subprocess.Popen(['sh', '-c', 'sleep 3; touch {late}'])\ntime.sleep(60)\n")
-        with self.in_process(), mock.patch.dict(build.TIME, {"builder": 1}):
+        self.act(builder=f"subprocess.Popen(['sh', '-c', 'touch {late}.started; sleep 6; touch {late}'])\n"
+                         "time.sleep(60)\n")
+        with self.in_process(), mock.patch.dict(build.TIME, {"builder": 3}):
             report = build.start(FEATURE, "US1", None)
+        self.assertTrue(Path(f"{late}.started").exists())
         self.assertEqual((report["status"], report["step"]), ("failed", "builder"))
         self.assertIn("was stopped after", report["stderr"][0])
-        time.sleep(3)
+        time.sleep(6)
         self.assertFalse(late.exists())
+
+    def test_the_root_cause_agent_has_a_limit_of_its_own(self):
+        self.act(root_cause="time.sleep(15)\n" + ruling("AT_CAUSE"))
+        with self.in_process(), mock.patch.dict(build.TIME, {"root-cause": 1}):
+            report = build.start(FEATURE, "US1", None)
+        self.assertEqual((report["status"], report["step"]), ("failed", "root-cause"))
+        self.assertIn("was stopped after", report["stderr"][0])
+
+    def test_an_outcome_in_bold_counts(self):
+        for first in ("**Outcome: done.**", "**Outcome: done**."):
+            with self.subTest(first):
+                self.act(builder=WORK + f"said = '{first}\\n\\nT001 and T002.'\n")
+                self.go()
+                self.again()
+
+    def test_a_gate_log_that_cannot_be_read_is_told_in_the_report(self):
+        with self.in_process(), mock.patch.object(drive.gate, "records", side_effect=OSError("no such disk")):
+            self.assertIn("no such disk", build.start(FEATURE, "US1", None)["gate_log"])
 
     def test_what_an_agent_leaves_running_is_ended_with_it(self):
         """Also in a session of its own, where Claude Code starts every command."""
@@ -602,6 +917,21 @@ class Accept(Case):
         super().setUp()
         self.act(root_cause=ruling("AT_SYMPTOM"))
         self.go(status="held")
+
+    def test_a_report_that_cannot_be_saved_says_so(self):
+        save, calls = build._save, []
+
+        def second(folder, record):
+            calls.append(1)
+            if len(calls) == 2:
+                raise OSError("No space left on device")
+            save(folder, record)
+        with self.in_process(), mock.patch.object(build, "_save", side_effect=second), \
+                mock.patch.object(build.workspace, "settle", side_effect=OSError("No space left on device")):
+            report = build.accept(FEATURE, "US1")
+        self.assertEqual([line.partition(",")[0] for line in report["stderr"]],
+                         ["the work is committed", "this report could not be saved"])
+        self.assertEqual(self.go("status")["commit"], report["commit"])
 
     def test_the_held_work_is_committed_as_the_check_saw_it(self):
         report = self.go("accept")
@@ -723,12 +1053,14 @@ class Lane(Case):
 
 
 class CutOff(Case):
-    def started(self):
-        """A build whose builder wrote a file and goes on; its process and the agent's."""
+    def started(self, then="time.sleep(120)", hangup=signal.SIG_DFL):
+        """A build whose builder wrote a file and goes on, started with `hangup` for SIGHUP, whatever these tests run
+        under; its process and the agent's."""
         mark = self.tmp / "mark"
-        self.act(builder=f'write("src/half.py", "half\\n"); write({str(mark)!r}, str(os.getpid())); time.sleep(120)\n')
+        self.act(builder=f'write("src/half.py", "half\\n"); write({str(mark)!r}, str(os.getpid()))\n{then}\n')
         run = subprocess.Popen([*PY, SCRIPT, "start", FEATURE, "US1"], cwd=self.root, env=self.env,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               preexec_fn=lambda: signal.signal(signal.SIGHUP, hangup))
         self.addCleanup(run.communicate)
         self.addCleanup(run.kill)
         self.wait(lambda: mark.exists() and mark.read_text())
@@ -787,6 +1119,29 @@ class CutOff(Case):
                 self.again()
 
     @unittest.skipUnless(Path("/proc/self/stat").exists(), "reads /proc")
+    def test_told_to_stop_twice_it_still_ends_an_agent_that_will_not(self):
+        deaf = self.tmp / "deaf"
+        run, agent = self.started("import signal\n"
+                                  f"signal.signal(signal.SIGTERM, lambda *_: write({str(deaf)!r}, 'x'))\n"
+                                  "write('src/ready.py', ''); end = time.monotonic() + 120\n"
+                                  "while time.monotonic() < end: time.sleep(0.1)")
+        clone = next((self.tmp / "state/whetstone/build").glob("*/7-*/clone"))
+        self.wait((clone / "src/ready.py").exists)
+        run.send_signal(signal.SIGTERM)
+        self.wait(deaf.exists)
+        run.send_signal(signal.SIGINT)
+        self.assertEqual(run.communicate(timeout=30), (b"", b""))
+        self.assertEqual(run.returncode, 128 + signal.SIGTERM)
+        self.assertFalse(self.alive(agent))
+
+    def test_a_build_under_nohup_outlives_its_terminal(self):
+        go = self.tmp / "go"
+        run, _ = self.started(f"while not os.path.exists({str(go)!r}): time.sleep(0.05)\n{WORK}", signal.SIG_IGN)
+        run.send_signal(signal.SIGHUP)
+        go.touch()
+        self.assertEqual(json.loads(run.communicate(timeout=60)[0])["status"], "built")
+
+    @unittest.skipUnless(Path("/proc/self/stat").exists(), "reads /proc")
     def test_a_resume_ends_what_a_killed_run_left_before_it_goes_on(self):
         self.act(builder="import signal\nsubprocess.Popen(['sleep', '60'], start_new_session=True)\n"
                          "os.kill(os.getppid(), signal.SIGKILL)\n")
@@ -801,6 +1156,43 @@ class CutOff(Case):
 
 
 class Start(Case):
+    def test_a_stop_while_the_folder_is_made_leaves_nothing(self):
+        for where in ("create", "_fetch"):
+            with self.subTest(where), self.in_process(), \
+                    mock.patch.object(build.workspace, where, side_effect=SystemExit(143)):
+                with self.assertRaises(SystemExit):
+                    build.start(FEATURE, "US1", None)
+                self.assertEqual(self.builds(), [])
+
+    def test_a_second_start_at_the_same_moment_leaves_the_first_ones_build(self):
+        report = self.go()
+        with self.in_process(), mock.patch.object(build, "_folder", return_value=None):
+            with self.assertRaises((OSError, build.Stop)):
+                build.start(FEATURE, "US1", None)
+        self.assertEqual(self.builds(), [BRANCH])
+        self.assertEqual(self.go("status"), report)
+
+    def test_a_record_that_could_not_be_written_leaves_the_one_before(self):
+        self.go()
+        with mock.patch("os.replace", side_effect=OSError("No space left on device")), self.assertRaises(OSError):
+            build._save(self.folder, {"status": "failed"})
+        self.go("status")
+
+    def test_us1_is_not_us10(self):
+        self.go()
+        self.folder.rename(self.folder.with_name(BRANCH.replace("us1-", "us10-")))
+        for action in ("status", "resume", "accept"):
+            self.stops(1, action, said=["there is no build of US1"])
+
+    def test_a_state_folder_that_cannot_be_made_is_one_line_with_its_next_step(self):
+        self.write(self.tmp / "file", "")
+        self.env["XDG_STATE_HOME"] = str(self.tmp / "file")
+        self.assertEqual(len(self.stops(2, "start", said=["the build could not run"]).splitlines()), 1)
+
+    def test_a_value_in_a_prompt_is_not_filled_in_itself(self):
+        values = {"story": "US1", "title": "{tasks}", "tasks": "T1"}
+        self.assertIn('US1, "{tasks}"', build._filled("builder", values))
+
     def test_what_cannot_start_leaves_no_folder_behind(self):
         key, path = self.env["TYPESAFE_API_KEY"], self.env["PATH"]
         self.stops(2, "start", "--base", "nowhere", said=["`nowhere` is no commit", "--base"])
@@ -845,12 +1237,20 @@ class Start(Case):
         for action in ("start", "resume"):
             self.stops(2, action, said=["cannot be read", f"delete `{self.folder}`"])
         for change in ({"schema": "whetstone.build/0"}, {"status": None}, {"feature": None}, {"snapshot": None},
-                       {"commit": None}):
+                       {"commit": None}, {"status": "paused"}):
             with self.subTest(change):
                 (self.folder / "build.json").write_text(whole)
                 self.record(**change)
                 for action in ("start", "resume", "accept", "status"):
                     self.stops(2, action, said=["cannot be read", *change, f"delete `{self.folder}`"])
+
+    def test_a_record_that_is_only_unreadable_is_not_named_to_be_deleted(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every file")
+        self.go()
+        (self.folder / "build.json").chmod(0)
+        for action in ("start", "resume", "accept", "status"):
+            self.assertNotIn("delete", self.stops(2, action, said=["cannot be read", "make it readable"]))
 
     def test_it_starts_only_from_the_projects_top_level(self):
         inner = self.root / "src"
@@ -887,6 +1287,11 @@ class Resume(Case):
         self.edit("plan.md", "A refund flips its order.", "A refund marks its order.")
         self.publish()
         self.stops(1, "resume", said=["no longer the one", f"delete `{self.folder}`"])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_it_needs_what_a_start_needs(self):
+        self.env["TYPESAFE_API_KEY"] = ""
+        self.stops(1, "resume", said=["TYPESAFE_API_KEY"])
         self.assertEqual(len(self.calls()), 1)
 
     def test_a_base_that_moved_on_with_the_same_spec_goes_on_from_the_old_one(self):
@@ -934,21 +1339,67 @@ class ResumeFromABase(Case):
     def test_a_changed_spec_a_partial_clone_has_not_fetched_is_told_as_changed(self):
         away = self.tmp / "upstream"
         self.root.rename(away)
-        for key in ("allowFilter", "allowAnySHA1InWant"):
-            git(away, "config", f"uploadpack.{key}", "true")
-        # A remote only the person's own configuration reaches.
-        with open(self.tmp / "gitconfig", "a") as config:
-            config.write(f'[url "file://{self.tmp}/"]\n\tinsteadOf = theirs:\n')
-        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "theirs:upstream", str(self.root)], check=True,
-                       env=self.env, capture_output=True)
+        for n, kind in enumerate(("blob:none", "tree:0")):
+            with self.subTest(kind=kind):
+                behind_a_filter(self, away, kind)
+                os.chdir(self.root)
+                self.act(builder=BLOCKED)
+                self.go(status="blocked")
+                with open(away / f"specs/design/{FEATURE}/plan.md", "a") as plan:
+                    plan.write("\nAnother line.\n")
+                self.commit(away)
+                subprocess.run(["git", "-C", str(self.root), "fetch", "-q"], check=True, env=self.env,
+                               capture_output=True)
+                self.stops(1, "resume", said=["no longer the one", f"delete `{self.folder}`"])
+                self.again()
+                self.root.rename(self.tmp / f"done-{n}")
+
+    def test_adrs_changed_since_the_sign_off_are_fetched_as_they_were_signed(self):
+        away = self.tmp / "upstream"
+        self.write(self.root / ADR, "# Store, as it is now\n")
+        self.commit()
+        self.root.rename(away)
+        for n, kind in enumerate(("blob:none", "tree:0")):
+            with self.subTest(kind=kind):
+                behind_a_filter(self, away, kind)
+                os.chdir(self.root)
+                self.go()
+                self.again()
+                # Once it has them, nothing else of that commit is asked for.
+                away.rename(self.tmp / "gone")
+                self.go()
+                self.again()
+                (self.tmp / "gone").rename(away)
+                self.root.rename(self.tmp / f"done-{n}")
+
+    def test_files_changed_since_the_sign_off_are_not_fetched_as_they_were_then(self):
+        away = self.tmp / "upstream"
+        self.write(self.root / "src/app.py", "x = 1\n")
+        self.commit()
+        self.sign()
+        self.commit()
+        self.write(self.root / "src/app.py", "x = 2\n")
+        self.commit()
+        self.root.rename(away)
+        behind_a_filter(self, away, "blob:none")
+        os.chdir(self.root)
+        away.rename(self.tmp / "gone")
+        self.go()
+
+    def test_a_ref_that_moved_on_without_the_spec_asks_no_remote(self):
+        away = self.tmp / "upstream"
+        self.root.rename(away)
+        behind_a_filter(self, away, "blob:none")
         os.chdir(self.root)
         self.act(builder=BLOCKED)
         self.go(status="blocked")
-        plan = away / f"specs/design/{FEATURE}/plan.md"
-        plan.write_text(plan.read_text().replace("A refund flips its order.", "A refund marks its order."))
+        git(away, "rm", "-rq", "specs")
+        self.write(away / "src/else.py", "x\n")
         self.commit(away)
         subprocess.run(["git", "-C", str(self.root), "fetch", "-q"], check=True, env=self.env, capture_output=True)
-        self.stops(1, "resume", said=["no longer the one", f"delete `{self.folder}`"])
+        away.rename(self.tmp / "gone")
+        self.act(builder=WORK)
+        self.go("resume")
 
     def test_head_is_the_branch_it_was_at_the_start(self):
         self.blocked("HEAD")

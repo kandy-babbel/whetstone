@@ -245,6 +245,16 @@ class Create(Case):
         workspace.complete(partial, self.base)
         self.assertEqual(workspace._missing(partial, self.base), [])
 
+    def test_folders_alone_are_completed_and_also_when_the_commit_did_not_change_them(self):
+        self.write("src/app.py", "x = 9\n", self.source)
+        self.base = self.save()
+        for kind in ("blob:none", "tree:0"):
+            with self.subTest(kind=kind):
+                partial = self.partial(kind)
+                workspace.complete(partial, self.base, "docs/adr", "no/such")
+                self.assertEqual(workspace._missing(partial, self.base, "docs/adr"), [])
+                self.assertTrue(workspace._missing(partial, self.base, "src"))
+
     def test_a_source_that_lacks_nothing_asks_no_remote(self):
         partial = self.partial("blob:none")
         workspace.complete(partial, self.base)
@@ -267,6 +277,11 @@ class Create(Case):
 
 
 class Moved(Cloned):
+    def test_a_link_in_the_clones_place_is_told(self):
+        self.clone.rename(self.tmp / "elsewhere")
+        self.clone.symlink_to(self.tmp / "elsewhere")
+        self.moved()
+
     def test_the_agents_work_and_reading_git_move_nothing(self):
         self.write("src/new.py", "z = 1\n")
         git(self.clone, "status")
@@ -333,6 +348,32 @@ class Moved(Cloned):
         self.write("src/app.py", "x = 2\n")
         self.moved("`.git/config` was changed")
         self.assertFalse(ran.exists())
+
+
+class ChangedByWhatTheBaseOrThePersonHas(Case):
+    def test_a_bare_repository_the_base_has_is_not_the_builders_doing(self):
+        for path in ("HEAD", "objects/x", "refs/y"):
+            self.write(f"fixtures/repo.git/{path}", "x\n", self.source)
+        self.base = self.save()
+        self.create()
+        self.assertEqual((workspace.changed(self.clone), workspace.outside(self.clone, ADRS)), ([], []))
+
+    def test_a_gitignore_that_is_a_link_fails_nothing(self):
+        """git warns of one, and takes no rule from it."""
+        (self.source / ".gitignore").rename(self.source / "ignored")
+        (self.source / ".gitignore").symlink_to("ignored")
+        self.base = self.save()
+        self.create()
+        self.write("build/out.o", "")
+        self.assertEqual(workspace.changed(self.clone), ["build/out.o"])
+
+    def test_what_the_person_ignores_everywhere_is_no_change(self):
+        self.write("ignore", ".idea/\n", self.tmp)
+        self.write("gitconfig", f"[core]\n\texcludesFile = {self.tmp / 'ignore'}\n", self.tmp)
+        self.create()
+        self.write(".idea/workspace.xml", "x\n")
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
+            self.assertEqual(workspace.changed(self.clone), [])
 
 
 class Changed(Cloned):
@@ -562,6 +603,38 @@ class Outside(Cloned):
         self.outside("`.claude/settings.local.json` was added where git ignores it", "`specs/design/hidden.md`",
                      "`specs/design/.gitignore`", lines=3)
 
+    def test_a_folder_that_cannot_be_listed_is_a_problem_wherever_it_is(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists every folder")
+        for path, mode, told in (("src/pay", 0, True), ("src/pay", 0o300, True), (".claude", 0, True),
+                                 ("build", 0, False)):  # git ignores `build/`, so it is no part of the change
+            with self.subTest(path=path, mode=oct(mode)):
+                self.write(f"{path}/hidden.py", "x\n")
+                folder = self.clone / path
+                folder.chmod(mode)
+                try:
+                    if told:
+                        self.outside("could not open directory", "make that folder readable or remove it")
+                        self.assert_stops(1, "could not open directory", call=lambda: workspace.tree(self.clone))
+                    else:
+                        self.assertEqual(workspace.outside(self.clone, ADRS), [])
+                finally:
+                    folder.chmod(0o700)
+                workspace.restore(self.clone, ADRS)
+                workspace._remove(self.clone / "src/pay")
+
+    def test_a_guarded_folder_git_ignores_that_cannot_be_listed_raises(self):
+        if os.geteuid() == 0:
+            self.skipTest("root lists every folder")
+        self.write(".gitignore", ".review/\n", self.source)
+        self.base, self.clone = self.save(), self.tmp / "other" / "clone"
+        self.create()
+        self.write(".review/hidden", "x\n")
+        (self.clone / ".review").chmod(0)
+        self.addCleanup((self.clone / ".review").chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            workspace.outside(self.clone, ADRS)
+
     def test_a_guarded_file_hidden_in_the_clones_index_is_told(self):
         git(self.clone, "update-index", "--skip-worktree", "specs/intent/7-demo/spec.md")
         self.write("specs/intent/7-demo/spec.md", "changed\n")
@@ -773,7 +846,8 @@ class Commit(Cloned):
         self.assert_stops(2, "git could not", call=lambda: workspace.tree(self.clone))
 
     def test_a_file_with_a_filter_the_clone_lacks_is_named(self):
-        self.write(".gitattributes", "*.png filter=lfs\nsrc/* filter\n*.txt -filter\n")
+        self.write(".gitattributes", "*.png filter=lfs\nsrc/* filter\n*.txt -filter\n0.bin filter=\n")
+        self.write("0.bin", "raw\n")
         self.work()
         self.assertEqual(workspace.unfiltered(self.clone), [])
         for path in ("a.png", "b.txt"):

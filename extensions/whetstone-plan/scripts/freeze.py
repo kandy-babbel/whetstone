@@ -108,12 +108,15 @@ def _shown(paths) -> str:
     return ", ".join(f"`{p}`" for p in sorted(paths))
 
 
-def _git(root: str, *args: str, stdin: bytes | None = None):
-    return isolated_git.raw("--literal-pathspecs", "-C", root, *args, stdin=stdin)
-
-
-def _why(done) -> str:
-    return (done.stderr.decode("utf-8", "replace").strip().splitlines() or ["git failed"])[0]
+def _git(root: str, *args: str, what: str = "", ok=(0,), stdin: bytes | None = None):
+    """git in the repository at `root`, the one way these scripts ask it. An exit status that is not `ok` stops, saying
+    `what` it could not do: that git could not read something is never an answer about what is there."""
+    done = isolated_git.raw("--literal-pathspecs", "-C", root, *args, stdin=stdin)
+    if done.returncode not in ok:
+        why = (done.stderr.decode("utf-8", "replace").strip().splitlines() or ["git failed"])[0]
+        raise Stop(2, f"git could not {what or f'run `git {args[0]}` in {_named(root)}'}: {why}. Next step: fix what "
+                      "it names, then run this again.")
+    return done
 
 
 def _named(root: str) -> str:
@@ -170,16 +173,13 @@ def intent_staged(folder: Path) -> dict[str, str]:
 
 def _listed(root: str, *args: str) -> list[bytes]:
     """The NUL-separated items a git command lists."""
-    done = _git(root, *args)
-    if done.returncode:
-        raise Stop(2, f"git could not run `git {args[0]}` in {_named(root)}: {_why(done)}. Next step: fix what it "
-                      "names, then run this again.")
-    return list(filter(None, done.stdout.split(b"\0")))
+    return list(filter(None, _git(root, *args).stdout.split(b"\0")))
 
 
-def _is_tree(root: str, tree: str) -> bool:
-    done = _git(root, "cat-file", "-t", tree)
-    return done.returncode == 0 and done.stdout.strip() == b"tree"
+def _is_tree(root: str, commit: str, folder: str) -> bool:
+    """Whether `commit` has the folder. Asked of `ls-tree`, which fails when it cannot read one on the way there."""
+    return any(item.startswith(b"040000 tree ") for item in
+               _listed(root, "ls-tree", "-z", "--full-tree", commit, "--", folder))
 
 
 def _blob_hashes(root: str, oids) -> dict[str, str]:
@@ -192,7 +192,7 @@ def _blob_hashes(root: str, oids) -> dict[str, str]:
     for oid in oids:
         end = out.find(b"\n", at)
         header = out[at:end].split(b" ") if end >= 0 else []
-        if done.returncode or len(header) != 3 or header[1] != b"blob":
+        if len(header) != 3 or header[1] != b"blob":
             raise Stop(2, f"git could not read object `{oid}` in {_named(root)}. Next step: repair the repository, "
                           "then run this again.")
         size = int(header[2])
@@ -203,9 +203,7 @@ def _blob_hashes(root: str, oids) -> dict[str, str]:
 
 def _files(root: str, commit: str, folder: str, label: str) -> dict[str, str]:
     """The sha256 of every file under `folder` at `commit`, by its path there. Refuses a link or a submodule."""
-    done = _git(root, "ls-tree", "-r", "-z", "--full-tree", f"{commit}:{folder}")
-    if done.returncode:
-        raise Stop(2, f"git could not list {label}: {_why(done)}. Next step: fix what it names, then run this again.")
+    done = _git(root, "ls-tree", "-r", "-z", "--full-tree", f"{commit}:{folder}", what=f"list {label}")
     entries, refused = {}, []
     for item in filter(None, done.stdout.split(b"\0")):
         meta, _, path = item.partition(b"\t")
@@ -228,7 +226,7 @@ def adr_files(root: str, commit: str, folders: list[str]) -> tuple[dict[str, str
     repository, and the folders the commit lacks."""
     found, missing = {}, []
     for folder in folders:
-        if not _is_tree(root, f"{commit}:{folder}"):
+        if not _is_tree(root, commit, folder):
             missing.append(folder)
             continue
         label = f"`{_in(root, folder)}` at `{commit}`"
@@ -240,8 +238,8 @@ def _commit(root: str, ref: str) -> str | None:
     """The commit `ref` names in the repository at `root`, None when it names none there."""
     if ref.startswith("-"):
         return None
-    done = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    return done.stdout.decode("ascii").strip() if done.returncode == 0 else None
+    done = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", ok=(0, 1))  # 1: it names none
+    return done.stdout.decode("ascii").strip() or None
 
 
 def _folders() -> list[str]:
@@ -348,17 +346,14 @@ def _intent_at(commit: str, folder: Path, source: str) -> tuple[dict[str, str], 
     """The intent at `commit` of the project's own repository, and its FREEZE's bytes, None when it has none.
     `source` names the commit as the person gave it."""
     tree = folder.as_posix()
-    if not _is_tree(".", f"{commit}:{tree}"):
+    if not _is_tree(".", commit, tree):
         raise Stop(1, f"{source} has no `{tree}`, so there is no intent there. Next step: name a commit that holds "
                       "the signed intent.")
     found = _files(".", commit, tree, f"`{tree}` at {source}")
     if found.pop(NAME, None) is None:
         return found, None
-    done = _git(".", "cat-file", "blob", f"{commit}:{tree}/{NAME}")
-    if done.returncode:
-        raise Stop(2, f"git could not read `{tree}/{NAME}` at {source}: {_why(done)}. Next step: repair the "
-                      "repository, then check again.")
-    return found, done.stdout
+    data = _git(".", "cat-file", "blob", f"{commit}:{tree}/{NAME}", what=f"read `{tree}/{NAME}` at {source}").stdout
+    return found, data
 
 
 def check(feature: str, at: str | None = None) -> str:

@@ -238,7 +238,8 @@ and its lane in `SECURITY.md` §4 and §5). The prompts are Whetstone's own word
 - **Its own clone instead of a worktree.** A worktree shares refs with the checkout under review. The research
   reproduced three ways a builder can then blind the next review: a `refs/replace` entry, a `.git/info/grafts`
   entry, and moving `base_ref`. The clone has no remote, shares no object with the person's repository and holds one
-  ref. The person fetches one commit from it, without tags: the one the checks saw, by its id.
+  ref. The person fetches one commit, without tags, from the git directory kept beside it (below): the one the checks
+  saw, by its id. A second fetch, inside the person's repository, makes the branch: git refuses that one aloud.
 - **The checks use a git directory no agent is given.** The builder can write the clone's own `.git/`, and git believes
   what it finds there: a planted commit-graph gave the base commit another tree, and hid a deleted ADR from the
   comparison. So `build.py` copies the git directory when it makes the clone, as `trusted.git` beside it, and reads the
@@ -267,9 +268,9 @@ the repository's tests and install scripts run with the person's rights, and kee
 job of the machine or CI that runs the builder.
 
 **Not built yet,** as designed:
-- **The build loop.** A Spec Kit workflow, `whetstone-build`, runs build, hand-back check, fetch, review, then routes
-  by verdict (section 5). It fetches the builder's branch with hooks off and no tags. Until then the person starts
-  each step, and fixes what a review finds.
+- **The build loop.** A Spec Kit workflow, named `whetstone-build` like the extension that has the builder, runs build,
+  hand-back check, fetch, review, then routes by verdict (section 5). It fetches the builder's branch with hooks off and
+  no tags. Until then the person starts each step, and fixes what a review finds.
 - **The hand-back check,** the builder's stage 1. Before each review, `builder.py check` refuses a branch that touches
   the intent tier, the ADR folders, `.specify/` or `.claude/`, or that rewrote the reviewed head. The lane check does
   the first part today. It flags deleted tests, new skip markers, CI and dependency changes, and changed files no
@@ -297,8 +298,8 @@ is the gate, and its stops are the gate's. The table below is the design before 
 
 - **GitHub Apps, the `ledger` branch, rulesets, check runs and attestation.** They need write access to the
   repository, which Mode 1 cannot have. Whetstone's ledger stays in `.review/`, which no agent's file tools may write.
-- **The orchestrator and the project board.** The `whetstone-build` driver runs the loop; you start it, push, and
-  merge.
+- **The orchestrator and the project board.** The build loop (section 8, not built yet) will have a workflow run it; you
+  start it, push, and merge.
 - **Story issues and sub-issues.** Stories live in `plan.md`; the branch name carries the story.
 - **A spec the graded agent names when the review starts.** The review derives the folder from the branch, and
   `spec=none` is yours to pass.

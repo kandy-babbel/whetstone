@@ -256,6 +256,15 @@ class Base:
                             "added `docs/adr/drafts/0002-cache.md`", "changed `docs/adr/0001-store.md`",
                             "removed `docs/adr/0009-gone.md`")
 
+    def test_a_folder_git_cannot_read_is_not_one_the_commit_lacks(self):
+        self.project.sign()
+        self.assertEqual(self.project.run("check", FEATURE).returncode, 0)
+        on_the_way = git(self.project.code, "rev-parse", "HEAD:docs")
+        (self.project.code / ".git/objects" / on_the_way[:2] / on_the_way[2:]).unlink()
+        done = self.project.run("check", FEATURE)
+        self.assert_problem(done, 2, "git could not", on_the_way)
+        self.assertNotIn("signs again", done.stderr)
+
     def test_a_folder_the_pinned_commit_lacks_is_named(self):
         self.project.sign()
         self.project.rewrite(lambda r: r["adr"].update(folders=["docs/adr", "docs/none"]))

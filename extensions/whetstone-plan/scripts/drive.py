@@ -141,8 +141,8 @@ def agent_args(harness: bool, adr_folders: list[str]) -> str:
 
 def gate_fields(run_tag):
     """What the report says of the tool gate: the calls it denied this call's agents (`denied_calls`: agent, tool,
-    input, why), or why its log could not be read (`gate_log`). By now specify has moved the run, so the report goes
-    out either way."""
+    input, why), or why its log could not be read (`gate_log`). By now the run has happened, so the report goes out
+    either way."""
     try:
         found = gate.records(os.environ, run_tag)
     except OSError as exc:

@@ -1,8 +1,11 @@
 """The skill that builds a story, and the extension's README, say what build.py does: every command they name is one it
 takes, in the form the install's ask rule matches, and every status, step, verdict and field it reports is explained."""
+import ast
 import re
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 import yaml
 from paths import BUILD_EXTENSION, BUILD_SCRIPTS, PY, REPO
@@ -58,6 +61,63 @@ class Commands(unittest.TestCase):
     def test_the_readme_lists_the_parsers_commands(self):
         listed = re.findall(r"^build\.py ([a-z]+) <feature> <story>", README.read_text(), re.M)
         self.assertEqual(tuple(listed), ACTIONS)
+
+
+class Prompts(unittest.TestCase):
+    """What the prompts ask for is what build.py reads: the stand-in agents of the other tests answer rightly whatever
+    these say."""
+
+    def setUp(self):
+        self.builder, self.root_cause = ((BUILD_EXTENSION / "prompts" / f"{agent}.md").read_text()
+                                         for agent in ("builder", "root-cause"))
+
+    def test_the_builder_is_asked_for_an_outcome_that_counts(self):
+        lines = re.findall(r"^\w+: \w+$", self.builder.split("## Your answer\n")[1], re.M)
+        self.assertEqual([m and m[1] for m in map(build._OUTCOME.match, lines)], ["done", "blocked"])
+
+    def test_the_root_cause_agent_is_asked_for_a_verdict_that_counts(self):
+        answer = self.root_cause.split("## Your answer\n")[1]
+        self.assertEqual(set(re.findall(r"^- `(\w+)`: ", answer, re.M)), set(build.VERDICTS))
+        sample = re.search(r"^\{.*\}$", answer, re.M)[0]
+        for verdict in build.VERDICTS:
+            self.assertEqual(build._verdict(sample.replace("<verdict>", verdict)),
+                             {"verdict": verdict, "why": "<text>"})
+
+    def test_the_builder_is_told_every_path_it_may_not_change(self):
+        told = re.search(r"leave these alone: (.*?)\.\n- ", self.builder, re.S)[1]
+        self.assertEqual({path.rstrip("/") for path in re.findall(r"`([^`]+)`", told)},
+                         {*build.workspace.PROTECTED, ".git"})
+        self.assertIn("decision record folders", told)
+
+
+class OneWayToAskGit(unittest.TestCase):
+    """git is run by the few functions that stop at an exit status nobody expected, and by nothing else: what could not
+    be read is then never taken for what is not there."""
+
+    def test_nothing_runs_git_past_them(self):
+        found = set()
+        for path in (*sorted(BUILD_SCRIPTS.glob("*.py")), Path(build.freeze.__file__)):
+            for function in ast.walk(ast.parse(path.read_text())):
+                if not isinstance(function, (ast.FunctionDef, ast.Module)):
+                    continue
+                inside = function.body if isinstance(function, ast.FunctionDef) else [
+                    each for each in function.body if not isinstance(each, (ast.FunctionDef, ast.ClassDef))]
+                for call in (node for each in inside for node in ast.walk(each) if isinstance(node, ast.Call)):
+                    runs = ast.unparse(call.func)
+                    if (runs in ("isolated_git.raw", "isolated_git.run") or runs.startswith("subprocess.")
+                            and call.args and "'git'" in ast.unparse(call.args[0])):
+                        found.add((path.name, function.name if isinstance(function, ast.FunctionDef) else ""))
+        self.assertEqual(found, {("workspace.py", "_run"), ("workspace.py", "_persons_git"), ("freeze.py", "_git")})
+
+    def test_each_of_them_stops_at_a_status_that_is_not_expected(self):
+        with tempfile.TemporaryDirectory() as none:
+            for ask in (lambda **how: build.workspace._run("-C", none, "rev-parse", "HEAD", what="x", **how),
+                        lambda **how: build.workspace._persons_git(Path(none), "rev-parse", "HEAD", what="x", **how),
+                        lambda **how: build.freeze._git(none, "rev-parse", "HEAD", what="x", **how)):
+                with self.assertRaises((build.Stop, build.freeze.Stop)) as stopped:
+                    ask()
+                self.assertIn("git could not x: fatal: not a git repository", stopped.exception.lines[0])
+                self.assertEqual(ask(ok=(0, 128)).returncode, 128)
 
 
 class Reports(unittest.TestCase):

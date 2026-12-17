@@ -200,8 +200,9 @@ refusal and warning.
 - **Building:** the builder and the root-cause agent run in Claude Code and read the
   clone and the spec. The code the builder writes and every command it runs go to
   api.typesafe.ai through the gate. It may install the dependencies the repository
-  declares, which reaches their package registries, and the code it runs (tests, install
-  scripts) can reach any host. Nothing is pushed or posted.
+  declares or the design names, which reaches their package registries, and the code it runs
+  (tests, install scripts) can reach any host. In a partial clone (`git clone --filter`), the
+  files a build reads are fetched from its remotes first. Nothing is pushed or posted.
 - **No sandbox.** No agent of the review, the planner or the builder runs in one: the tool
   gate judges every command they run, and a command it lets through can reach the
   network. Keeping secrets off the network is the job of the CI or machine that runs
@@ -448,9 +449,9 @@ in the harness's `specs/`:
 sh install.sh --plan --harness git@github.com:org/app.git    # or: sh install.sh --plan, inside an existing harness
 ```
 
-In a harness it adds two sections to `AGENTS.md`, one pointing at the planning skills and
-one at the skill that builds a story, and makes the harness commit. The planner and the review can share a harness, or a
-repository.
+In a harness it adds a section to `AGENTS.md` pointing at the planning skills and, once the
+bundle has the builder, one at the skill that builds a story, and makes the harness commit.
+The planner and the review can share a harness, or a repository.
 
 `--adr-folder <path>` names a folder of ADRs, relative to the repository's root (never
 with `repo/`); repeat it for several. Without it a new install lists `docs/adr`, and an

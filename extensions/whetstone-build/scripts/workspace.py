@@ -78,18 +78,36 @@ def project_folder(env) -> Path:
 
 # How it is made
 
-def _run(*args: str, stdin: bytes | None = None, index: Path | None = None) -> subprocess.CompletedProcess:
-    """isolated_git.raw, with an index of its own when one is given."""
+# The two ways git is run here. Each stops when git exits with a status that is not `ok`, saying `what` it could not do:
+# that git could not read something is never taken for an answer about what is there.
+
+def _run(*args: str, what: str, ok=(0,), code: int = 2, stdin: bytes | None = None,
+         index: Path | None = None) -> subprocess.CompletedProcess:
+    """isolated_git.raw, with an index of its own when one is given. Its messages are git's own English: `_git` reads
+    one."""
     # A partial clone's missing objects are `complete`'s to fetch, with the person's git: none of these calls may.
-    env = isolated_git.env() | {"GIT_NO_LAZY_FETCH": "1"} | ({"GIT_INDEX_FILE": str(index)} if index else {})
-    return subprocess.run(["git", *isolated_git.OPTS, *isolated_git.person_excludes(), *args], input=stdin,
-                          capture_output=True, env=env)
+    env = isolated_git.env() | {"GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C"} | (
+        {"GIT_INDEX_FILE": str(index)} if index else {})
+    return _checked(subprocess.run(["git", *isolated_git.OPTS, *isolated_git.person_excludes(), *args], input=stdin,
+                                   capture_output=True, env=env), what, ok, code)
 
 
-def _failed(done, what: str, code: int = 2) -> Stop:
-    why = " ".join(done.stderr.decode("utf-8", "replace").split())[:300] or f"git exited with {done.returncode}"
-    then = "resume, and the builder puts it right" if code == 1 else "fix what it names, then run this again"
-    return Stop(code, f"git could not {what}: {why}. Next step: {then}.")
+def _persons_git(source: Path, *args: str, what: str, ok=(0,),
+                 stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """git in `source` as the person runs it, with their config and not isolated_git's: only the variables that could
+    point it elsewhere are left out."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in PERSONS}
+    return _checked(subprocess.run(["git", "-C", str(source), *args], input=stdin, capture_output=True,
+                                   env={**env, "GIT_TERMINAL_PROMPT": "0"}), what, ok, 2)
+
+
+def _checked(done: subprocess.CompletedProcess, what: str, ok, code: int) -> subprocess.CompletedProcess:
+    if done.returncode not in ok:
+        why = " ".join(done.stderr.decode("utf-8", "replace").split())[:300] or f"git exited with {done.returncode}"
+        then = ("if the disk is full, free some and run this again; else resume, and the builder puts it right"
+                if code == 1 else "fix what it names, then run this again")
+        raise Stop(code, f"git could not {what}: {why}. Next step: {then}.")
+    return done
 
 
 def trusted(clone: Path) -> Path:
@@ -97,14 +115,17 @@ def trusted(clone: Path) -> Path:
     return clone.with_name("trusted.git")
 
 
-def _git(clone: Path, *args: str, what: str, code: int = 2, own: bool = False, **how) -> bytes:
-    """git on the clone's files and nowhere else, with the trusted git directory, or the clone's `own`; a Stop saying
-    `what` it could not do, with `code`."""
+def _git(clone: Path, *args: str, what: str, own: bool = False, **how) -> bytes:
+    """git on the clone's files and nowhere else, with the trusted git directory, or the clone's `own`. A folder that
+    git only warns it cannot open stops too: what it holds would be left out, though git may ignore all of that."""
     root = Path(os.path.abspath(clone))
     done = _run("-C", str(root), f"--git-dir={root / '.git' if own else trusted(root)}", f"--work-tree={root}", *args,
-                **how)
-    if done.returncode:
-        raise _failed(done, what, code)
+                what=what, **how)
+    closed = [line for line in done.stderr.splitlines() if line.startswith(b"warning: could not open directory")]
+    if closed:
+        said = b"; ".join(closed)[:300].decode("utf-8", "replace")
+        raise Stop(1, f"git could not {what}: {said}. Next step: make that folder readable or remove it, then go on "
+                      "with the build.")
     return done.stdout
 
 
@@ -116,40 +137,41 @@ def _fetch(clone: Path, source: Path, commit: str) -> None:
          what=f"copy `{commit}` from `{source}`")
 
 
-def _persons_git(source: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    """git in `source` as the person runs it, with their config and not isolated_git's: only the variables that could
-    point it elsewhere are left out."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in PERSONS}
-    return subprocess.run(["git", "-C", str(source), *args], input=stdin, capture_output=True,
-                          env={**env, "GIT_TERMINAL_PROMPT": "0"})
-
-
 def has(source: Path, commit: str) -> bool:
-    """Whether `source` holds the commit already; a partial clone does not go and ask its remote."""
-    return not _run("-C", str(source), "cat-file", "-e", f"{commit}^{{commit}}").returncode
+    """Whether `source` holds the commit already."""
+    said = _run("-C", str(source), "cat-file", "--batch-check", what=f"look for `{commit}`",
+                stdin=f"{commit}^{{commit}}\n".encode("ascii")).stdout
+    return not said.endswith(b" missing\n")
 
 
 def _promisors(source: Path) -> list[str]:
     """The remotes a partial clone left objects at, as git knows them: by the key of each, or by the older one."""
-    each = _run("-C", str(source), "config", "--get-regexp", r"^remote\..*\.promisor$", "^true$").stdout
+    def config(*args):
+        return _run("-C", str(source), "config", *args, what=f"read the settings of `{source}`", ok=(0, 1)).stdout
+    each = config("--get-regexp", r"^remote\..*\.promisor$", "^true$")
     found = [os.fsdecode(line.split()[0])[len("remote."):-len(".promisor")] for line in each.splitlines()]
-    older = os.fsdecode(_run("-C", str(source), "config", "--get", "extensions.partialClone").stdout).strip()
+    older = os.fsdecode(config("--get", "extensions.partialClone")).strip()
     return list(dict.fromkeys([*found, *([older] if older else [])]))
 
 
-def _missing(source: Path, commit: str) -> list[bytes]:
-    """The ids of `commit`'s files and folders that `source` lacks."""
-    listed = _run("-C", str(source), "rev-list", "--objects", "--no-walk", "--missing=print", commit)
-    if listed.returncode:
-        raise _failed(listed, f"list the files of `{commit}`")
-    return [line[1:] for line in listed.stdout.splitlines() if line.startswith(b"?")]
+def _missing(source: Path, commit: str, *folders: str) -> list[bytes]:
+    """The ids of `commit`'s files and folders that `source` lacks; with `folders`, of those in them or on the way."""
+    of = ["--no-walk", commit]
+    if folders:
+        # By its top folder: of a commit, git lists nothing when its parent has the same in `folders`.
+        said = _run("-C", str(source), "cat-file", "commit", commit, what=f"read `{commit}`").stdout
+        of = [said.split(b"\n", 1)[0].removeprefix(b"tree ").decode("ascii"), "--", *folders]
+    listed = _run("-C", str(source), "--literal-pathspecs", "rev-list", "--objects", "--missing=print", *of,
+                  what=f"list the files of `{commit}`").stdout
+    return [line[1:] for line in listed.splitlines() if line.startswith(b"?")]
 
 
-def complete(source: Path, commit: str) -> None:
-    """Fetches what a partial clone (`git clone --filter`) still lacks of `commit`'s files from the remotes it left them
-    at, as a checkout of that commit there would. It adds objects to `source`, and changes no ref, file or setting."""
+def complete(source: Path, commit: str, *folders: str) -> None:
+    """Fetches what a partial clone (`git clone --filter`) still lacks of `commit`'s files, or of those in `folders`
+    alone, from the remotes it left them at, as a checkout of them there would. It adds objects to `source`, and changes
+    no ref, file or setting."""
     remotes = _promisors(source)
-    missing = _missing(source, commit) if remotes else []
+    missing = _missing(source, commit, *folders) if remotes else []
     while missing:  # once for a clone without its files; one without its folders shows a level at a time
         before, said = missing, []
         for remote in remotes:  # each in turn, as git does: one may not have what another left out
@@ -157,10 +179,11 @@ def complete(source: Path, commit: str) -> None:
             done = _persons_git(source, "-c", "fetch.negotiationAlgorithm=noop", "-c",
                                 f"remote.{remote}.partialclonefilter=blob:none", "fetch", "-q", "--no-tags",
                                 "--no-write-fetch-head", "--no-auto-maintenance", "--no-recurse-submodules",
-                                "--filter=blob:none", "--stdin", remote, stdin=b"\n".join(missing) + b"\n")
+                                "--filter=blob:none", "--stdin", remote, stdin=b"\n".join(missing) + b"\n",
+                                what="fetch", ok=range(-64, 256))  # what is missing after it tells
             why = " ".join(done.stderr.decode("utf-8", "replace").split())[:300] or "it gave none of them"
             said.append(f"`{remote}`: {why}")
-            missing = _missing(source, commit)
+            missing = _missing(source, commit, *folders)
             if missing != before:
                 break
         else:
@@ -184,9 +207,8 @@ def create(source: Path, base: str, branch: str, clone: Path) -> None:
                       "again.") from None
     try:
         # With no template, no hook and no ignore file comes with it.
-        done = _run("init", "-q", "--template=", f"--initial-branch={branch}", str(clone))
-        if done.returncode:
-            raise _failed(done, f"make a repository at `{clone}`")
+        _run("init", "-q", "--template=", f"--initial-branch={branch}", str(clone),
+             what=f"make a repository at `{clone}`")
         _fetch(clone, source, base)
         _git(clone, "update-ref", "HEAD", base, own=True, what=f"make the branch `{branch}`")
         _git(clone, "read-tree", "--reset", "-u", "HEAD", own=True, what=f"check out `{base}`")
@@ -202,9 +224,9 @@ def person(source: Path) -> tuple[str, str]:
     """The name and email the person's own git commits with in `source`."""
     found = []
     for key in ("user.name", "user.email"):
-        done = _persons_git(source, "config", "--get", key)
+        done = _persons_git(source, "config", "--get", key, what=f"read your `{key}`", ok=(0, 1))
         value = done.stdout.decode("utf-8", "replace").strip()
-        if done.returncode or not value:
+        if not value:
             raise Stop(2, f"your git has no `{key}`, and the build's commit is yours. Next step: `git config --global "
                           f"{key} <yours>`, then run this again.")
         found.append(value)
@@ -219,11 +241,17 @@ def _own(clone: Path) -> bool:
                for p in (clone, clone / ".git", clone / ".git" / "objects", clone / ".git" / "refs"))
 
 
+def _unread(error: OSError) -> None:
+    if not isinstance(error, FileNotFoundError):
+        raise error
+
+
 def _below(folder: Path):
-    """Everything under `folder` that is not a folder itself, links included and not followed."""
+    """Everything under `folder` that is not a folder itself, links included and not followed; nothing when there is no
+    such folder. One that cannot be listed raises: what it holds would be missed."""
     if folder.is_symlink():
         yield folder
-    for where, folders, files in os.walk(folder):
+    for where, folders, files in os.walk(folder, onerror=_unread):
         yield from (Path(where, name) for name in files)
         yield from (p for p in (Path(where, name) for name in folders) if p.is_symlink())
 
@@ -247,7 +275,7 @@ def _refs(git_dir: Path) -> dict[str, str]:
 def snapshot(clone: Path) -> dict:
     """The clone's git state, as JSON can hold it, read as files: no git runs. `own` is whether `.git` is a directory of
     its own; without one there is nothing else to read. `files` is the sha256 of each file that changes what git
-    reads or runs: config, hooks, info/, and objects/info/ (alternates, commit-graphs)."""
+    reads or runs: those of _STATE_FILES, and of _STATE_FOLDERS (hooks, alternates, commit-graphs and the like)."""
     git_dir = clone / ".git"
     if not _own(clone):
         return {"own": False, "head": None, "branch": None, "refs": {}, "files": {}}
@@ -305,7 +333,7 @@ def _index(clone: Path, at: str):
 
 
 def _items(out: bytes) -> list[str]:
-    return [os.fsdecode(item) for item in out.split(b"\0") if item]
+    return [os.fsdecode(item) for item in out.split(b"\0")[:-1]]  # each item ends in a NUL; one may be empty
 
 
 def _untouched(folder: Path) -> bool:
@@ -362,7 +390,7 @@ def _work(clone: Path) -> _Work:
         submodules = [item.split("\t", 1)[1] for item in listed if item.startswith(SUBMODULE)]
         # git lists a repository nested in the checkout as a folder, and does not enter it.
         others = _items(_git(clone, "ls-files", "-o", "-z", "--exclude-standard", what="list the new files",
-                             index=index))
+                             index=index, code=1))
         nested = [path.rstrip("/") for path in others if path.endswith("/")]
         # Left out of the add: git would start itself in a submodule's folder, with the config found there.
         specs = [".", *(f":(exclude,literal){path}" for path in (*submodules, *nested))]
@@ -424,7 +452,7 @@ def _there(clone: Path, guarded: str) -> list[str]:
 
 def outside(clone: Path, adr_folders) -> list[str]:
     """A problem per path that is not the builder's to change: those in PROTECTED and the ADR folders, whether git
-    ignores them or not, every nested repository, and every submodule."""
+    ignores them or not, every nested repository, and every submodule whose folder is no longer empty."""
     guarded = (*PROTECTED, *adr_folders)
     try:
         work = _work(clone)
@@ -521,7 +549,7 @@ def unfiltered(clone: Path) -> list[str]:
     return [f"`{_shown(path)}` has the filter `{_shown(name)}` in .gitattributes, and is committed without it: the "
             "clone has no filter of yours. Next step: once the branch is checked out in your repository, run `git add "
             "--renormalize` on it and commit that, before you push."
-            for path, name in zip(said[::3], said[2::3]) if name not in ("unspecified", "unset", "set")]
+            for path, name in zip(said[::3], said[2::3]) if name not in ("", "unspecified", "unset", "set")]
 
 
 def tree(clone: Path) -> str:
@@ -551,9 +579,7 @@ def settle(clone: Path, made: str) -> None:
     kept = trusted(clone)
     _git(clone, "update-ref", "HEAD", made, what="move the branch to the commit")
     with _index(clone, made) as index:
-        # Exits 1 for a file that differs, which is the caller's to have checked.
-        _run("-C", str(clone), f"--git-dir={kept.absolute()}", f"--work-tree={clone.absolute()}", "update-index", "-q",
-             "--refresh", index=index)
+        _git(clone, "update-index", "-q", "--refresh", what="read the clone's files", index=index)
         os.replace(index, kept / "index")
     _remove(clone / ".git")
     shutil.copytree(kept, clone / ".git")

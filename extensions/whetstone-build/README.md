@@ -51,8 +51,9 @@ adds. Here `<feature>` is the whole name, `123-ledger-binding`.
    alone, with no history before it, has no remote, shares no object with your repository,
    and holds no other ref. `build.py` keeps a copy of its git directory beside it,
    `trusted.git`, which no agent is given. When your repository is a partial clone
-   (`git clone --filter`), the files it still lacks of the base are fetched into it first,
-   from its remote with your own git, as a checkout of the base would.
+   (`git clone --filter`), the files it still lacks of the base, of the spec and of the ADRs as
+   FREEZE pins them are fetched into it first, from the remotes it left them at and with your own
+   git, as a checkout would.
 4. **The builder** writes the story's code and tests there, and runs them. It ends with
    `Outcome: done`, every task built and its checks passing, or with `Outcome: blocked` and
    what stands in the way.
@@ -100,14 +101,12 @@ The other fields, each left out when there is nothing to say:
 - `answer`: the path of the builder's answer, as `runs/<n>/builder.md`.
 - `root_cause`: the `verdict`, and `why`.
 - `stderr`: the problems found, each with its next step. A `built` story has some too when a
-  file was committed without its filter (see [the limits](#the-limits)), or when your
-  repository has the branch already, from an earlier build of the story: rename or delete
-  that one first, or git refuses `bring`; when your repository no longer has the base; or
-  when the clone could not be made to show the commit, which `bring` fetches all the same.
+  file was committed without its filter (see [the limits](#the-limits)), or when the clone
+  could not be made to show the commit, which `bring` fetches all the same.
 - `denied_calls`: the calls the tool gate denied the agents; `gate_log`: why its log could
   not be read.
-- `bring`, once built: the command that fetches the checked commit, as the branch, into your
-  code repository.
+- `bring`, once built: the command that brings the checked commit into your code repository
+  and makes the branch there.
 
 **Resume** runs the builder again in the same clone, on top of what it left there. First
 `build.py` puts back the paths the builder may never change and takes away the `.git` of a
@@ -124,13 +123,21 @@ would go on writing, at the same path, in the clone of the new build.
 
 ## Bring it over, and review
 
-Run the report's `bring`. It is a `git fetch` from `trusted.git` that names the commit the
-checks saw, and makes the branch in your repository; it switches nothing. Then check the branch out (in a harness, in `repo/`) and
+Run the report's `bring`. It is two `git fetch` commands: one copies the commit the checks
+saw from `trusted.git`, by its id, and one makes the branch at it. It switches nothing, and
+it either makes the branch or fails and changes none. When it fails, git says why:
+
+- `non-fast-forward`: the branch is there already with other work, as from an earlier build of
+  the story. Rename or delete that one.
+- `checked out at`: the branch is checked out there. Switch to another one.
+- `Could not read`: your repository no longer has the commit the build started from (`base`),
+  or what came before it. Fetch a branch that has it.
+
+Then run `bring` again. Once the branch is there, check it out (in a harness, in `repo/`) and
 review it: `/speckit-whetstone-core-review`, with no branch named, since a named one is
 looked for on `origin`. The review finds the feature's spec by the issue the branch's name
-starts with. It is a separate install: when it is on another checkout, fetch the base
-there first, then the branch the same way: without the base, git makes no branch, and only
-warns.
+starts with. It is a separate install: when it is on another checkout, run
+`bring` for that one, with its path after `git -C`, once it has the base.
 
 Run the tests yourself before you push: the review runs none, and what the builder says of
 them is its own account. Fixing what the review finds, pushing and opening the pull request
@@ -207,8 +214,9 @@ builder is stopped after two hours, the root-cause agent after twenty minutes.
 - **Claude:** both agents run in Claude Code and read the clone and the spec.
 - **api.typesafe.ai:** every tool call either agent makes, with its full input: the code
   the builder writes and every command it runs.
-- **Your repository's remote,** only when your repository is a partial clone: `start` and
-  `resume` fetch the files it lacks of the base.
+- **The remotes of a partial clone,** only when your project or its code repository is one:
+  `start` fetches what it lacks of the base, of the spec and of the ADRs at the commit FREEZE
+  pins, and `resume` what it lacks of the spec as committed now.
 - **Package registries,** when the builder installs the dependencies the repository
   declares or adds one the design names, and whatever the code it runs reaches.
 
@@ -220,7 +228,8 @@ Nothing is pushed or posted.
 - **Reads** `specs/intent/<feature>/` and `specs/design/<feature>/` at a commit, the code
   repository at the base commit, and `adr_folders` and the gate's limits in
   `whetstone-plan-config.yml`.
-- **Writes** the story's folder, and nothing in the project or the code repository: `bring`
-  is yours to run.
+- **Writes** the story's folder and the tool gate's records, and no file, ref or setting of
+  the project or the code repository; a partial clone gets the objects it lacked. `bring` is
+  yours to run.
 - `story.py` reads the spec and names the branch; `workspace.py` makes the clone, checks it
   and commits. Both are imported by `build.py`.

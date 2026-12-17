@@ -36,8 +36,11 @@ that matches this spelling. If they decline, ask them what they want, and never 
 - **`<feature> US1`**: `<feature>` is `<issue>-<short-name>`, the name of the feature's folder under `specs/design/`.
 - **`#<issue> US1`**, or with no `#` a Linear issue's identifier, **`ABC-123 US1`**, whose folder's name has it in lower
   case, `abc-123-<short-name>`. The feature is the name of the one folder under `specs/design/` whose name starts with
-  `<issue>-`. When there are several, ask the person which one. When there is none, tell the person to design the
-  feature first, with `/speckit-whetstone-plan-design`, and stop.
+  `<issue>-`. When there are several, ask the person which one. When there is none, and this is a repository, the
+  checkout may be on a branch without the specs: look where the build reads them, with
+  `git ls-tree -d --name-only <base> specs/design/`, `<base>` being `origin/HEAD` or the one the person names. When
+  there is none there either, tell the person to design the feature first, with `/speckit-whetstone-plan-design`, and
+  stop.
 
 `US1` is a story `plan.md` lists under `## User stories`. When the person names none, show them the stories and ask
 which. One story is one pull request: build one at a time. Anything else: tell the person the three forms and stop.
@@ -115,18 +118,24 @@ would go on writing in the clone of the new build. Wait for its report, or have 
 
 ## 5. Bring it over
 
-`bring` is the command that fetches the branch from the build's folder into the code repository. Show it to the
-person, and run it only when they ask, exactly as the report gives it. It makes the branch there and switches nothing.
-When the repository has that branch already, from an earlier build of the story, `stderr` says so and git refuses
-`bring`: the person renames or deletes the old one first. Never force the fetch.
+`bring` is the command that brings the checked commit into the code repository and makes the branch there. Show it to
+the person, and run it only when they ask, exactly as the report gives it. It switches nothing, and it either makes the
+branch or fails and changes none. Never force it. When it fails, tell the person what git said and what to do, then run
+it again when they ask:
+
+- `non-fast-forward`: that branch is there already with other work, as from an earlier build of the story. They rename
+  or delete it.
+- `checked out at`: that branch is checked out at that path. They switch to another one there.
+- `Could not read`: the repository no longer has the build's `base`, or what came before it. They fetch a branch that
+  has it.
 
 Then the person reviews it, before anything is pushed. Tell them how:
 
 - They check the branch out, in a harness in `repo/` (`git -C repo switch <branch>`), and run
   `/speckit-whetstone-core-review` with no branch named: named, the review looks for the branch on `origin`, where it is
   not. The review finds the feature's spec by the issue the branch's name starts with.
-- The review is a separate install. When it is not here, they bring the branch into the repository it runs on, once
-  that has fetched the base, with the same command and that repository's path, or review it by hand.
+- The review is a separate install. When it is not here, they run `bring` for the repository it runs on, with its path
+  after each `git -C`, once that repository has the base, or review it by hand.
 
 The review runs no test, and the builder's word is the only record that the tests pass: advise the person to run them.
 They fix what the review finds in a session of their own, then push and open the pull request themselves. End with

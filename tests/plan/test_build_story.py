@@ -127,6 +127,26 @@ class Export(Project):
         self.assert_stops(1, "there is no folder", call=self.export)
         self.assertFalse(self.dest.exists())
 
+    def test_a_path_that_leaves_the_folder_is_refused_before_anything_is_written(self):
+        """git writes no such tree itself, but a forged one can be fetched."""
+        def tree(name, oid, mode=b"40000"):
+            return self.made(["hash-object", "-t", "tree", "-w", "--literally", "--stdin"],
+                             mode + b" " + name.encode() + b"\0" + bytes.fromhex(oid))
+        out = tree("evil", self.made(["hash-object", "-w", "--stdin"], b"x\n"), b"100644")
+        for _ in range(4):
+            out = tree("..", out)
+        tiers = {tier: self.made(["mktree"], f"040000 tree {oid}\t{FEATURE}\n".encode()) for tier, oid in (
+            ("design", out), ("intent", git(self.root, "rev-parse", f"HEAD:specs/intent/{FEATURE}")))}
+        specs = self.made(["mktree"], "".join(f"040000 tree {oid}\t{tier}\n" for tier, oid in tiers.items()).encode())
+        top = self.made(["mktree"], f"040000 tree {specs}\tspecs\n".encode())
+        commit = git(self.root, "commit-tree", "-m", "x", top)
+        self.assert_stops(1, "../../../../evil", call=lambda: story.export(commit, FEATURE, self.dest))
+        self.assertFalse((self.dest.parent / "evil").exists() or self.dest.exists())
+
+    def made(self, args, data) -> str:
+        return subprocess.run([*GIT, "-C", str(self.root), *args], input=data, check=True, capture_output=True,
+                              env=GIT_ENV).stdout.decode().strip()
+
     def test_a_name_that_is_no_feature_or_no_commit_is_refused(self):
         self.assert_stops(2, "is not a feature", call=lambda: story.export("HEAD", "../7-demo", self.dest))
         for at in ("nowhere", "--all"):

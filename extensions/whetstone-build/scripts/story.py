@@ -91,16 +91,13 @@ def export(at: str, feature: str, dest: Path) -> None:
         tiers = []
         for folder_of, written_by in TIERS:
             folder = folder_of(feature)
-            if not freeze._is_tree(".", f"{commit}:{folder}"):
+            if not freeze._is_tree(".", commit, folder):
                 raise Stop(1, f"there is no folder `{folder}` at `{at}`, and a build reads the spec as committed. Next "
                               f"step: {written_by} if it is not written yet, commit it, then start the build again.")
             tiers.append((folder, _blobs(commit, folder, at)))
         for folder, blobs in tiers:
             for path, oid in blobs.items():
-                done = freeze._git(".", "cat-file", "blob", oid)
-                if done.returncode:
-                    raise Stop(2, f"git could not read `{folder}/{path}` at `{at}`: {freeze._why(done)}. Next step: "
-                                  "repair the repository, then start the build again.")
+                done = freeze._git(".", "cat-file", "blob", oid, what=f"read `{folder}/{path}` at `{at}`")
                 target = dest / folder / path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(done.stdout)

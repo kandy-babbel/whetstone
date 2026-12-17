@@ -20,6 +20,10 @@
 - `install.sh --plan` adds an ask rule for every `build.py` command, and in a harness a section
   on building to `AGENTS.md`, once the builder is in the bundle it installed. Run it again
   after the upgrade.
+- The tool gate ignores an `XDG_STATE_HOME` that is not an absolute path, as the XDG
+  specification says. It kept its records in a folder under each working directory before.
+- `freeze.py check` says that git could not read the intent's or an ADR folder, where it said
+  that the commit has no such folder.
 - Not built yet: the hand-back check, the round verdicts, the build loop and the autonomous
   replan.
 

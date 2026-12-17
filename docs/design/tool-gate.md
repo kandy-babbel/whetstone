@@ -1,8 +1,8 @@
 # Design: the tool gate
 
 Status: accepted, in 0.10.0; the builder's two agents came later, unreleased so far. Follows
-[specs-and-gating.md](specs-and-gating.md). Tested against a local stand-in for the Decision API; not yet in a real run
-against api.typesafe.ai.
+[specs-and-gating.md](specs-and-gating.md). Tested against a local stand-in for the Decision API; the builder's two
+agents also in real builds of one small story against api.typesafe.ai.
 
 ## Goal
 
@@ -314,8 +314,8 @@ Verified in Spec Kit 1.4.4's source:
   told apart by its prompt.
 
 Still to verify in a real run:
-- the Decision API's answers to these permissions, against api.typesafe.ai, the builder's installs and test runs
-  included;
+- the Decision API's answers, against api.typesafe.ai, to the permissions of the review's and the planner's agents and
+  to your session's rules, and to the builder's installs;
 - logging in still works without your user settings, for people who log in through an `apiKeyHelper` or `env` set
   there. A login from Claude Code's own credentials works;
 - in an interactive session, the transcript row whose `promptId` is a call's `prompt_id` is written first, and is

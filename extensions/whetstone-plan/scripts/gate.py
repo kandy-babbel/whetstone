@@ -248,7 +248,10 @@ def limits(path: Path | None = None) -> dict[str, int]:
 
 
 def state_dir(env) -> Path:
-    return Path(env.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "whetstone" / "gate"
+    """Where the gate keeps its records. As the XDG specification says, a relative XDG_STATE_HOME does not count: an
+    agent's hook and whoever started the agent run in different folders, and would each mean another one."""
+    state = env.get("XDG_STATE_HOME") or ""
+    return (Path(state) if os.path.isabs(state) else Path.home() / ".local" / "state") / "whetstone" / "gate"
 
 
 def ran(env, session) -> bool:
