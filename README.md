@@ -35,9 +35,10 @@ specs):
   ([Install](#install)).
 
 The design behind the spec tiers, FREEZE and the gates is
-[docs/design/specs-and-gating.md](docs/design/specs-and-gating.md). Whetstone 0.11.0
-brings the rest of it: the round verdicts, the autonomous replan, the builder and the
-build loop.
+[docs/design/specs-and-gating.md](docs/design/specs-and-gating.md). Part of it is not
+built yet: the round verdicts, the autonomous replan, the builder and the build loop
+([#9](https://github.com/kandy-babbel/whetstone/issues/9)). Until then
+you build the planned change yourself, in a session of your own.
 
 ## The name
 
