@@ -1,8 +1,10 @@
 # Specs and gating
 
 Status: accepted, 2026-12-02. Whetstone 0.10.0 ships the spec tiers, FREEZE, both repository modes, the
-planner's Intent mode and interactive Design mode, and a review that grades against the intent. Whetstone 0.11.0
-ships the round verdicts and holds, the autonomous replan, the builder and the build loop.
+planner's Intent mode and interactive Design mode, and a review that grades against the intent. Not built yet, and
+tracked in [#9](https://github.com/kandy-babbel/whetstone/issues/9): the round verdicts and holds, the
+autonomous replan, the builder and the build loop. Sections 5 and 8, and section 6 on the replan, describe them as
+designed.
 
 This document covers the planner, the reviewer and the builder, and how specs and people gate them. File and line
 references point at Whetstone 0.9.0 (commit 679b893) and at the reference design,
