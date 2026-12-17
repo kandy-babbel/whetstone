@@ -4,7 +4,7 @@ bundle:
   name: 'Whetstone: planner'
   version: 0.11.1
   role: developer
-  description: Scope a GitHub or Linear issue's intent with the person (Intent mode), then plan its design (Design mode), each step checked before the next. The person writes and signs the intent (FREEZE); agents draft, raise, and write the design, traced to the intent. Installs apart from the Whetstone review, in a repository or a harness.
+  description: Scope a GitHub or Linear issue's intent with the person (Intent mode), then plan its design (Design mode), each step checked before the next. The person writes and signs the intent (FREEZE); agents draft, raise, and write the design, traced to the intent. A builder agent then builds one story at a time in a clone of its own, for the person to review and push. Installs apart from the Whetstone review, in a repository or a harness.
   author: Kirill Andriychuk
   license: MIT
 requires:
@@ -19,6 +19,8 @@ integration:
 provides:
   extensions:
   - id: whetstone-plan
+    version: 0.11.1
+  - id: whetstone-build
     version: 0.11.1
   presets:
   # Spec Kit requires both fields here and records them; each template's own strategy is set in its preset.yml.

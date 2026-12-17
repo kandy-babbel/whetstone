@@ -24,6 +24,11 @@ Agents draft and raise questions; you write the intent and sign it. Planning's a
 outside the review lockdown. It is a separate bundle with its own install, so it can run
 on another machine than the review.
 
+The same bundle **builds** what you planned, one story at a time
+([Build a story](#build-a-story)). A builder agent writes the code in a clone of its own,
+outside your project. Whetstone checks what it changed and commits it there. You review
+the branch and push it: Whetstone never does.
+
 Whetstone works with two kinds of repository
 ([Specs: intent and design](#specs-intent-and-design) says what each means for the
 specs):
@@ -36,9 +41,9 @@ specs):
 
 The design behind the spec tiers, FREEZE and the gates is
 [docs/design/specs-and-gating.md](docs/design/specs-and-gating.md). Part of it is not
-built yet: the round verdicts, the autonomous replan, the builder and the build loop
-([#9](https://github.com/kandy-babbel/whetstone/issues/9)). Until then
-you build the planned change yourself, in a session of your own.
+built yet: the hand-back check, the round verdicts, the build loop and the autonomous
+replan ([#9](https://github.com/kandy-babbel/whetstone/issues/9)). Until then you start
+each build and each review yourself, and fix what a review finds in a session of your own.
 
 ## The name
 
@@ -48,8 +53,8 @@ A whetstone is a stone for sharpening blades. The word comes from Old English
 before use, which is why "wetstone" is a common misspelling.
 
 A whetstone does not make the blade. It takes off burrs and dull spots, pass by
-pass, until the edge is ready. Whetstone does not write the change either, nor fix
-it. It shows where the edge is still dull.
+pass, until the edge is ready. A Whetstone review does not write the change either, nor
+fix it. It shows where the edge is still dull.
 
 ## How it works
 
@@ -99,7 +104,7 @@ folders, relative to that repository's root (`adr_folders`, `docs/adr` by defaul
 there can be several). A new ADR goes into that repository through its own pull
 requests, in both modes; Whetstone writes none.
 
-No planning or review agent writes the intent tier, the ADR folders or a `FREEZE`.
+No planning, review or builder agent writes the intent tier, the ADR folders or a `FREEZE`.
 The planner's install puts deny rules for the intent tier and the ADR folders in
 your own `.claude/settings.local.json`, so they hold in your own Claude Code sessions
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings));
@@ -127,7 +132,7 @@ feature's intent at its next sign-off. `sign` refuses ADR changes `HEAD` does no
 and an ADR folder `HEAD` lacks: land new ADRs first, and list only folders that exist
 (`adr_folders: []` lists none). Signing again is how you approve a changed intent.
 `check` recomputes the record and names every file added, changed or removed. In Mode
-2 CI can run it; every review checks it.
+2 CI can run it; every review and every build checks it.
 
 | | Mode 1: a repository you may not commit specs to | Mode 2: a repository you may change |
 |---|---|---|
@@ -171,7 +176,7 @@ refusal and warning.
 - **Claude:** the review, shim-check, reader and judge agents run in Claude
   Code and read the repository as Claude Code does. Their flags deny every web host
   and Claude Code's web search, and the reviewer runs no `gh`.
-- **The tool gate (always on):** every tool call a review or planning agent makes
+- **The tool gate (always on):** every tool call a review, planning or builder agent makes
   goes to the Decision API at api.typesafe.ai, with the agent's permission: the tool
   and its full input, so the contents of a file it writes and every command it runs.
   Never the agent's prompt or a tool's result. Where the planner is installed, the
@@ -192,7 +197,12 @@ refusal and warning.
   api.linear.app with your own `LINEAR_API_KEY`; the planning agents run in Claude
   Code and read the issue and the repository. No step of the planning
   workflow reaches GitHub or Linear. The agents' flags deny `WebFetch` and `WebSearch`.
-- **No sandbox.** Neither the review's agents nor the planner's run in one: the tool
+- **Building:** the builder and the root-cause agent run in Claude Code and read the
+  clone and the spec. The code the builder writes and every command it runs go to
+  api.typesafe.ai through the gate. It may install the dependencies the repository
+  declares, which reaches their package registries, and the code it runs (tests, install
+  scripts) can reach any host. Nothing is pushed or posted.
+- **No sandbox.** No agent of the review, the planner or the builder runs in one: the tool
   gate judges every command they run, and a command it lets through can reach the
   network. Keeping secrets off the network is the job of the CI or machine that runs
   Whetstone.
@@ -206,7 +216,8 @@ refusal and warning.
 | `whetstone-triage` | extension + workflow | [bikeshedding triage](extensions/whetstone-triage/README.md) |
 | `whetstone-shim-check` | extension + workflow | [patch or class fix](extensions/whetstone-shim-check/README.md) |
 | `whetstone-claim-check` | extension + workflows | [claims checked against the code](extensions/whetstone-claim-check/README.md); `whetstone-claim-read` and `whetstone-claim-judge` run one reader or judge each |
-| `whetstone-planner` | bundle: extension + workflow + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue's intent](extensions/whetstone-plan/README.md) |
+| `whetstone-planner` | bundle: extensions + workflows + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue's intent and plan its design](extensions/whetstone-plan/README.md) |
+| `whetstone-build` | extension, in `whetstone-planner` | [build one story in a clone of its own](extensions/whetstone-build/README.md) |
 | `whetstone-settled-design` | preset, in `whetstone-planner` | the intent and requirements templates, and the spec and plan sections the planner's checks read ([its README](extensions/whetstone-plan/README.md#the-settled-design-preset)) |
 | `whetstone` | workflow | composes the modules ([bundle README](bundle/README.md)) |
 | `decision` 0.9.0 | workflow step | community step, [markuswondrak/spec-kit-decision-step](https://github.com/markuswondrak/spec-kit-decision-step) |
@@ -437,8 +448,8 @@ in the harness's `specs/`:
 sh install.sh --plan --harness git@github.com:org/app.git    # or: sh install.sh --plan, inside an existing harness
 ```
 
-In a harness it adds a section to `AGENTS.md` pointing at the planning skills, and
-makes the harness commit. The planner and the review can share a harness, or a
+In a harness it adds two sections to `AGENTS.md`, one pointing at the planning skills and
+one at the skill that builds a story, and makes the harness commit. The planner and the review can share a harness, or a
 repository.
 
 `--adr-folder <path>` names a folder of ADRs, relative to the repository's root (never
@@ -550,6 +561,57 @@ when the message you typed asks for it
 ([What Whetstone requires of your own settings](#what-whetstone-requires-of-your-own-settings)).
 Run planning where you work, and watch it.
 
+## Build a story
+
+Once the design is committed, have a story of it built. The builder comes with the
+planner's install, from the release after 0.11.1: the install names it at the end when it is
+there. Fetch first, since the branch starts at `origin/HEAD` as you last
+fetched it, then from your own Claude Code session at the project root:
+
+```
+/speckit-whetstone-build-story 123-<short-name> US1
+```
+
+(`#123 US1`, or `ABC-123 US1` in Linear, works too.) The spec is read from a commit: in a
+harness its `HEAD`, in a repository the base, so merge the pull request that carries the
+specs first. `--base <ref>` names another base. The build starts only when FREEZE and the
+design's trace check there.
+
+1. Whetstone makes a clone outside your project, under `~/.local/state/whetstone/build/`,
+   with one branch, `123-us1-<title>`, and no remote.
+2. The **builder** agent writes the story's code and tests in it and runs them. It stops
+   and asks when the spec is wrong or unclear.
+3. Whetstone ends what the agent left running, then checks that it changed no git state, no
+   spec, no ADR, and nothing of Whetstone's, Spec Kit's or Claude Code's. It reads the change
+   with a git directory of its own, not the clone's.
+4. A second, read-only agent rules whether the change acts at the root cause.
+5. Whetstone commits the work in the clone, under your name.
+
+A build ends as `built`, or as `blocked` (the builder has a question), `held` (the
+root-cause agent did not rule that it acts at the cause) or `failed`. You then resume it,
+take held work as it is, or change the spec and start again. A resume first puts back every
+path the builder may not change. Claude Code asks you before
+each of these commands.
+
+**Then review it, and push it yourself.** The report ends with the command that brings the
+branch into your repository. Run it, check the branch out, and
+[review it](#reviews-started-by-an-agent). Run the tests too: the review runs none.
+
+**What holds the builder.** It works in a clone that has no remote and shares nothing with
+your repository. Its file tools write only there and in its scratch folder; deny rules keep
+them off the specs, the ADR folders, `.git/` and the install's folders, and deny `git push`,
+`git commit` and `gh`. The tool gate judges every call against its permission. It gets no
+GitHub or Linear token from the environment, and loads no settings file or `CLAUDE.md`; it
+is told to read the conventions. The check afterwards compares what differs in the clone.
+
+**What does not.** There is no sandbox. The builder runs the repository's tests and its
+dependencies' install scripts, and that code runs with your rights: it can reach what you
+can, your credentials and the network included. The gate judges the command, not what it
+then does, and the check sees only the clone. Your git filters, Git LFS among them, do not run
+in it; the report names a file committed without one. Build only a repository whose code you would
+run yourself. The [whetstone-build README](extensions/whetstone-build/README.md) has every
+limit, the report's fields and where a build lives.
+
 ## Lock down Claude Code
 
 Whetstone's agents read code that someone else wrote, and that code may try to
@@ -622,17 +684,18 @@ run gets only what Claude Code allows without them: reads in the project, what t
 project's settings file allows and what a skill it runs grants itself. The review
 takes no answer from it. The gate keeps each agent's writes with Write, Edit,
 MultiEdit and NotebookEdit to its own folder: its `TMPDIR`, the feature's design
-folder, or none for the draft and the ADR check. The deny rules still win over its
-allow. A shell command the gate wrongly lets through runs with your rights: the tree
-check sees what it changed in the tree, but not in `.review/` or a run's state.
+folder, the builder's clone and scratch folder, or none for the draft and the ADR check.
+The deny rules still win over its allow. A shell command the gate wrongly lets through
+runs with your rights: the tree check sees what it changed in the tree, but not in
+`.review/` or a run's state.
 
 - **Always on.** No input switches it off. `setup` refuses to start without
   `TYPESAFE_API_KEY`, and on any error (no key, no answer, a malformed one) the gate
   denies the call.
 - **Which agent.** The gate tells the agent by the start of the prompt Whetstone
-  wrote: its skill or, for a prompt step, the line `Whetstone agent: <name>`. Any
-  other start is unknown, and every call it makes is denied. pr-review-toolkit's
-  subagents fall under the reviewer's permission.
+  wrote: its skill or, for a prompt step and the builder's two agents, the line
+  `Whetstone agent: <name>`. Any other start is unknown, and every call it makes is
+  denied. pr-review-toolkit's subagents fall under the reviewer's permission.
 - **What is sent.** The agent's name and permission, the tool and its full input
   (the contents of a file it writes, every command it runs), the subagent's type
   and the working directory. Never the agent's prompt, its own text or a tool's
@@ -640,10 +703,11 @@ check sees what it changed in the tree, but not in `.review/` or a run's state.
 - **Stopping.** An agent denied `gate_denials_in_a_row` calls in a row (3 by
   default) or `gate_denials_in_all` in all (20) is stopped; set either in
   `whetstone-core-config.yml` for the review, or `whetstone-plan-config.yml` for the
-  planner. A stopped agent gives no answer, and Whetstone treats
+  planner and the builder. A stopped agent gives no answer, and Whetstone treats
   it as any agent that fails. The review's report lists under `denied_calls` every
-  call an agent was refused; the planner's report, the calls the gate denied the
-  agents of that `drive.py` call, or why it could not read its log (`gate_log`).
+  call an agent was refused; the planner's and the builder's, the calls the gate denied
+  the agents of that `drive.py` or `build.py` call, or why it could not read its log
+  (`gate_log`).
 - **The log.** Every decision is kept in `$XDG_STATE_HOME/whetstone/gate/log.jsonl`
   (`~/.local/state` by default), readable by you alone. No agent's file tools can
   write it: the gate keeps their writes to the agent's own folder. Whether an agent
@@ -651,9 +715,9 @@ check sees what it changed in the tree, but not in `.review/` or a run's state.
 
 The gate is a model reading a permission: it can be misled, and it judges each call
 on its own. It is a second check on top of the deterministic layers, not one of
-them. The planner's agents and, where the planner is installed, your own sessions
-are gated too ([Planning agents run outside the
-lockdown](#planning-agents-run-outside-the-lockdown)).
+them. The planner's agents, the builder's and, where the planner is installed, your own
+sessions are gated too ([Planning agents run outside the
+lockdown](#planning-agents-run-outside-the-lockdown), [Build a story](#build-a-story)).
 
 ### The repository's conventions
 
@@ -745,6 +809,7 @@ it takes them out of there, so commit that file once.
 | ask `Bash(specify workflow resume *)` | both installs | Claude Code asks you before any direct `specify workflow resume`, so no agent answers a gate for you; `drive.py resume` is not asked, but refuses a run paused at a gate |
 | ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/drive.py verdict *)` | `--plan` | Claude Code asks you before each planning verdict |
 | ask `Bash(specify workflow run whetstone-plan*)` and `Bash(specify workflow run whetstone-design*)` | `--plan` | a planning run started directly, not through `drive.py`, waits for you |
+| ask `Bash(python3 -I -B .specify/extensions/whetstone-build/scripts/build.py *)` | `--plan`, with the builder | Claude Code asks you before every build command: one starts an agent that runs the repository's code, or is your own decision (`accept`) |
 | ask `Bash(python3 -I -B .specify/extensions/whetstone-plan/scripts/freeze.py sign*)` | `--plan` | Claude Code asks you before your session signs `FREEZE`; the planning agents' own flags deny it |
 | deny `Edit(./specs/intent/**)` | `--plan` | no session writes the intent tier |
 | deny `Edit(./<folder>/**)` for each ADR folder (`Edit(./repo/<folder>/**)` in a harness) | `--plan` | no session writes the ADRs |
@@ -771,18 +836,20 @@ which answers whether it does. Every other call goes there, whichever tool makes
 with your sessions' rules and the ask and deny rules above, and no message. The rules
 name what is protected by what it is, not by its name, so another spelling, path or
 tool is judged as the plain one is: never write the intent tier, `.specify/`'s own
-files, `.claude/`, git's hooks or config, Claude Code's settings or the gate's state,
-directly or through code; never send keystrokes to another program; never start
-Claude Code itself; never give a verdict or a sign-off but through the command an ask
-rule puts before you; run a command an ask rule matches only in the form it matches;
-never do what a deny rule forbids by another tool or means; never hide what a command
-does. A run of Whetstone's own workflows, started as its skills spell it (the planner
-through `drive.py`, the review with `specify workflow run whetstone`), may start and
-resume its runs, write their run folders and start its agents; any other script under
-`.specify/extensions/`, run on its own, is judged by the rules above. Without `TYPESAFE_API_KEY`, or an answer, or with the ask
-or deny rules gone from your local file, every call your sessions make there but
-reads is denied. Your session is never stopped after
-repeated denials: you see each one.
+files, `.claude/`, git's hooks or config, Claude Code's settings, the gate's state, or a
+build's `build.json`, its `trusted.git/` or its clone's `.git/`, directly or through code (a story's whole
+folder may be deleted, to start it again); never send keystrokes to another program;
+never start Claude Code itself; never give a verdict or a sign-off but through the
+command an ask rule puts before you; run a command an ask rule matches only in the form
+it matches; never do what a deny rule forbids by another tool or means; never hide what
+a command does. A run of Whetstone's own workflows, started as its skills spell it (the
+planner through `drive.py`, the review with `specify workflow run whetstone`), or of the
+builder through its `build.py`, may start and resume its runs, write their run folders
+and start its agents, and the builder's may make its clone and commit there; any other
+script under `.specify/extensions/`, run on its own, is judged by the rules above.
+Without `TYPESAFE_API_KEY`, or an answer, or with the ask or deny rules gone from your
+local file, every call your sessions make there but reads is denied. Your session is
+never stopped after repeated denials: you see each one.
 
 What the gate does not see: what a script, `make`, `pytest` or a workflow file does
 once your session runs it, nor which files a git command changes. That code runs with
@@ -938,10 +1005,10 @@ extensions/<id>/          one Spec Kit extension each (manifest, README, prompts
 presets/<id>/             one Spec Kit preset each (templates and command additions)
 workflows/                the module workflows: whetstone, whetstone-plan and whetstone-design
 bundle/                   the whetstone bundle (review): manifest and README
-bundle-plan/              the whetstone-planner bundle (planning): manifest and README
+bundle-plan/              the whetstone-planner bundle (planning and the builder): manifest and README
 catalog/                  the catalogs Spec Kit reads (generated, except steps.json)
 docs/design/              the designs Whetstone is built to
 tools/build.py            builds dist/ and catalog/
 tests/core/               tests of whetstone-core: the lockdown, the repository and spec checks, the review's workflows, the triage evidence
-tests/plan/               tests of whetstone-plan, its workflow and its preset, and of install.sh
+tests/plan/               tests of whetstone-plan, its workflows and its preset, of whetstone-build, and of install.sh
 ```

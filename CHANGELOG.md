@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- **New: the builder** (#9, parts 1 and 2). `/speckit-whetstone-build-story <feature> US1` has
+  one story of a signed and designed feature built by an agent. It works in a clone of its
+  own, outside your project, with no remote. `build.py` checks that it changed no git state,
+  spec, ADR or install file. A second, read-only agent rules whether the change acts at the
+  root cause, and `build.py` commits the work in the clone. You bring the branch over, review
+  it and push it: nothing is pushed or posted for you. The new `whetstone-build` extension
+  is part of the `whetstone-planner` bundle
+  ([its README](extensions/whetstone-build/README.md)).
+  - A build ends `built`, `blocked`, `held` or `failed`. `build.py resume` runs the builder
+    again in the same clone, after it has put back every path the builder may not change,
+    and `build.py accept` takes work the root-cause check held.
+  - **There is no sandbox.** The builder runs the repository's tests and installs its
+    dependencies with your rights, so that code can reach what you can.
+  - The tool gate has a permission for each of the two agents, `builder` and `root-cause`,
+    and your own session may not change a build's record or git directories.
+- `install.sh --plan` adds an ask rule for every `build.py` command, and in a harness a section
+  on building to `AGENTS.md`, once the builder is in the bundle it installed. Run it again
+  after the upgrade.
+- Not built yet: the hand-back check, the round verdicts, the build loop and the autonomous
+  replan.
+
 ## 0.11.1
 
 - **Fix: an issue whose spec folder holds no `spec.md` can be scoped again** (#5). Scope

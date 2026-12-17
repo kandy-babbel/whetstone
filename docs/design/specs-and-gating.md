@@ -1,10 +1,11 @@
 # Specs and gating
 
 Status: accepted, 2026-12-02. Whetstone 0.10.0 ships the spec tiers, FREEZE, both repository modes, the
-planner's Intent mode and interactive Design mode, and a review that grades against the intent. Not built yet, and
-tracked in [#9](https://github.com/kandy-babbel/whetstone/issues/9): the round verdicts and holds, the
-autonomous replan, the builder and the build loop. Sections 5 and 8, and section 6 on the replan, describe them as
-designed.
+planner's Intent mode and interactive Design mode, and a review that grades against the intent. The builder and its
+limits are built, unreleased so far; section 8 describes them as built, and what differs from the first design. Not
+built yet, and tracked in [#9](https://github.com/kandy-babbel/whetstone/issues/9): the hand-back check, the round
+verdicts and holds, the build loop and the autonomous replan. Section 5, the end of section 8, and section 6 on the
+replan describe them as designed.
 
 This document covers the planner, the reviewer and the builder, and how specs and people gate them. File and line
 references point at Whetstone 0.9.0 (commit 679b893) and at the reference design,
@@ -20,8 +21,8 @@ Claude Code documentation is quoted as read on 2026-12-02, for Claude Code 2.1.3
 - **A review round ends in one verdict, and the verdict routes the work.** PATCH and CLASS_FIX go back to the
   builder. REDESIGN goes to the planner, which replans the design tier on its own. RESCOPE and ESCALATE go to a
   person. Whetstone's own steps record every verdict and hold in the ledger; agents never write it.
-- **Whetstone ships a builder**, ported from the reference's `builder`: its build and root-cause skills, its
-  lane, and its rule that the model never pushes.
+- **Whetstone ships a builder**, after the reference's `builder`: one agent builds, another checks the root cause,
+  a lane holds both, and the model never pushes, nor commits.
 - **Two repository modes.** Mode 1: an organisation repository you cannot commit specs to; specs live in a
   harness. Mode 2: a repository you can change; specs live in it.
 - **Auto mode's method is applied where it fits.** It fits fully in one place: the planner's autonomous replan,
@@ -87,7 +88,7 @@ own pull-request process, in both modes.
 The hash covers all ADRs, pinned to that commit. An ADR merged later for another feature does not break existing
 sign-offs; it joins a feature's intent at that feature's next sign-off. A review warns when the ADR folders at its
 base differ from the pinned ones. `freeze check <feature>` recomputes the hash; in Mode 2 CI can run it, and in both
-modes every Design-mode run and every review does.
+modes every Design-mode run, every build and every review does.
 
 **Root cause.** The trace of a defect moves from `spec.md` to `research.md`. It is the planner's analysis, so it
 belongs to the design tier, and the builder's root-cause check reads it there.
@@ -99,7 +100,7 @@ belongs to the design tier, and the builder's root-cause check reads it there.
 | Where specs live | `specs/` in a harness: a repository of your own, with the organisation's repository cloned at `repo/` | `specs/` in the repository |
 | Where the ADRs live | The listed folders in the organisation's repository, read from `repo/`, never the harness's | The listed folders in the repository |
 | Who signs FREEZE | You, alone; no second approver | You. A spec PR and `CODEOWNERS` on `specs/intent/**` make it a reviewed merge |
-| What checks FREEZE | Whetstone's Design-mode and review runs | CI, and Whetstone's Design-mode and review runs |
+| What checks FREEZE | Whetstone's Design-mode and review runs, and every build | CI, Whetstone's Design-mode and review runs, and every build |
 | What the review grades against | Intent at the harness's `spec_ref`; ADRs at the commit FREEZE pins | Intent at the merge-base with `base_ref`; ADRs at the commit FREEZE pins |
 | Merge gate | None of Whetstone's. The review is advisory | The repository's own rulesets and CI |
 
@@ -210,48 +211,80 @@ instruction.
 
 ## 8. The builder
 
-Ported from the reference's `builder` (the `issue-tackle` and `root-cause-check` skills, builder ADRs 0002 to
-0004, and its lane in `SECURITY.md` §4 and §5), with three changes where Whetstone has no orchestrator and no
-managed settings.
+A person starts one build of one story, `/speckit-whetstone-build-story <feature> US1`. `build.py`, in the
+`whetstone-build` extension of the `whetstone-planner` bundle, makes a clone, runs the builder agent in it once, checks
+what it did, runs a read-only root-cause agent, and commits the work in the clone. The person brings the branch over,
+reviews it and pushes it. The [extension's README](../../extensions/whetstone-build/README.md) gives the commands, the
+report and every limit.
+
+It follows the reference's `builder` (the `issue-tackle` and `root-cause-check` skills, builder ADRs 0002 to 0004,
+and its lane in `SECURITY.md` §4 and §5). The prompts are Whetstone's own words.
 
 **What it keeps from the reference:**
-- It takes the issue and the story, and derives the intent and design folders and the branch
+- It takes the feature and the story, and derives the intent and design folders and the branch
   (`<issue>-us<k>-<slug>`) from them, never from a folder or branch it is handed (builder ADR-0002).
-- It stops before writing code when FREEZE does not check or the design folder is missing.
-- It implements the story's tasks at the root cause `research.md` traces, and refuses shims and workarounds.
-- Before hand-back, the root-cause check rules AT CAUSE, AT SYMPTOM, SPEC WRONG or CANNOT TELL.
-- It resolves a conflict by merging the default branch, never by rebasing or force-pushing (builder ADR-0004).
-- The model never pushes, comments or opens a PR. In the reference the orchestrator's hooks do that; here you do,
-  once the loop ends at CONVERGED_PUSHBACK.
-- Its lane: the tool gate grants each call against the builder's permission; deny rules keep it off the specs (both
-  tiers), the ADR folders, Whetstone's install, `.review/`, Claude Code config, `.git/config` and `.git/hooks`; no
-  MCP servers, and `TaskStop` denied. While the branch is locked for edits, a check after each step refuses any
-  change. There is no sandbox: keeping secrets off the network is the job of the CI that runs the builder.
+- It stops before any code is written when FREEZE does not check, the design folder is missing, or the design's trace
+  does not check.
+- It implements the story's tasks at the root cause `research.md` traces, at every site of the defect's class, and
+  refuses shims, workarounds and weakened tests.
+- The root-cause check rules `AT_CAUSE`, `AT_SYMPTOM`, `SPEC_WRONG` or `CANNOT_TELL`. Only the first is committed
+  without the person; anything else holds the work for them to resume or accept.
+- The model never pushes, comments or opens a PR. The person does.
 
-**What changes:**
-- **Flags instead of managed settings.** Whetstone runs on your machine and cannot install managed settings.
-  `builder.py flags` prints `--setting-sources "" --strict-mcp-config --settings '<json>'`, so no user or project
-  settings merge in, and the guard checks them before every build step, as `lockdown.py` does for the review.
+**What differs, and why:**
+- **The model makes no commit either.** It changes the clone's working tree and no git state at all, and `build.py`
+  commits the tree the checks saw. Any moved ref, config or hook is then a breach, with no need to tell a good commit
+  from a bad one, and what is committed is exactly what was checked.
 - **Its own clone instead of a worktree.** A worktree shares refs with the checkout under review. The research
   reproduced three ways a builder can then blind the next review: a `refs/replace` entry, a `.git/info/grafts`
-  entry, and moving `base_ref`. Whetstone's git now ignores replace refs and grafts, but a moved `base_ref`
-  cannot be detected from inside a shared repository. The builder works in a clone of its own, and the loop
-  fetches its branch with hooks off and no tags.
-- **A driver instead of the orchestrator.** A Spec Kit workflow, `whetstone-build`, runs the loop: build, hand-back
-  check, fetch, review, then route by verdict.
+  entry, and moving `base_ref`. The clone has no remote, shares no object with the person's repository and holds one
+  ref. The person fetches one commit from it, without tags: the one the checks saw, by its id.
+- **The checks use a git directory no agent is given.** The builder can write the clone's own `.git/`, and git believes
+  what it finds there: a planted commit-graph gave the base commit another tree, and hid a deleted ADR from the
+  comparison. So `build.py` copies the git directory when it makes the clone, as `trusted.git` beside it, and reads the
+  change, writes the diff and makes the commit with that copy.
+- **The clone lives outside the project,** under `~/.local/state/whetstone/build/`. Inside it, the repository's tools
+  would find the clone, and tools run in the clone would find the project above it.
+- **The spec is read from a commit** and copied beside the clone: a build cannot rest on an edit nobody committed. A
+  resume refuses when the spec has changed since. A base branch that is gone by then, as a merged one is, stops nothing.
+- **`build.py` undoes a breach of the lane.** The deny rules and the gate keep the builder from the very paths it would
+  have to restore. So a resume puts them back as the base has them before the builder runs again.
+- **Flags set by `build.py`, with no guard to check them.** The first design had `builder.py flags` print them for a
+  Spec Kit workflow to pass through the shell. `build.py` starts `claude -p` itself, so no shell variable carries them.
+  They are `--setting-sources ""`, `--strict-mcp-config`, default mode, the gate's two hooks and the deny rules. The
+  repository's settings file, skills and `CLAUDE.md` are not loaded; the prompt tells the agent to read the conventions.
+- **The tool gate is the planner's.** `build.py` uses `whetstone-plan`'s `gate.py` and its config, which is why the
+  builder is part of the planner's bundle and not one of its own.
 
-**The hand-back check** is the builder's stage 1. Before each review, `builder.py check` refuses a branch that
-touches the intent tier, the ADR folders, `.specify/` or `.claude/`, or that rewrote the reviewed head. It flags
-deleted tests, new skip markers, CI and dependency changes, and changed files no finding or task names. Its
-counter stops at 3 refusals in a row or 20 in all, with an ESCALATE hold. The review round is stage 2. It sees the
-diff, the intent and the flags, never the builder's prose.
+**The lane.** The gate keeps the builder's file tools to its clone and its scratch folder, and grants every other call
+against its permission ([tool-gate.md](tool-gate.md)). Deny rules keep its file tools off both spec tiers, the ADR
+folders, Whetstone's install, `.review/`, Claude Code's config and `.git/`, and deny `git push`, `git commit`, `git
+remote`, `git config`, `gh`, the web and `TaskStop`. Its environment holds no GitHub or Linear token and no SSH agent.
+After the agent, `build.py` ends every process that carries the run's tag, since Claude Code starts each command in a
+session of its own. It compares the clone's git state, read as files, with what it was, then every path the builder may
+never change. After the root-cause agent it checks that nothing changed at all. There is no sandbox:
+the repository's tests and install scripts run with the person's rights, and keeping secrets off the network is the
+job of the machine or CI that runs the builder.
+
+**Not built yet,** as designed:
+- **The build loop.** A Spec Kit workflow, `whetstone-build`, runs build, hand-back check, fetch, review, then routes
+  by verdict (section 5). It fetches the builder's branch with hooks off and no tags. Until then the person starts
+  each step, and fixes what a review finds.
+- **The hand-back check,** the builder's stage 1. Before each review, `builder.py check` refuses a branch that touches
+  the intent tier, the ADR folders, `.specify/` or `.claude/`, or that rewrote the reviewed head. The lane check does
+  the first part today. It flags deleted tests, new skip markers, CI and dependency changes, and changed files no
+  finding or task names. Its counter stops at 3 refusals in a row or 20 in all, with an ESCALATE hold. The review round
+  is stage 2. It sees the diff, the intent and the flags, never the builder's prose.
+- **Conflicts.** The builder resolves one by merging the default branch, never by rebasing or force-pushing (builder
+  ADR-0004). Today it merges nothing.
+- **The lock.** While the branch is locked for edits, a check after each step refuses any change.
 
 ## 9. Where the method fits
 
 Superseded for every agent Whetstone starts by [tool-gate.md](tool-gate.md): each agent's calls now go to a model
 that judges them against its permission, but for a file-tool write outside the agent's folder, which the gate denies
-without asking, with stop limits of 3 denials in a row and 20 in all. The table below is
-the design before the gate.
+without asking, with stop limits of 3 denials in a row and 20 in all. The builder is one of them, so its classifier
+is the gate, and its stops are the gate's. The table below is the design before the gate.
 
 | Auto mode's element | Planner, Intent | Planner, Design (interactive) | Planner, autonomous replan | Reviewer | Builder |
 |---|---|---|---|---|---|
@@ -277,4 +310,5 @@ the design before the gate.
 the gate logs every denial itself.
 
 - Do the steps of a Spec Kit workflow loop well enough for the `whetstone-build` driver, or does it need a script
-  like `drive.py`?
+  like `drive.py`? One build needs no workflow: `build.py` starts its two agents itself (section 8). The question
+  stays open for the loop.

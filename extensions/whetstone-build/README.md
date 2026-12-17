@@ -1,0 +1,226 @@
+# whetstone-build
+
+Builds one story of a feature whose intent you signed and whose design you committed.
+One agent, the **builder**, writes the code in a clone of its own. Whetstone's own script,
+`build.py`, checks what it changed, a second agent rules whether the change acts at the
+root cause, and `build.py` commits the work in that clone. You review the branch and push
+it.
+
+It does one build and stops there. It does not review its work, fix a review's findings,
+merge conflicts or plan again
+([what the design has beyond this](../../docs/design/specs-and-gating.md#8-the-builder)).
+
+It comes with the `whetstone-planner` bundle (`sh install.sh --plan`) and runs on
+`whetstone-plan`'s scripts: the checks of the spec, and the tool gate.
+
+## Run
+
+Sign the intent, commit the design, fetch, then from your own Claude Code session at the
+project root:
+
+```
+/speckit-whetstone-build-story 123-ledger-binding US1
+/speckit-whetstone-build-story #123 US1
+/speckit-whetstone-build-story ABC-123 US1
+```
+
+`US1` is a story `plan.md` lists, and one story is one pull request. The skill runs
+`build.py`, tells you what came of it, and resumes or accepts only when you say so. You
+can also run it yourself, from the project root, as `python3 -I -B
+.specify/extensions/whetstone-build/scripts/build.py`:
+
+```
+build.py start <feature> <story> [--base <ref>]
+build.py resume <feature> <story>     run the builder again in the same clone, told why the last run stopped
+build.py accept <feature> <story>     take work the root-cause check held: commit it as it is
+build.py status <feature> <story>     the last report
+```
+
+Claude Code asks you before your session runs any of them, through an ask rule the install
+adds. Here `<feature>` is the whole name, `123-ledger-binding`.
+
+## What a build does
+
+1. **Preflight.** The project is laid out as the planner needs it, `TYPESAFE_API_KEY` is
+   set, `claude` is on your `PATH`, and your git has a name and an email to commit with.
+2. **The spec, as committed.** `build.py` copies the feature's intent and design out of a
+   commit, never out of the working tree. FREEZE must check at that commit, and the design
+   must pass the check the planner ends with (`design.py check <feature> tasks`).
+3. **The clone.** A new repository outside your project, with one branch,
+   `<issue>-us<n>-<slug of the story's title>`, at the base commit. It holds that commit
+   alone, with no history before it, has no remote, shares no object with your repository,
+   and holds no other ref. `build.py` keeps a copy of its git directory beside it,
+   `trusted.git`, which no agent is given. When your repository is a partial clone
+   (`git clone --filter`), the files it still lacks of the base are fetched into it first,
+   from its remote with your own git, as a checkout of the base would.
+4. **The builder** writes the story's code and tests there, and runs them. It ends with
+   `Outcome: done`, every task built and its checks passing, or with `Outcome: blocked` and
+   what stands in the way.
+5. **The lane check,** also after a builder that failed. What the agent left running is ended
+   first. The clone's git state and the copy of the spec must be as they were, and no path the
+   builder may never change may differ. The change is read with `trusted.git`, so nothing
+   planted in the clone's `.git/` can hide a part of it.
+   Saying it is done with nothing changed is a failure too.
+6. **The root-cause check.** `build.py` records the change as a tree and a diff. A
+   read-only agent reads the diff, the intent and `research.md`, and rules `AT_CAUSE`,
+   `AT_SYMPTOM`, `SPEC_WRONG` or `CANNOT_TELL`. For a change that fixes no defect, it rules
+   whether each task is really built. The tree must be the same afterwards.
+7. **The commit.** On `AT_CAUSE`, `build.py` commits exactly that tree on the branch, in
+   `trusted.git`, under your name and email, with no hook run and no signature. The message
+   is the story's title and the tasks it builds. A copy of `trusted.git` then takes the place
+   of the clone's `.git/`.
+
+| | Harness (Mode 1) | Repository (Mode 2) |
+|---|---|---|
+| The specs are read at | the harness's `HEAD` | the base commit |
+| The code starts at | the base commit in `repo/` | the base commit |
+
+The base is the code repository's `origin/HEAD` as you last fetched it, or what `--base`
+names. Nothing warns you that it is old, so fetch first. In a repository the specs must be
+in the base: merge their pull request first, or name a base that has them.
+
+## The report
+
+`start`, `resume` and `accept` print one JSON report once a run has happened, whatever its
+result, and exit 0. They exit 1 (a problem found) or 2 (could not run) when there was
+nothing to run; each line then names its next step. `status` prints the last report again.
+
+| Status | Means | What you can do |
+|---|---|---|
+| `built` | The work is committed in the clone | bring it over and review it |
+| `blocked` | The builder did not finish every task: the spec is wrong or unclear, something is missing, or a check does not pass | change the spec and start again, or put right what is missing and resume |
+| `held` | The root-cause check ruled something other than `AT_CAUSE`; nothing is committed | resume, accept, or change the spec and start again |
+| `failed` | A step failed; `step` is `builder`, `lane`, `root-cause` or `commit` | read `stderr`, then resume or start again |
+| `running` | The build is going, at `step`; when it was cut off, `stderr` says so | wait, or resume |
+
+The other fields, each left out when there is nothing to say:
+
+- `feature`, `story`, `branch`, `tasks`: what is built.
+- `folder`, `clone`, `base`, `commit`: where it is, what it starts from, and the commit made.
+- `answer`: the path of the builder's answer, as `runs/<n>/builder.md`.
+- `root_cause`: the `verdict`, and `why`.
+- `stderr`: the problems found, each with its next step. A `built` story has some too when a
+  file was committed without its filter (see [the limits](#the-limits)), or when your
+  repository has the branch already, from an earlier build of the story: rename or delete
+  that one first, or git refuses `bring`; when your repository no longer has the base; or
+  when the clone could not be made to show the commit, which `bring` fetches all the same.
+- `denied_calls`: the calls the tool gate denied the agents; `gate_log`: why its log could
+  not be read.
+- `bring`, once built: the command that fetches the checked commit, as the branch, into your
+  code repository.
+
+**Resume** runs the builder again in the same clone, on top of what it left there. First
+`build.py` puts back the paths the builder may never change and takes away the `.git` of a
+repository nested in the clone, since the builder may do neither, and tells it which. It
+refuses a story that is built, one whose git state moved, one a process is still running,
+and one whose spec has changed since the copy was made. It looks for the spec on the branch
+it was read from, the harness's or the build's base; when that branch is gone, or no longer
+holds the spec, the copy stands. **Accept** takes only `held` work, and only while the clone is what
+the check saw.
+
+**Start again** by deleting the story's `folder`. `start` refuses while one for that story
+exists. Everything in it is thrown away. Never delete it while a run is going on: its agent
+would go on writing, at the same path, in the clone of the new build.
+
+## Bring it over, and review
+
+Run the report's `bring`. It is a `git fetch` from `trusted.git` that names the commit the
+checks saw, and makes the branch in your repository; it switches nothing. Then check the branch out (in a harness, in `repo/`) and
+review it: `/speckit-whetstone-core-review`, with no branch named, since a named one is
+looked for on `origin`. The review finds the feature's spec by the issue the branch's name
+starts with. It is a separate install: when it is on another checkout, fetch the base
+there first, then the branch the same way: without the base, git makes no branch, and only
+warns.
+
+Run the tests yourself before you push: the review runs none, and what the builder says of
+them is its own account. Fixing what the review finds, pushing and opening the pull request
+are yours.
+
+## Where it lives
+
+`~/.local/state/whetstone/build/` (or under `$XDG_STATE_HOME`), outside your project so
+that no tool of the repository finds it, in folders only you can read:
+
+```
+<project>-<hash>/<branch>/
+  clone/        the repository the builder works in
+  trusted.git/  its git directory as it was made, for the checks and the commit
+  spec/         the intent and the design it builds from
+  tmp/          the agents' scratch folder
+  runs/<n>/     each run's prompts and answers, its change.diff, and an empty gh folder for each agent
+  build.json    the last report and what the checks compare with
+  lock          held while a run goes on
+```
+
+Nothing is deleted for you. Once a branch is brought over, its folder can go.
+
+## The limits
+
+| The builder may not | What holds it |
+|---|---|
+| Touch your checkout | It works in a clone that shares no object or ref with it. The gate denies a file-tool write outside the clone and its scratch folder without asking |
+| Change `specs/`, the ADR folders, `.specify/`, `.claude/`, `.review/`, `.whetstone/` or `.gitmodules` | Deny rules for its file tools, the gate's permission for its commands, and the lane check, which compares every path afterwards, ignored ones in those folders included |
+| Change git state: commit, branch, add a remote, set a hook or config | Deny rules for `.git/` and for `git commit`, `git push`, `git remote` and `git config`, the permission, and a comparison of HEAD, every ref, the config, the hooks, `.git/info/` and `.git/objects/info/` with what they were |
+| Push, or comment or open a pull request | The clone has no remote; `git push` and `gh` are denied; the agents get no GitHub or Linear token from the environment, no SSH agent, an empty `gh` configuration and none of your git configuration |
+| Browse the web | `WebFetch` and `WebSearch` are denied, and no MCP server starts |
+| Take the repository's settings or skills as its own | `--setting-sources ""`: no settings file of yours or of the repository is loaded, nor a `CLAUDE.md` (managed settings of your organization still are). The prompt tells it to read the conventions that cover what it touches |
+| Have an answer counted with the gate off | `build.py` takes an answer only from an agent the gate recorded |
+
+The root-cause agent has the same limits, and its file tools may write only the scratch
+folder. An agent the gate denies too often is stopped (`gate_denials_in_a_row` and
+`gate_denials_in_all` in `whetstone-plan-config.yml`), and the run ends as `failed`. The
+builder is stopped after two hours, the root-cause agent after twenty minutes.
+
+**What they do not stop:**
+
+- **There is no sandbox.** The builder runs the repository's tests and build, and installs
+  its dependencies. That code, an install script included, runs with your rights: it can
+  read your files, your credentials among them, write outside the clone and reach the
+  network. Build only a repository whose code you would run yourself.
+- **The gate judges the command, not what it then does.** It is a model reading a
+  permission. It sees `npm test`, not what the tests do, and it can be wrong. A deny rule
+  matches one spelling of a command.
+- **The lane check sees the clone, and only afterwards.** It names what differs there. A
+  write elsewhere on your machine is not seen, and `trusted.git` and `build.json` are such a
+  place: the gate denies the agents both, but not the code they run.
+- **A process that hides is not ended.** After each agent `build.py` ends every process that
+  carries the run's tag in its environment, and fails the run when one cannot be ended. One
+  that dropped its environment, one that keeps replacing itself with a new process, or on
+  macOS one whose environment `ps` does not show, goes on. `bring` names the checked commit, so what such a process does to the clone later is not
+  brought over.
+- **Your git filters do not run in the clone,** Git LFS among them. A file kept in LFS is its
+  pointer text there, so a test that reads it can fail. A new or changed file that has a
+  filter is committed as it is, and the report names it: `git add --renormalize` puts that
+  right in your repository.
+- **A tool that installs git hooks fails the build.** Some packages set hooks or
+  `core.hooksPath` when they are installed. That is a change of git state, so the run fails
+  and the story starts again. `HUSKY=0` is set for the agents, which switches Husky off, and
+  the builder is told to switch others off.
+- **A file git ignores is not committed,** and the report does not name it.
+- **The root-cause check is a model's judgement,** and so is the builder's word that the
+  tests pass. The review and you come after it.
+- **The spec, the issue and the code are text an agent reads,** and can be written to
+  mislead it. The prompts say they are data, which is no boundary.
+
+## What leaves your machine
+
+- **Claude:** both agents run in Claude Code and read the clone and the spec.
+- **api.typesafe.ai:** every tool call either agent makes, with its full input: the code
+  the builder writes and every command it runs.
+- **Your repository's remote,** only when your repository is a partial clone: `start` and
+  `resume` fetch the files it lacks of the base.
+- **Package registries,** when the builder installs the dependencies the repository
+  declares or adds one the design names, and whatever the code it runs reaches.
+
+Nothing is pushed or posted.
+
+## Contract
+
+- **Needs** `whetstone-plan` beside it, at the same version, and `TYPESAFE_API_KEY`.
+- **Reads** `specs/intent/<feature>/` and `specs/design/<feature>/` at a commit, the code
+  repository at the base commit, and `adr_folders` and the gate's limits in
+  `whetstone-plan-config.yml`.
+- **Writes** the story's folder, and nothing in the project or the code repository: `bring`
+  is yours to run.
+- `story.py` reads the spec and names the branch; `workspace.py` makes the clone, checks it
+  and commits. Both are imported by `build.py`.

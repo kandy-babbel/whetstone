@@ -1,0 +1,40 @@
+schema_version: '1.0'
+extension:
+  id: whetstone-build
+  name: 'Whetstone: build'
+  version: 0.11.1
+  description: Builds one story of a signed and designed feature with one agent, in a clone of its own outside the
+    project, each of its tool calls judged by the tool gate. Checks what the agent changed, has a second, read-only
+    agent rule whether the change acts at the root cause, and commits the work in the clone, for the person to
+    review and push. Needs whetstone-plan. Pushes and posts nothing.
+  author: Kirill Andriychuk
+  license: MIT
+requires:
+  speckit_version: '>=1.3.3'
+provides:
+  scripts:
+  - name: build
+    file: scripts/build.py
+    description: build a story, resume a build that stopped, take work the root-cause check held, or print a build's
+      last report; starts the builder and root-cause agents under whetstone-plan's tool gate, and makes the commit
+      itself after its checks
+    runtimes: &id001
+    - python
+  - name: story
+    file: scripts/story.py
+    description: copies a feature's committed intent and design out of the project, checks the sign-off and the
+      design's trace, and reads the story, its tasks and its branch from them
+    runtimes: *id001
+  - name: workspace
+    file: scripts/workspace.py
+    description: the story's clone, which has no remote and shares nothing with the person's repository; refuses git
+      state the agent moved and changes outside its lane, and commits the tree the checks saw
+    runtimes: *id001
+  commands:
+  - name: speckit.whetstone-build.story
+    file: commands/story.md
+    description: Build one story of a designed feature (US1) with the builder agent in a clone of its own, and say
+      how to bring its branch over for a review
+tags:
+- build
+- whetstone

@@ -381,7 +381,8 @@ adr_folders:
 
 `docs/adr` is the default. Write one plain folder per line; `adr_folders: []` lists
 none. Spec Kit installs the file from the extension's template and never overwrites
-it; commit it. The same file sets when the tool gate stops a planning agent:
+it; commit it. The same file sets when the tool gate stops a planning agent, or one of the
+builder's two ([whetstone-build](../whetstone-build/README.md) runs them):
 `gate_denials_in_a_row` (3 by default) and `gate_denials_in_all` (20), each a whole
 number of 1 or more, which the preflight checks. A stopped agent gives no answer
 and writes nothing more; the checks after its step show what is missing. Each
