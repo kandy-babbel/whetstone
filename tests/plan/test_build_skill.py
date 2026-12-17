@@ -1,10 +1,12 @@
 """The skill that builds a story, and the extension's README, say what build.py does: every command they name is one it
 takes, in the form the install's ask rule matches, and every status, step, verdict and field it reports is explained."""
 import ast
+import os
 import re
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import yaml
@@ -90,6 +92,19 @@ class Prompts(unittest.TestCase):
         self.assertIn("decision record folders", told)
 
 
+    def test_what_keeps_an_agent_in_its_lane_is_said(self):
+        for text, rules in ((self.builder, (
+                "Change no git state", "Never make a check pass by weakening it", "Write only in this clone",
+                "No push, no pull request", "Read no credentials. Start no subagent", 
+                "What git ignores is not delivered", "do not look for another way to do the same thing")),
+                            (self.root_cause, (
+                "You change nothing", "Do not write in the clone or the spec, and do not change git state",
+                "Reach no network. Start no subagent", "Be strict", "and not in the change"))):
+            for rule in rules:
+                with self.subTest(rule=rule):
+                    self.assertIn(rule, re.sub(r"\s+", " ", text))
+
+
 class OneWayToAskGit(unittest.TestCase):
     """git is run by the few functions that stop at an exit status nobody expected, and by nothing else: what could not
     be read is then never taken for what is not there."""
@@ -109,8 +124,23 @@ class OneWayToAskGit(unittest.TestCase):
                         found.add((path.name, function.name if isinstance(function, ast.FunctionDef) else ""))
         self.assertEqual(found, {("workspace.py", "_run"), ("workspace.py", "_persons_git"), ("freeze.py", "_git")})
 
+    def test_every_other_status_a_call_takes_for_an_answer_is_one_of_these(self):
+        """A status added here is a failure read as an answer, unless git says just that by it."""
+        found = []
+        for path in (*sorted(BUILD_SCRIPTS.glob("*.py")), Path(build.freeze.__file__)):
+            for call in (node for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Call)):
+                said = {word.arg: ast.unparse(word.value) for word in call.keywords}
+                if said.get("ok", "ok") != "ok":
+                    found.append((path.name, said["ok"]))
+        self.assertEqual(sorted(found), [
+            ("build.py", "(0, 128)"),       # rev-parse: the ref names nothing, which `_commit` asks after
+            *[("freeze.py", "(0, 1)")] * 2,     # rev-parse: the ref names nothing, or nothing that is a commit
+            *[("workspace.py", "(0, 1)")] * 3,  # config: not set
+            ("workspace.py", "range(-64, 256)")])  # a fetch, after which what is still missing is asked
+
     def test_each_of_them_stops_at_a_status_that_is_not_expected(self):
-        with tempfile.TemporaryDirectory() as none:
+        with tempfile.TemporaryDirectory() as none, unittest.mock.patch.dict(
+                os.environ, {"LC_ALL": "C", "GIT_CEILING_DIRECTORIES": str(Path(none).resolve().parent)}):
             for ask in (lambda **how: build.workspace._run("-C", none, "rev-parse", "HEAD", what="x", **how),
                         lambda **how: build.workspace._persons_git(Path(none), "rev-parse", "HEAD", what="x", **how),
                         lambda **how: build.freeze._git(none, "rev-parse", "HEAD", what="x", **how)):

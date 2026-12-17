@@ -7,9 +7,11 @@ import contextlib
 import hashlib
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 import unittest.mock
 import zlib
@@ -17,13 +19,14 @@ from pathlib import Path
 
 import paths  # noqa: F401  puts the scripts on the path
 
+import build
 import workspace
 
 BRANCH = "7-us1-demo"
 ADRS = ["docs/adr"]
 WHO = ("Ada L", "ada@example.test")
 GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
 GIT = ("git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "init.defaultBranch=main")
 FILES = {"src/app.py": "x = 1\n", "src/lib.py": "y = 1\n", "specs/intent/7-demo/spec.md": "# Intent\n",
          "docs/adr/0001.md": "# One\n", ".claude/settings.json": "{}\n", ".gitignore": "build/\n*.local.json\n"}
@@ -113,6 +116,10 @@ class Where(Case):
                 found.append(workspace.project_folder(env))
         self.assertEqual(found[0], found[1])
         self.assertRegex(found[0].name, r"^source-[0-9a-f]{12}$")
+        (self.tmp / "way").symlink_to(self.source)
+        with contextlib.chdir(self.source):
+            self.assert_stops(2, "inside this project", call=lambda: workspace.project_folder(
+                {"XDG_STATE_HOME": str(self.tmp / "way")}))
         with contextlib.chdir(self.source):
             self.assert_stops(2, "inside this project", call=lambda: workspace.project_folder(
                 {"XDG_STATE_HOME": str(self.source / ".state")}))
@@ -131,7 +138,8 @@ class Create(Case):
         self.assertEqual((self.clone / "src/app.py").read_text(), FILES["src/app.py"])
         self.assertEqual(stat.S_IMODE(self.clone.stat().st_mode), 0o700)
         left = {p.name for p in (self.clone / ".git").iterdir()}
-        self.assertFalse(left & {"hooks", "info", "FETCH_HEAD"}, left)
+        self.assertFalse(left & {"hooks", "FETCH_HEAD"}, left)
+        self.assertEqual([p.name for p in (self.clone / ".git/info").iterdir()], ["exclude"])
         self.assertNotIn(str(self.source), (self.clone / ".git/config").read_text())
         trusted = workspace.trusted(self.clone)
         self.assertEqual(trusted.parent, self.clone.parent)
@@ -162,7 +170,17 @@ class Create(Case):
         for name in ("post-checkout", "reference-transaction"):
             self.write(f".git/hooks/{name}", f"#!/bin/sh\ntouch {ran}\n", self.source)
             (self.source / ".git/hooks" / name).chmod(0o755)
-        self.create()
+        # And a filter their git has: its program runs in the clone for neither the base's files nor the builder's.
+        self.write("gitconfig", "".join(f'[filter "x"]\n\t{each} = touch {ran}; cat\n' for each in ("clean", "smudge")),
+                   self.tmp)
+        self.write(".gitattributes", "src/* filter=x\n", self.source)
+        self.base = self.save()
+        ran.unlink()  # by the hook, at that commit
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
+            self.create()
+            self.write("src/app.py", "changed\n")
+            self.commit()
+            workspace.unfiltered(self.clone, workspace.tree(self.clone))
         self.assertFalse(ran.exists())
 
     def test_what_cannot_be_cloned_stops_and_leaves_nothing(self):
@@ -276,7 +294,26 @@ class Create(Case):
         self.assertEqual((self.clone / "src/app.py").read_text(), "work\n")
 
 
+class Removed(unittest.TestCase):
+    def test_a_read_only_folder_goes_and_what_a_link_in_it_leads_to_stays(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            top, away = Path(tmp, "top"), Path(tmp, "away")
+            (top / "a/b").mkdir(parents=True)
+            away.mkdir()
+            (top / "a/b/file").touch()
+            (top / "a/link").symlink_to(away)
+            for folder, mode in ((away, 0o500), (top / "a/b", 0), (top / "a", 0o500), (top, 0o500)):
+                folder.chmod(mode)
+            workspace._remove(top)
+            self.assertFalse(top.exists())
+            self.assertEqual(stat.S_IMODE(away.stat().st_mode), 0o500)
+
+
 class Moved(Cloned):
+    def test_a_trusted_git_directory_that_is_gone_is_told(self):
+        shutil.rmtree(workspace.trusted(self.clone))
+        self.moved("trusted.git", "is gone")
+
     def test_a_link_in_the_clones_place_is_told(self):
         self.clone.rename(self.tmp / "elsewhere")
         self.clone.symlink_to(self.tmp / "elsewhere")
@@ -367,13 +404,207 @@ class ChangedByWhatTheBaseOrThePersonHas(Case):
         self.write("build/out.o", "")
         self.assertEqual(workspace.changed(self.clone), ["build/out.o"])
 
-    def test_what_the_person_ignores_everywhere_is_no_change(self):
-        self.write("ignore", ".idea/\n", self.tmp)
-        self.write("gitconfig", f"[core]\n\texcludesFile = {self.tmp / 'ignore'}\n", self.tmp)
+
+class OneSetOfRules(Case):
+    """What git ignores in the clone is what the person's git ignores in the source, to the builder's git and to the
+    checks, wherever the rule is written."""
+    LEFT = {"a.idea": "ignored", "lib/store.py": "ignored", "src/new.py": "", "build/out.o": "ignored"}
+
+    def agree(self, ignored=tuple(path for path, how in LEFT.items() if how), **env):
+        env = {"HOME": str(self.tmp), "XDG_CONFIG_HOME": "", **env}
+        with unittest.mock.patch.dict(os.environ, env):
+            self.create()
+            for path in self.LEFT:
+                for where in (self.source, self.clone):
+                    self.write(path, "x\n", where)
+            new = sorted(self.LEFT.keys() - set(ignored))
+            status = ("status", "--porcelain", "-uall")
+            persons = subprocess.run(["git", "-C", self.source, *status], capture_output=True, text=True, check=True,
+                                     env={k: v for k, v in os.environ.items() if k != "GIT_CONFIG_NOSYSTEM"}).stdout
+            builders = subprocess.run(["git", "-C", self.clone, *status], capture_output=True, text=True, check=True,
+                                      env={**GIT_ENV, **env, **build.AGENT_ENV}).stdout
+        # The rules as they are now, whatever becomes of the person's after it.
+        self.assertEqual(workspace.changed(self.clone), new)
+        self.assertEqual(persons, "".join(f"?? {path}\n" for path in new))
+        self.assertEqual(builders, persons)
+        self.assertEqual(workspace.ignored(self.clone),
+                         sorted({f"{path.split('/')[0]}/" if "/" in path else path for path in ignored}))
+
+    def rules(self, text="*.idea\nlib/\n", path="ignore"):
+        self.write(path, text, self.tmp)
+        return self.tmp / path
+
+    def test_rules_of_the_persons_configuration(self):
+        self.write("gitconfig", f"[core]\n\texcludesFile = {self.rules()}\n", self.tmp)
+        self.agree(GIT_CONFIG_GLOBAL=str(self.tmp / "gitconfig"))
+
+    def test_rules_of_a_setting_of_the_repository_alone(self):
+        self.rules()
+        git(self.source, "config", "core.excludesFile", "~/ignore")
+        self.agree()
+
+    def test_rules_of_the_file_git_reads_when_none_is_set(self):
+        self.rules(path=".config/git/ignore")
+        self.agree()
+
+    def test_that_file_counts_for_nothing_when_another_is_set(self):
+        self.rules(path=".config/git/ignore")
+        git(self.source, "config", "core.excludesFile", str(self.tmp / "none"))
+        self.agree(ignored=("build/out.o",))
+
+    def test_set_to_nothing_is_not_the_same_as_not_set(self):
+        self.rules(path=".config/git/ignore")
+        git(self.source, "config", "core.excludesFile", "")
+        self.agree(ignored=("build/out.o",))
+
+    def test_rules_of_a_setting_in_the_environment(self):
+        self.agree(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.excludesFile", GIT_CONFIG_VALUE_0=str(self.rules()))
+
+    def test_rules_of_the_repositorys_own_exclude_file_win_over_the_persons(self):
+        git(self.source, "config", "core.excludesFile", str(self.rules("*.idea\nsrc/new.py")))
+        self.write(".git/info/exclude", "!src/new.py\nlib/\n", self.source)
+        self.agree()
+
+    def test_rules_that_cannot_be_read_stop_before_a_clone_is_made(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads every file")
+        rules = self.rules()
+        git(self.source, "config", "core.excludesFile", str(rules))
+        rules.chmod(0)
+        self.assert_stops(2, str(rules), "cannot be read", call=self.create)
+        self.assertFalse(self.clone.exists())
+
+
+class Ignored(Cloned):
+    def test_each_is_named_by_the_topmost_folder_that_holds_nothing_of_the_change(self):
+        for path in ("a.local.json", "src/b.local.json", "src/build/x", "src/build/deep/y", "build/z",
+                     "new/pkg/mod.py", "new/pkg/build/w", "new/only/build/v"):
+            self.write(path, "x\n")
+        self.assertEqual(workspace.ignored(self.clone), ["a.local.json", "src/b.local.json", "build/", "new/only/",
+                                                         "new/pkg/build/", "src/build/"])
+
+
+    def test_it_takes_about_as_long_as_the_work_itself_however_much_there_is(self):
+        for n in range(1500):
+            self.write(f"a/{n}/m.py", "x\n")
+            self.write(f"a/{n}/build/{n % 7}/w", "x\n")
+        began = time.monotonic()
+        workspace.changed(self.clone)
+        work = time.monotonic() - began
+        self.assertEqual(len(workspace.ignored(self.clone)), 1500)
+        self.assertLess(time.monotonic() - began - work, 3 * work + 1)
+
+
+class BehindALink(Cloned):
+    def test_what_heads_files_became_is_the_builders_whatever_the_link_leads_to(self):
+        closed = self.tmp / "closed"
+        (closed / "in").mkdir(parents=True)
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        for target in ("src", str(closed / "in"), str(closed), "nowhere"):  # the first is a loop
+            with self.subTest(target=target):
+                shutil.rmtree(self.clone / "src", ignore_errors=True)
+                (self.clone / "src").unlink(missing_ok=True)
+                (self.clone / "src").symlink_to(target)
+                self.assertEqual(workspace.outside(self.clone, ADRS), [])
+                self.assertIn("src", workspace.changed(self.clone))
+
+
+class LedTo(Case):
+    """A folder the builder may not change can link to what it may: that is its to change, and the person is told."""
+
+    def links(self, **links):
+        for path, target in links.items():
+            (self.source / ".claude").mkdir(exist_ok=True)
+            workspace._remove(self.source / ".claude" / path)
+            (self.source / ".claude" / path).symlink_to(target)
+        self.base = self.save()
         self.create()
-        self.write(".idea/workspace.xml", "x\n")
-        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
-            self.assertEqual(workspace.changed(self.clone), [])
+
+    def led(self, changes, told):
+        """With each of `changes` written, no problem is told, nothing is put back, and `told` is what the person is."""
+        for path in changes:
+            self.write(path, "mine\n")
+        self.assertEqual(workspace.outside(self.clone, ADRS), [])
+        self.assertEqual(workspace.restore(self.clone, ADRS), [])
+        self.assertEqual(workspace.changed(self.clone), sorted(changes))
+        self.assertEqual(workspace.led_to(self.clone, workspace.tree(self.clone), ADRS), told)
+
+    def test_files_folders_and_what_is_not_there_yet(self):
+        self.write(".agents/rules/a.md", "x\n", self.source)
+        self.write(".agents/one.json", "x\n", self.source)
+        self.links(rules="../.agents/rules", one="../.agents/one.json", new="../.agents/new.json")
+        self.led([".agents/rules/a.md", ".agents/rules/b.md", ".agents/one.json", ".agents/new.json", ".agents/x.md"],
+                 {".agents/rules/a.md": ".claude/rules", ".agents/rules/b.md": ".claude/rules",
+                  ".agents/one.json": ".claude/one", ".agents/new.json": ".claude/new"})
+
+    def test_a_folder_that_is_a_link_itself(self):
+        shutil.rmtree(self.source / ".claude", ignore_errors=True)
+        self.write(".agents/a.md", "x\n", self.source)
+        (self.source / ".claude").symlink_to(".agents/")
+        self.base = self.save()
+        self.create()
+        self.led([".agents/a.md"], {".agents/a.md": ".claude"})
+
+    def test_links_that_lead_on_to_links(self):
+        self.write("kept/deep/b.md", "x\n", self.source)
+        for path, target in (("two/x", "../kept"), ("kept/three", "./../far"), ("far", "deeper/./end")):
+            (self.source / path).parent.mkdir(exist_ok=True)
+            (self.source / path).symlink_to(target)
+        self.links(one="../two/x")
+        self.led(["deeper/end/new.md", "deeper/other.md", "two/y.md", "kept/c.md"],
+                 {"deeper/end/new.md": ".claude/one", "kept/c.md": ".claude/one"})
+        (self.clone / "far").unlink()  # a link on the way
+        (self.clone / "far").symlink_to("src")
+        self.assertEqual(workspace.led_to(self.clone, workspace.tree(self.clone), ADRS)["far"], ".claude/one")
+
+    def test_links_that_lead_nowhere_of_the_change(self):
+        self.links(top="..", out="../../away", root="/etc", git="../.git/config", loop="loop", up="../x/..",
+                   around="../specs")
+        self.led(["src/app.py"], {})
+
+    def test_what_is_beside_the_way_is_not_led_to(self):
+        self.write("packages/agents/rules/a.md", "x\n", self.source)
+        (self.source / "ai").symlink_to("packages/agents")
+        self.links(rules="../ai/rules")
+        self.led(["packages/agents/rules/a.md", "packages/agents/src/x.ts"],
+                 {"packages/agents/rules/a.md": ".claude/rules"})
+        (self.clone / "ai").unlink()
+        self.assertEqual(workspace.led_to(self.clone, workspace.tree(self.clone), ADRS)["ai"], ".claude/rules")
+
+    def test_a_link_in_an_adr_folder(self):
+        (self.source / "docs/adr/latest.md").symlink_to("../guide.md")
+        self.links()
+        self.led(["docs/guide.md", "docs/other.md"], {"docs/guide.md": "docs/adr/latest.md"})
+
+    def test_what_is_told_is_what_the_tree_changes_and_not_what_is_in_the_clone_since(self):
+        self.write(".agents/a.md", "x\n", self.source)
+        self.write(".agents/b.png", "x\n", self.source)
+        self.links(rules="../.agents")
+        self.write(".agents/a.md", "mine\n")
+        self.write(".agents/b.png", "mine\n")
+        self.write(".gitattributes", "*.png filter=lfs\n")
+        tree = workspace.tree(self.clone)
+        self.write(".gitattributes", "*.md filter=lfs\n")
+        self.write(".agents/a.md", "x\n")
+        self.write(".agents/late.md", "x\n")
+        self.assertEqual(workspace.led_to(self.clone, tree, ADRS),
+                         {".agents/a.md": ".claude/rules", ".agents/b.png": ".claude/rules"})
+        self.assert_lines(workspace.unfiltered(self.clone, tree), "`.agents/b.png` has the filter `lfs`")
+
+    def test_what_is_ignored_where_a_link_leads_is_no_ones_change(self):
+        self.write(".gitignore", "node_modules/\n", self.source)
+        self.write("kept/a.md", "x\n", self.source)
+        self.links(kit="../node_modules/@acme/kit", kept="../kept")
+        for path in ("node_modules/@acme/kit/S.md", "kept/node_modules/pad/index.js"):
+            self.write(path, "x\n")
+        self.led(["src/app.py"], {})
+
+    def test_there_may_be_thousands(self):
+        for n in range(2000):
+            self.write(f".agents/{n}/S.md", "x\n", self.source)
+        self.links(**{f"s{n}": f"../.agents/{n}" for n in range(2000)})
+        self.led([".agents/7/S.md"], {".agents/7/S.md": ".claude/s7"})
 
 
 class Changed(Cloned):
@@ -511,6 +742,44 @@ class Restore(Cloned):
         self.assertEqual(workspace.changed(self.clone), ["docs/guide.md", "src/app.py"])
         self.assertEqual(workspace.restore(self.clone, ADRS), [])
 
+    @unittest.skipUnless(os.geteuid(), "root reads everything")
+    def test_a_guarded_path_that_cannot_be_read_is_put_back_all_the_same(self):
+        self.write(".claude/z/a.md", "x\n")
+        (self.clone / ".claude/z").chmod(0)
+        (self.clone / "docs/adr/0001.md").chmod(0)
+        (self.clone / "docs/adr").chmod(0)
+        (self.clone / "docs").chmod(0)
+        self.assertIn(".claude/z/a.md", workspace.restore(self.clone, ADRS))
+        self.assertEqual(workspace.changed(self.clone), [])
+        self.assertFalse((self.clone / ".claude/z").exists())
+
+    def test_a_link_of_the_base_above_a_guarded_path_is_put_back(self):
+        (self.source / "docs").rename(self.source / "pages")
+        (self.source / "docs").symlink_to("pages")
+        self.base, self.clone = self.save(), self.tmp / "other" / "clone"
+        self.create()
+        self.assertEqual(workspace.restore(self.clone, ADRS), [])
+        for write in (lambda: None, lambda: self.write("docs/adr/0001.md", "mine\n")):
+            (self.clone / "docs").unlink()
+            write()
+            self.assertIn("docs", workspace.restore(self.clone, ADRS))
+            self.assertEqual(os.readlink(self.clone / "docs"), "pages")
+            self.assertEqual(workspace.outside(self.clone, ADRS), [])
+            self.assertEqual(workspace.changed(self.clone), [])
+
+    def test_a_folder_behind_a_link_above_a_guarded_path_is_left_as_it_is(self):
+        away = self.tmp / "away"
+        self.write("docs/adr/0001.md", "theirs\n", away)
+        shutil.rmtree(self.clone / "docs")
+        (self.clone / "docs").symlink_to(away)
+        for guard, closed in (("docs/adr", away), ("docs/docs/adr", away / "docs")):
+            closed.chmod(0o555)
+            self.addCleanup(closed.chmod, 0o755)
+            workspace.restore(self.clone, (guard,))
+            self.assertEqual(closed.stat().st_mode & 0o777, 0o555)
+            workspace._remove(self.clone / "docs")
+            (self.clone / "docs").symlink_to(away)
+
     def test_a_guarded_path_in_another_case_goes(self):
         if (self.clone / "SPECS").exists():
             self.skipTest("this file system ignores case")
@@ -602,6 +871,11 @@ class Outside(Cloned):
         self.write("specs/design/hidden.md", "x\n")
         self.outside("`.claude/settings.local.json` was added where git ignores it", "`specs/design/hidden.md`",
                      "`specs/design/.gitignore`", lines=3)
+        for target in (self.tmp, self.source / "src/app.py"):  # a folder, a file
+            with self.subTest(target=target):
+                workspace.restore(self.clone, ADRS)
+                (self.clone / ".claude/x.local.json").symlink_to(target)
+                self.outside("`.claude/x.local.json` was added where git ignores it")
 
     def test_a_folder_that_cannot_be_listed_is_a_problem_wherever_it_is(self):
         if os.geteuid() == 0:
@@ -614,14 +888,49 @@ class Outside(Cloned):
                 folder.chmod(mode)
                 try:
                     if told:
-                        self.outside("could not open directory", "make that folder readable or remove it")
-                        self.assert_stops(1, "could not open directory", call=lambda: workspace.tree(self.clone))
+                        self.outside(f"`{path}`, which may be part", "cannot be read", "readable or remove it")
+                        self.assert_stops(1, "cannot be read", call=lambda: workspace.tree(self.clone))
                     else:
                         self.assertEqual(workspace.outside(self.clone, ADRS), [])
+                        self.assertEqual(workspace.ignored(self.clone), ["build/"])
                 finally:
                     folder.chmod(0o700)
+                workspace._remove(self.clone / path)
                 workspace.restore(self.clone, ADRS)
-                workspace._remove(self.clone / "src/pay")
+
+    def test_a_changed_file_git_cannot_reach_is_a_problem_wherever_it_is(self):
+        """git says so, keeps what HEAD has and ends well."""
+        if os.geteuid() == 0:
+            self.skipTest("root reads every file")
+        for path in ("src/app.py", "specs/intent/7-demo/spec.md"):
+            with self.subTest(path=path):
+                self.write(path, "changed\n")
+                folder = (self.clone / path).parent
+                folder.chmod(0o600)  # its names can be listed, and nothing in it opened
+                try:
+                    self.outside(f"`{Path(path).parent}`, which may be part", "Permission denied", "remove it")
+                    self.assert_stops(1, "Permission denied", call=lambda: workspace.tree(self.clone))
+                finally:
+                    folder.chmod(0o700)
+                workspace._put_back(self.clone, [path])
+
+    def test_what_git_has_to_say_of_attributes_and_line_ends_stops_nothing(self):
+        """It says so at nearly every command, of the base's files and of the builder's."""
+        lines = ("*.sln text eol=crlf  # Windows only", "!*.png binary", "*.txt text", f"*.x {'a' * 2100}")
+        for path in (".gitattributes", "vendor/.gitattributes"):
+            self.write(path, "\n".join((*lines, "[attr]gen -diff", "")), self.source)
+        alternates = self.source / ".git/objects/info/alternates"
+        alternates.write_text(f"{self.tmp}/gone\n")
+        self.base, self.clone = self.save(), self.tmp / "other" / "clone"
+        self.create()
+        self.assertEqual(workspace.outside(self.clone, ADRS), [])
+        self.write("src/.gitattributes", "!*.png binary\n")
+        self.write("src/a.txt", "one\r\ntwo\r\n")
+        self.write("docs/adr/0001.md", "mine\n")
+        self.outside("docs/adr/0001.md")
+        self.assertEqual(workspace.restore(self.clone, ADRS), ["docs/adr/0001.md"])
+        self.assertEqual(workspace.changed(self.clone), ["src/.gitattributes", "src/a.txt"])
+        self.assertEqual(workspace.unfiltered(self.clone, workspace.tree(self.clone)), [])
 
     def test_a_guarded_folder_git_ignores_that_cannot_be_listed_raises(self):
         if os.geteuid() == 0:
@@ -849,15 +1158,57 @@ class Commit(Cloned):
         self.write(".gitattributes", "*.png filter=lfs\nsrc/* filter\n*.txt -filter\n0.bin filter=\n")
         self.write("0.bin", "raw\n")
         self.work()
-        self.assertEqual(workspace.unfiltered(self.clone), [])
+        self.assertEqual(workspace.unfiltered(self.clone, workspace.tree(self.clone)), [])
         for path in ("a.png", "b.txt"):
             self.write(path, "raw\n")
-        found = workspace.unfiltered(self.clone)
+        found = workspace.unfiltered(self.clone, workspace.tree(self.clone))
         self.assertEqual(len(found), 1, found)
         self.assert_lines(found, "`a.png` has the filter `lfs`")
 
+    def test_a_file_that_is_gone_is_committed_without_no_filter(self):
+        self.write("a.png", "raw\n", self.source)
+        self.base, self.clone = self.save(), self.tmp / "other" / "clone"
+        self.create()
+        self.write(".gitattributes", "*.png filter=lfs\n")
+        (self.clone / "a.png").unlink()
+        self.assertEqual(workspace.unfiltered(self.clone, workspace.tree(self.clone)), [])
+
 
 class Person(Case):
+    def test_git_gets_every_variable_of_the_persons_but_those_that_name_a_repository(self):
+        kept = {"GIT_SSL_CAINFO": "/ca", "GIT_PROXY_COMMAND": "p", "GIT_SSH_VARIANT": "ssh", "GIT_SSH": "s",
+                "GIT_SSH_COMMAND": "s", "GIT_ASKPASS": "a", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b",
+                "GIT_CONFIG_VALUE_0": "c"}
+        seen = self.tmp / "seen"
+        self.write("gitconfig", f"[alias]\n\tsee = !env > {seen}\n", self.tmp)
+        with unittest.mock.patch.dict(os.environ, {**kept, "GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig"),
+                                                   "GIT_TERMINAL_PROMPT": "1", "GIT_DIR": "/none",
+                                                   "GIT_OBJECT_DIRECTORY": "/none"}):
+            workspace._persons_git(self.source, "see", what="x")
+        env = dict(line.split("=", 1) for line in seen.read_text().splitlines() if "=" in line)
+        self.assertEqual({key: env.get(key) for key in kept}, kept)
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        self.assertNotIn("/none", env.values())
+
+    def test_the_checks_git_gets_none_of_the_persons(self):
+        hostile = {"GIT_CONFIG_GLOBAL": "/mine", "GIT_DIR": "/mine", "GIT_SSH_COMMAND": "/mine", "GIT_TRACE": "/mine",
+                   "GIT_CONFIG_COUNT": "0", "GIT_NO_LAZY_FETCH": "0", "GIT_INDEX_FILE": "/mine"}
+        done = unittest.mock.Mock(returncode=0)
+        with unittest.mock.patch.dict(os.environ, hostile), \
+                unittest.mock.patch.object(workspace.subprocess, "run", return_value=done) as ran:
+            workspace._run("status", what="x")
+            workspace._run("status", what="x", index=Path("/an/index"))
+        fixed = {**workspace.isolated_git.ENV, "GIT_NO_LAZY_FETCH": "1"}
+        got = [{k: v for k, v in call.kwargs["env"].items() if k.startswith("GIT_")} for call in ran.call_args_list]
+        self.assertEqual(got, [fixed, {**fixed, "GIT_INDEX_FILE": "/an/index"}])
+        self.assertEqual(ran.call_args_list[0].args[0], ["git", *workspace.isolated_git.OPTS, "status"])
+
+    def test_a_name_git_takes_for_no_commit_stops(self):
+        self.write("gitconfig", '[user]\n\tname = "<>"\n\temail = a@example.test\n', self.tmp)
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.tmp / "gitconfig")}):
+            self.assert_stops(2, "could not commit as `<> <a@example.test>`",
+                              call=lambda: workspace.person(self.source))
+
     def test_the_persons_own_name_and_email_are_read_in_the_source(self):
         config = self.tmp / "gitconfig"
         config.write_text('[user]\n\tname = Global\n\temail = g@example.test\n')

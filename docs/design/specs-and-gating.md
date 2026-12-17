@@ -248,6 +248,16 @@ and its lane in `SECURITY.md` §4 and §5). The prompts are Whetstone's own word
   would find the clone, and tools run in the clone would find the project above it.
 - **The spec is read from a commit** and copied beside the clone: a build cannot rest on an edit nobody committed. A
   resume refuses when the spec has changed since. A base branch that is gone by then, as a merged one is, stops nothing.
+- **One set of ignore rules.** The person's own are copied into the clone's git directory when it is made, so the
+  builder's git, the checks and the person's repository agree on what is part of the change. What is left out is listed
+  in the report and for the root-cause agent: tests pass in the clone with a file the branch will not have.
+- **What cannot be read is looked for, not heard of.** Git passes over a folder it cannot enter, says so and ends well,
+  and it says much else that is harmless. So `workspace.py` looks itself whether all that may be part of the change can
+  be reached, before git reads it.
+- **A ruling belongs to the tree it was made on,** not to the run. So `accept` takes the work after a later run that died,
+  and a commit that failed is made again with no agent.
+- **Only `build.py` holds the story's lock.** An agent that outlived it is found by its environment, or by a
+  second lock it was given, and a resume ends it.
 - **`build.py` undoes a breach of the lane.** The deny rules and the gate keep the builder from the very paths it would
   have to restore. So a resume puts them back as the base has them before the builder runs again.
 - **Flags set by `build.py`, with no guard to check them.** The first design had `builder.py flags` print them for a
@@ -260,10 +270,12 @@ and its lane in `SECURITY.md` §4 and §5). The prompts are Whetstone's own word
 **The lane.** The gate keeps the builder's file tools to its clone and its scratch folder, and grants every other call
 against its permission ([tool-gate.md](tool-gate.md)). Deny rules keep its file tools off both spec tiers, the ADR
 folders, Whetstone's install, `.review/`, Claude Code's config and `.git/`, and deny `git push`, `git commit`, `git
-remote`, `git config`, `gh`, the web and `TaskStop`. Its environment holds no GitHub or Linear token and no SSH agent.
-After the agent, `build.py` ends every process that carries the run's tag, since Claude Code starts each command in a
-session of its own. It compares the clone's git state, read as files, with what it was, then every path the builder may
-never change. After the root-cause agent it checks that nothing changed at all. There is no sandbox:
+remote`, `git config`, `gh`, the web and `TaskStop`. Its environment holds no GitHub or Linear key, by name or by
+value, and no SSH agent; the report names what was withheld.
+What a link in those folders leads to is the builder's to change, since code can be part of a skill; the report names
+such files. After the agent, `build.py` ends every process whose environment names the story's clone, since
+Claude Code starts each command in a session of its own. It compares the clone's git state, read as files, with what it was, then every path the builder may
+never change. After the root-cause agent it checks the same again, and that the tree is the one it was given. There is no sandbox:
 the repository's tests and install scripts run with the person's rights, and keeping secrets off the network is the
 job of the machine or CI that runs the builder.
 

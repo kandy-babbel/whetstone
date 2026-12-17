@@ -273,7 +273,7 @@ class Base:
     def test_a_pinned_commit_the_code_repository_lacks_cannot_be_checked_and_names_the_fetch(self):
         self.project.sign()
         self.project.rewrite(lambda r: r["adr"].update(commit="1" * 40))
-        fetch = "`git -C repo fetch origin`" if self.HARNESS else "`git fetch origin`"
+        fetch = f"`git {'-C repo ' if self.HARNESS else ''}fetch origin {'1' * 40}`"
         self.assert_problem(self.project.run("check", FEATURE), 2, "1" * 40, fetch)
 
     def test_a_record_that_is_not_one_is_refused_naming_why(self):
@@ -331,7 +331,7 @@ class Base:
 
     def test_check_at_what_is_no_commit_cannot_run(self):
         self.project.commit(self.project.root, "x")
-        for at in ("nope", "-h", "HEAD:specs", "1" * 40):
+        for at in ("nope", "-h", "HEAD:specs", "1" * 40, "A" * 40):
             with self.subTest(at=at):
                 self.assert_problem(self.project.run("check", FEATURE, "--at", at), 2, "is no commit")
 
@@ -495,7 +495,8 @@ class InAHarness(Base, unittest.TestCase):
         git(self.project.code, "update-ref", "-d", "ORIG_HEAD")
         git(self.project.code, "reflog", "expire", "--expire=now", "--all")
         git(self.project.code, "gc", "-q", "--prune=now")
-        self.assert_problem(self.project.run("check", FEATURE), 2, f"lacks `{pinned}`", "`git -C repo fetch origin`")
+        self.assert_problem(self.project.run("check", FEATURE), 2, f"lacks `{pinned}`",
+                            f"`git -C repo fetch origin {pinned}`")
 
     def test_the_intent_at_a_commit_is_the_harnesss_not_the_clones(self):
         self.project.sign()

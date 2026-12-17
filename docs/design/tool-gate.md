@@ -224,8 +224,8 @@ Every agent, in the review and the planner (the builder's two differ in one, bel
 - For the reviewer: `enabledPlugins` names pr-review-toolkit, since your own settings, where it is enabled today,
   are no longer read.
 
-**The builder's two agents** run with `--setting-sources ""`: no settings file is read, the project's included, and
-no `CLAUDE.md`. They run no skill, which is all the project source is there for. `build.py` starts `claude -p` itself
+**The builder's two agents** run with `--setting-sources ""`: no settings file of yours or of the project is read (your
+organization's managed settings still are), and no `CLAUDE.md`. They run no skill, which is all the project source is there for. `build.py` starts `claude -p` itself
 and sets the flags, so nothing in the shell changes them. It takes no answer from an agent the gate did not record, as
 the review does.
 

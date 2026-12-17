@@ -8,9 +8,12 @@ Read, in this order:
 1. The intent, every file in `{intent}/`: what must be true when the work is done. A person signed it.
 2. `research.md` in `{design}/`. Its root cause section traces the defect to its cause, or says that the issue reports
    no defect. Then `plan.md` there, for the approach.
-3. The change, in `{diff}`. Read all of it. Open no other file in that folder: judge the change, not what its author
-   says of it.
+3. The change, in `{diff}`. Read all of it. Open nothing else in that folder, but for a list this prompt names: judge
+   the change, not what its author says of it.
 4. The code around each place the change touches, and around each place the trace names, in the clone.
+
+What git ignores is in the clone and not in the change, so the branch will not have it: {ignored}. A change that needs
+one of these, where no build or install makes it again, is not whole.
 
 The story's tasks:
 

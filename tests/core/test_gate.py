@@ -179,6 +179,12 @@ class Gate(unittest.TestCase):
         env = {**self.env, gate.CLONE_ENV: "/state/{tmpdir}/clone"}
         self.assertIn("/state/{tmpdir}/clone", gate.permission("builder", env))
 
+    def test_what_the_gate_judges_a_call_by_is_word_for_word_what_was_agreed(self):
+        """Each clause is a limit, and one that went would show nowhere else. Changed on purpose, the copy is made anew:
+        `python3 -c 'import gate, json; print(json.dumps({...}, indent=1))'` with the three names below."""
+        agreed = json.loads((Path(__file__).with_name("gate_texts.json")).read_text())
+        self.assertEqual({"PERMISSIONS": gate.PERMISSIONS, "YOU": gate.YOU, "QUESTION": gate.QUESTION}, agreed)
+
     def test_each_agents_folders_are_the_ones_its_permission_names(self):
         for agent, text in gate.PERMISSIONS.items():
             for folder in gate.WRITES.get(agent, ("here: none.",)):

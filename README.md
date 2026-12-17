@@ -24,7 +24,7 @@ Agents draft and raise questions; you write the intent and sign it. Planning's a
 outside the review lockdown. It is a separate bundle with its own install, so it can run
 on another machine than the review.
 
-The same bundle **builds** what you planned, one story at a time
+From the release after 0.11.1 on, the same bundle **builds** what you planned, one story at a time
 ([Build a story](#build-a-story)). A builder agent writes the code in a clone of its own,
 outside your project. Whetstone checks what it changed and commits it there. You review
 the branch and push it: Whetstone never does.
@@ -218,7 +218,7 @@ refusal and warning.
 | `whetstone-shim-check` | extension + workflow | [patch or class fix](extensions/whetstone-shim-check/README.md) |
 | `whetstone-claim-check` | extension + workflows | [claims checked against the code](extensions/whetstone-claim-check/README.md); `whetstone-claim-read` and `whetstone-claim-judge` run one reader or judge each |
 | `whetstone-planner` | bundle: extensions + workflows + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue's intent and plan its design](extensions/whetstone-plan/README.md) |
-| `whetstone-build` | extension, in `whetstone-planner` | [build one story in a clone of its own](extensions/whetstone-build/README.md) |
+| `whetstone-build` | extension, in `whetstone-planner` from the release after 0.11.1 on | [build one story in a clone of its own](extensions/whetstone-build/README.md) |
 | `whetstone-settled-design` | preset, in `whetstone-planner` | the intent and requirements templates, and the spec and plan sections the planner's checks read ([its README](extensions/whetstone-plan/README.md#the-settled-design-preset)) |
 | `whetstone` | workflow | composes the modules ([bundle README](bundle/README.md)) |
 | `decision` 0.9.0 | workflow step | community step, [markuswondrak/spec-kit-decision-step](https://github.com/markuswondrak/spec-kit-decision-step) |
@@ -588,22 +588,24 @@ design's trace check there.
 4. A second, read-only agent rules whether the change acts at the root cause.
 5. Whetstone commits the work in the clone, under your name.
 
-A build ends as `built`, or as `blocked` (the builder has a question), `held` (the
+A build ends as `built`, or as `blocked` (the builder did not finish: it has a question,
+something is missing, or a check does not pass), `held` (the
 root-cause agent did not rule that it acts at the cause) or `failed`. You then resume it,
 take held work as it is, or change the spec and start again. A resume first puts back every
-path the builder may not change. Claude Code asks you before
+path the builder may not change. The report also lists what git ignores of the builder's work,
+since the branch will not have it. Claude Code asks you before
 each of these commands.
 
 **Then review it, and push it yourself.** The report ends with the command that brings the
-branch into your repository. Run it, check the branch out, and
+branch into your repository. Run it from the project's root, check the branch out, and
 [review it](#reviews-started-by-an-agent). Run the tests too: the review runs none.
 
 **What holds the builder.** It works in a clone that has no remote and shares nothing with
 your repository. Its file tools write only there and in its scratch folder; deny rules keep
 them off the specs, the ADR folders, `.git/` and the install's folders, and deny `git push`,
 `git commit` and `gh`. The tool gate judges every call against its permission. It gets no
-GitHub or Linear token from the environment, and loads no settings file or `CLAUDE.md`; it
-is told to read the conventions. The check afterwards compares what differs in the clone.
+GitHub or Linear key from the environment, and loads no settings file of yours or of the
+repository and no `CLAUDE.md`; it is told to read the conventions. The check afterwards compares what differs in the clone.
 
 **What does not.** There is no sandbox. The builder runs the repository's tests and its
 dependencies' install scripts, and that code runs with your rights: it can reach what you

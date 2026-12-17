@@ -13,6 +13,9 @@
   - A build ends `built`, `blocked`, `held` or `failed`. `build.py resume` runs the builder
     again in the same clone, after it has put back every path the builder may not change,
     and `build.py accept` takes work the root-cause check held.
+  - The report lists what the builder wrote that git ignores, since the branch will not have it.
+  - Work that changes what a link in a protected folder leads to, as `.agents/rules` by
+    `.claude/rules`, is built, and the report names those files.
   - **There is no sandbox.** The builder runs the repository's tests and installs its
     dependencies with your rights, so that code can reach what you can.
   - The tool gate has a permission for each of the two agents, `builder` and `root-cause`,
@@ -23,7 +26,11 @@
 - The tool gate ignores an `XDG_STATE_HOME` that is not an absolute path, as the XDG
   specification says. It kept its records in a folder under each working directory before.
 - `freeze.py check` says that git could not read the intent's or an ADR folder, where it said
-  that the commit has no such folder.
+  that the commit has no such folder. When your clone lacks the commit the ADRs are pinned at,
+  it gives the command that fetches that commit: a plain `git fetch` brings a shallow clone
+  nothing older.
+- The planner's scripts stop when a branch or tag names a commit your repository has lost,
+  where they took it for one that does not exist.
 - Not built yet: the hand-back check, the round verdicts, the build loop and the autonomous
   replan.
 

@@ -113,8 +113,7 @@ def check(at: str, feature: str, dest: Path) -> None:
     lines = done.stderr.splitlines()
     if harness and done.returncode in (0, 1):
         # design.py looks for paths written from the harness only beside a `repo/`, and the copy has none.
-        written = design.mount_paths(dest / spec_folder.design_folder(feature))
-        lines += [line.replace(f"{dest}/", "") for line in written]
+        lines += design.mount_paths(dest / spec_folder.design_folder(feature), dest)
     if done.returncode or lines:
         raise Stop(done.returncode if done.returncode == 2 else 1,
                    *(lines or [f"the design check ended with {done.returncode} and said nothing. Next step: run "

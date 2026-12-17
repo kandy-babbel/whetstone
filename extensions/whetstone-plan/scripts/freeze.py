@@ -235,11 +235,17 @@ def adr_files(root: str, commit: str, folders: list[str]) -> tuple[dict[str, str
 
 
 def _commit(root: str, ref: str) -> str | None:
-    """The commit `ref` names in the repository at `root`, None when it names none there."""
+    """The commit `ref` names in the repository at `root`, None when it names none there. Git says the same of a name
+    that is not there and of one whose commit is lost, so a name that is there is followed to what it leads to."""
     if ref.startswith("-"):
         return None
-    done = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", ok=(0, 1))  # 1: it names none
-    return done.stdout.decode("ascii").strip() or None
+    found = _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", ok=(0, 1)).stdout  # 1: none
+    if not found:
+        named = _git(root, "rev-parse", "--verify", "--quiet", ref, ok=(0, 1)).stdout.decode("ascii").strip()
+        if named and named != ref.lower():  # an id in full names what may not be here
+            _git(root, "rev-parse", "--verify", f"{named}^{{}}",  # through any tag, to what is tagged
+                 what=f"read `{named}`, which `{ref}` names in {_named(root)}")
+    return found.decode("ascii").strip() or None
 
 
 def _folders() -> list[str]:
@@ -388,7 +394,8 @@ def check(feature: str, at: str | None = None) -> str:
                         f"reads the change and signs again (`{SIGN} {feature}`), or restores the signed files.")
     adr = record["adr"]
     if _commit(root, adr["commit"]) != adr["commit"]:
-        fetch = f"git -C {MOUNT} fetch origin" if root == MOUNT else "git fetch origin"
+        # By its id: a plain fetch brings a shallow clone nothing older, and nothing no branch holds.
+        fetch = f"git {f'-C {MOUNT} ' if root == MOUNT else ''}fetch origin {adr['commit']}"
         raise Stop(2, f"the code repository, {_named(root)}, lacks `{adr['commit']}`, the commit FREEZE pins the ADRs "
                       f"at. Next step: fetch it (`{fetch}`), then check again.")
     files, missing = adr_files(root, adr["commit"], adr["folders"])
