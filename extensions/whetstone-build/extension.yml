@@ -2,7 +2,7 @@ schema_version: '1.0'
 extension:
   id: whetstone-build
   name: 'Whetstone: build'
-  version: 0.11.1
+  version: 0.12.0
   description: Builds one story of a signed and designed feature with one agent, in a clone of its own outside the
     project, each of its tool calls judged by the tool gate. Checks what the agent changed, has a second, read-only
     agent rule whether the change acts at the root cause, and commits the work in the clone, for the person to

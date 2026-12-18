@@ -24,7 +24,7 @@ Agents draft and raise questions; you write the intent and sign it. Planning's a
 outside the review lockdown. It is a separate bundle with its own install, so it can run
 on another machine than the review.
 
-From the release after 0.11.1 on, the same bundle **builds** what you planned, one story at a time
+From 0.12.0 on, the same bundle **builds** what you planned, one story at a time
 ([Build a story](#build-a-story)). A builder agent writes the code in a clone of its own,
 outside your project. Whetstone checks what it changed and commits it there. You review
 the branch and push it: Whetstone never does.
@@ -218,7 +218,7 @@ refusal and warning.
 | `whetstone-shim-check` | extension + workflow | [patch or class fix](extensions/whetstone-shim-check/README.md) |
 | `whetstone-claim-check` | extension + workflows | [claims checked against the code](extensions/whetstone-claim-check/README.md); `whetstone-claim-read` and `whetstone-claim-judge` run one reader or judge each |
 | `whetstone-planner` | bundle: extensions + workflows + preset, installed apart ([bundle README](bundle-plan/README.md)) | [scope an issue's intent and plan its design](extensions/whetstone-plan/README.md) |
-| `whetstone-build` | extension, in `whetstone-planner` from the release after 0.11.1 on | [build one story in a clone of its own](extensions/whetstone-build/README.md) |
+| `whetstone-build` | extension, in `whetstone-planner` from 0.12.0 on | [build one story in a clone of its own](extensions/whetstone-build/README.md) |
 | `whetstone-settled-design` | preset, in `whetstone-planner` | the intent and requirements templates, and the spec and plan sections the planner's checks read ([its README](extensions/whetstone-plan/README.md#the-settled-design-preset)) |
 | `whetstone` | workflow | composes the modules ([bundle README](bundle/README.md)) |
 | `decision` 0.9.0 | workflow step | community step, [markuswondrak/spec-kit-decision-step](https://github.com/markuswondrak/spec-kit-decision-step) |
@@ -323,7 +323,7 @@ G=https://raw.githubusercontent.com/github/spec-kit/main                 # Spec 
 specify extension catalog add $G/extensions/catalog.json --name default --install-allowed --priority 2
 specify workflow catalog add $G/workflows/catalog.json --name default    # a project catalog hides them
 specify workflow step catalog add $G/workflows/step-catalog.json --name default
-specify bundle install whetstone --version 0.11.1
+specify bundle install whetstone --version 0.12.0
 ```
 
 Then add to `.gitignore` (and `repo/` in a harness):
@@ -565,9 +565,8 @@ Run planning where you work, and watch it.
 ## Build a story
 
 Once the design is committed, have a story of it built. The builder comes with the
-planner's install, from the release after 0.11.1: the install names it at the end when it is
-there. Fetch first, since the branch starts at `origin/HEAD` as you last
-fetched it, then from your own Claude Code session at the project root:
+planner's install from 0.12.0 on. Fetch first, since the branch starts at `origin/HEAD` as
+you last fetched it, then from your own Claude Code session at the project root:
 
 ```
 /speckit-whetstone-build-story 123-<short-name> US1
@@ -979,14 +978,14 @@ Not covered:
 3. Build:
    ```bash
    python3 tools/build.py \
-     --assets-url https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1 \
+     --assets-url https://github.com/kandy-babbel/whetstone/releases/download/v0.12.0 \
      --catalog-url https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog
    ```
    This empties `dist/`, then writes the extension and preset zips (each with
    `LICENSE`), the workflow files and the two bundle zips there. It also rewrites the catalogs in
    `catalog/` with each file's sha256. The version a catalog entry replaces moves to
    the entry's `releases`, so earlier versions stay installable with `--version`.
-4. Create release `v0.11.1` with every file in `dist/` as an asset.
+4. Create release `v0.12.0` with every file in `dist/` as an asset.
    Never change a release's assets after publishing. Spec Kit checks each download
    against the catalog's sha256 and caches catalogs for an hour, so a changed file
    fails to install. Fix by releasing a new version.

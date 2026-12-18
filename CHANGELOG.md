@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - **New: the builder** (#9, parts 1 and 2). `/speckit-whetstone-build-story <feature> US1` has
   one story of a signed and designed feature built by an agent. It works in a clone of its

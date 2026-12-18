@@ -1,6 +1,6 @@
 {
  "schema_version": "1.0",
- "updated_at": "2026-12-16T18:02:27Z",
+ "updated_at": "2026-12-18T08:21:53Z",
  "catalog_url": "https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog/presets.json",
  "presets": {
   "whetstone-settled-design": {
@@ -9,9 +9,9 @@
    "description": "The intent tier's spec.md and the design tier's requirements.md, each requirement citing what it serves; plan.md lists its user stories, one pull request each, and its mechanisms, each citing a research.md decision that has an Existing tools field; research.md carries the root cause; plan and tasks read the intent from a design folder, and every task names its story. The planner's workflows check them.",
    "author": "Kirill Andriychuk",
    "repository": "https://github.com/kandy-babbel/whetstone",
-   "version": "0.11.1",
-   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-settled-design-0.11.1.zip",
-   "sha256": "c688b17d236341212432f8a6b833862eae74aab77f718fb7d26e1b5210ed1612",
+   "version": "0.12.0",
+   "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.12.0/whetstone-settled-design-0.12.0.zip",
+   "sha256": "bf2c379e85d8f931b366a400abc46dbcf5f6d8cdec31f2f6d91b144401675ffd",
    "license": "MIT",
    "requires": {
     "speckit_version": ">=1.3.3"
@@ -41,6 +41,13 @@
     "0.11.0": {
      "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.0/whetstone-settled-design-0.11.0.zip",
      "sha256": "ce142c7dfa2c2ece938bed7c1612233f50a3f9e0da377949c78fc9213ce711e8",
+     "requires": {
+      "speckit_version": ">=1.3.3"
+     }
+    },
+    "0.11.1": {
+     "download_url": "https://github.com/kandy-babbel/whetstone/releases/download/v0.11.1/whetstone-settled-design-0.11.1.zip",
+     "sha256": "c688b17d236341212432f8a6b833862eae74aab77f718fb7d26e1b5210ed1612",
      "requires": {
       "speckit_version": ">=1.3.3"
      }

@@ -8,7 +8,7 @@ with you: requirements, research and plan, and tasks, each traced to the intent.
 check stands between each step and the next. Planning commits, pushes, signs and posts
 nothing.
 
-From the release after 0.11.1 on, once you have committed the design, a builder agent builds one story of it at a time, in
+From 0.12.0 on, once you have committed the design, a builder agent builds one story of it at a time, in
 a clone of its own outside the project. Whetstone checks what it changed and commits it in
 that clone. You bring the branch over, review it and push it yourself.
 
@@ -22,7 +22,7 @@ or a harness.
 | Component | Kind | |
 |---|---|---|
 | `whetstone-plan` | extension | the checks, `drive.py`, `freeze.py`, `lane.py`, `intent.py`, `design.py`, the tool gate (`gate.py`), the planner config (`adr_folders`, the gate's stop limits), and the `/speckit-whetstone-plan-scope` and `/speckit-whetstone-plan-design` skills |
-| `whetstone-build` | extension, from the release after 0.11.1 on | `build.py`, which runs the builder and the root-cause agent in a story's clone and checks and commits their work, and the `/speckit-whetstone-build-story` skill; uses `whetstone-plan`'s scripts, gate and config |
+| `whetstone-build` | extension, from 0.12.0 on | `build.py`, which runs the builder and the root-cause agent in a story's clone and checks and commits their work, and the `/speckit-whetstone-build-story` skill; uses `whetstone-plan`'s scripts, gate and config |
 | `whetstone-plan` | workflow | Intent mode: premise → draft → spec → grill → critique → ADR check |
 | `whetstone-design` | workflow | Design mode, once the intent is signed: requirements → plan → tasks, each checked for its trace to the intent |
 | `whetstone-settled-design` | preset | the intent and requirements templates, the spec and plan sections the checks read, and the tasks section for a design folder; applies to every `/speckit-specify`, `/speckit-plan` and `/speckit-tasks` in the project |

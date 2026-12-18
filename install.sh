@@ -7,9 +7,9 @@
 #   sh install.sh --plan --harness <repository> [dir]   # planning only, in a harness of your own
 #
 # Options:
-#   --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder
-#                   from the release after 0.11.1 on, instead of its review; it can share a
-#                   repository or a harness with the review or not
+#   --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder,
+#                   instead of its review; it can share a repository or a harness with the
+#                   review or not
 #   --adr-folder P  with --plan: a folder of the repository that holds its ADRs, relative
 #                   to its root; repeat it for several (default: the folders already
 #                   configured, else docs/adr)
@@ -29,7 +29,7 @@
 # yours; in a harness it makes the one commit that holds the install. Read it before you run it.
 set -eu
 
-VERSION=0.11.1
+VERSION=0.12.0
 CATALOG=https://raw.githubusercontent.com/kandy-babbel/whetstone/main/catalog
 SPECKIT=https://raw.githubusercontent.com/github/spec-kit/main
 HARNESS=
@@ -51,9 +51,9 @@ Installs Whetstone into a repository, or into a harness around a clone of one.
   sh install.sh --plan --harness <repository> [dir]   # planning only, in a harness of your own
 
 Options:
-  --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder
-                  from the release after 0.11.1 on, instead of its review; it can share a
-                  repository or a harness with the review or not
+  --plan          install Whetstone's planning (the whetstone-planner bundle), with its builder,
+                  instead of its review; it can share a repository or a harness with the
+                  review or not
   --adr-folder P  with --plan: a folder of the repository that holds its ADRs, relative
                   to its root; repeat it for several (default: the folders already
                   configured, else docs/adr)

@@ -10,9 +10,8 @@ It does one build and stops there. It does not review its work, fix a review's f
 merge conflicts or plan again
 ([what the design has beyond this](../../docs/design/specs-and-gating.md#8-the-builder)).
 
-It comes with the `whetstone-planner` bundle (`sh install.sh --plan`), from the release
-after 0.11.1 on: the install names it at the end when it is there. It runs on
-`whetstone-plan`'s scripts: the checks of the spec, and the tool gate.
+It comes with the `whetstone-planner` bundle (`sh install.sh --plan`), from 0.12.0 on.
+It runs on `whetstone-plan`'s scripts: the checks of the spec, and the tool gate.
 
 ## Run
 
